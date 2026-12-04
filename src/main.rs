@@ -1,5 +1,5 @@
 use cadrum::{DVec3, Mesh, Scene2D, SceneOption, Solid};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
 use std::fs::File;
 use std::path::PathBuf;
 
@@ -317,7 +317,7 @@ impl eframe::App for MyCadApp {
                         }
                     });
                 });
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
                     ui.label(format!("实体数量：{}", self.models.len()));
                 });
