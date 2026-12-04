@@ -1,14 +1,20 @@
-use cadrum::{DVec3, Mesh, Scene2D, SceneOption, Solid};
-use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
+use cadrum::{DVec3, Mesh, Solid};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use egui_wgpu::{Callback, CallbackResources, CallbackTrait, PaintCallbackInfo};
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use wgpu::util::DeviceExt;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("MYcad")
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([1000.0, 650.0]),
+            .with_inner_size([1500.0, 920.0])
+            .with_min_inner_size([1100.0, 700.0]),
+        depth_buffer: 32,
+        multisampling: 4,
         ..Default::default()
     };
     eframe::run_native(
@@ -23,39 +29,328 @@ struct ModelItem {
     solid: Solid,
 }
 
+#[derive(Clone, Copy)]
+struct Camera {
+    target: DVec3,
+    distance: f64,
+    yaw: f64,
+    pitch: f64,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            target: DVec3::ZERO,
+            distance: 260.0,
+            yaw: 0.78,
+            pitch: 0.55,
+        }
+    }
+}
+
+impl Camera {
+    fn direction(self) -> DVec3 {
+        DVec3::new(
+            self.pitch.cos() * self.yaw.cos(),
+            self.pitch.cos() * self.yaw.sin(),
+            self.pitch.sin(),
+        )
+        .normalize()
+    }
+
+    fn matrices(self, aspect: f64, model_radius: f64) -> (cadrum::DMat4, cadrum::DMat4) {
+        let direction = self.direction();
+        let eye = self.target + direction * self.distance;
+        let up = if direction.dot(DVec3::Z).abs() > 0.985 {
+            DVec3::Y
+        } else {
+            DVec3::Z
+        };
+        let view = cadrum::DMat4::look_at_rh(eye, self.target, up);
+        let near = (model_radius * 0.0005).max(0.001);
+        let far = (self.distance + model_radius * 20.0).max(near * 100.0);
+        let projection = cadrum::DMat4::perspective_rh(45.0_f64.to_radians(), aspect.max(0.01), near, far);
+        (projection * view, view)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuVertex {
+    clip_position: [f32; 4],
+    color: [f32; 4],
+}
+
+struct RenderBuffers {
+    triangle_pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    triangle_buffer: wgpu::Buffer,
+    line_buffer: wgpu::Buffer,
+    triangle_capacity: u64,
+    line_capacity: u64,
+    triangle_count: u32,
+    line_count: u32,
+}
+
+impl RenderBuffers {
+    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("MYcad CAD viewport shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+struct VertexOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(
+    @location(0) clip_position: vec4<f32>,
+    @location(1) color: vec4<f32>
+) -> VertexOut {
+    var out: VertexOut;
+    out.position = clip_position;
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    return in.color;
+}
+"#.into(),
+            ),
+        });
+
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("MYcad viewport pipeline layout"),
+            bind_group_layouts: &[],
+            push_constant_ranges: &[],
+        });
+
+        let vertex = wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<GpuVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &ATTRIBUTES,
+            }],
+        };
+        let depth = Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        });
+        let triangle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("MYcad shaded solid pipeline"),
+            layout: Some(&layout),
+            vertex: vertex.clone(),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: depth,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+
+        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("MYcad topology edge pipeline"),
+            layout: Some(&layout),
+            vertex,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -1,
+                    slope_scale: -1.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+
+        let empty_buffer = || {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("MYcad empty dynamic vertex buffer"),
+                size: 4,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+
+        Self {
+            triangle_pipeline,
+            line_pipeline,
+            triangle_buffer: empty_buffer(),
+            line_buffer: empty_buffer(),
+            triangle_capacity: 4,
+            line_capacity: 4,
+            triangle_count: 0,
+            line_count: 0,
+        }
+    }
+
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        buffer: &mut wgpu::Buffer,
+        capacity: &mut u64,
+        vertices: &[GpuVertex],
+        label: &'static str,
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+        let bytes = bytemuck::cast_slice(vertices);
+        let required = bytes.len() as u64;
+        if required > *capacity {
+            *capacity = required.next_power_of_two();
+            *buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: *capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        queue.write_buffer(buffer, 0, bytes);
+    }
+
+    fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        triangles: &[GpuVertex],
+        lines: &[GpuVertex],
+    ) {
+        Self::upload(
+            device,
+            queue,
+            &mut self.triangle_buffer,
+            &mut self.triangle_capacity,
+            triangles,
+            "MYcad solid vertices",
+        );
+        Self::upload(
+            device,
+            queue,
+            &mut self.line_buffer,
+            &mut self.line_capacity,
+            lines,
+            "MYcad edge and grid vertices",
+        );
+        self.triangle_count = triangles.len() as u32;
+        self.line_count = lines.len() as u32;
+    }
+}
+
+struct ViewportCallback {
+    buffers: Arc<Mutex<RenderBuffers>>,
+}
+
+impl CallbackTrait for ViewportCallback {
+    fn paint(
+        &self,
+        _info: PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        _resources: &CallbackResources,
+    ) {
+        let Ok(buffers) = self.buffers.lock() else { return };
+        if buffers.triangle_count > 0 {
+            render_pass.set_pipeline(&buffers.triangle_pipeline);
+            render_pass.set_vertex_buffer(0, buffers.triangle_buffer.slice(..));
+            render_pass.draw(0..buffers.triangle_count, 0..1);
+        }
+        if buffers.line_count > 0 {
+            render_pass.set_pipeline(&buffers.line_pipeline);
+            render_pass.set_vertex_buffer(0, buffers.line_buffer.slice(..));
+            render_pass.draw(0..buffers.line_count, 0..1);
+        }
+    }
+}
+
 struct MyCadApp {
     models: Vec<ModelItem>,
     mesh: Option<Mesh>,
-    scene: Option<Scene2D>,
-    selected: Option<usize>,
+    selected_model: Option<usize>,
+    selected_face: Option<u64>,
     current_file: Option<PathBuf>,
     log: Vec<String>,
-    zoom: f32,
-    pan: Vec2,
-    show_grid: bool,
     status: String,
+    camera: Camera,
+    show_grid: bool,
+    render_dirty: bool,
+    last_aspect: f32,
+    gpu_device: wgpu::Device,
+    gpu_queue: wgpu::Queue,
+    gpu_buffers: Arc<Mutex<RenderBuffers>>,
 }
 
 impl MyCadApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = Color32::from_rgb(37, 42, 50);
-        style.visuals.window_fill = Color32::from_rgb(42, 47, 56);
-        style.spacing.item_spacing = Vec2::new(8.0, 7.0);
-        cc.egui_ctx.set_style(style);
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let render_state = cc
+            .wgpu_render_state
+            .as_ref()
+            .expect("MYcad requires eframe's wgpu renderer");
+        let gpu_buffers = Arc::new(Mutex::new(RenderBuffers::new(
+            &render_state.device,
+            render_state.target_format,
+        )));
 
         let mut app = Self {
             models: Vec::new(),
             mesh: None,
-            scene: None,
-            selected: None,
+            selected_model: None,
+            selected_face: None,
             current_file: None,
-            log: vec!["MYcad Rust edition 已启动。".into()],
-            zoom: 1.0,
-            pan: Vec2::ZERO,
-            show_grid: true,
+            log: vec!["MYcad Rust CAD application started.".into()],
             status: "就绪".into(),
+            camera: Camera::default(),
+            show_grid: true,
+            render_dirty: true,
+            last_aspect: 0.0,
+            gpu_device: render_state.device.clone(),
+            gpu_queue: render_state.queue.clone(),
+            gpu_buffers,
         };
         app.add_demo_model();
         app
@@ -69,45 +364,39 @@ impl MyCadApp {
     }
 
     fn add_demo_model(&mut self) {
-        let block = Solid::cube(DVec3::ZERO, DVec3::new(80.0, 55.0, 35.0))
-            .translate(DVec3::new(-40.0, -27.5, -17.5))
-            .color("#8aa9c9");
+        let solid = Solid::cube(
+            DVec3::new(-40.0, -27.5, -17.5),
+            DVec3::new(40.0, 27.5, 17.5),
+        )
+        .color("#8aa9c9");
         self.models.push(ModelItem {
             name: "示例零件（长方体）".into(),
-            solid: block,
+            solid,
         });
-        self.selected = Some(0);
+        self.selected_model = Some(0);
         self.rebuild_mesh();
-        self.log("已创建示例模型。打开 STEP 文件可替换当前文档。");
+        self.fit_all();
+        self.log("已创建示例实体。打开 STEP 文件可载入实际模型。");
     }
 
     fn rebuild_mesh(&mut self) {
         if self.models.is_empty() {
             self.mesh = None;
-            self.scene = None;
-            return;
-        }
-        let solids: Vec<Solid> = self.models.iter().map(|item| item.solid.clone()).collect();
-        match Solid::mesh(solids.iter(), Default::default()) {
-            Ok(mesh) => {
-                self.scene = Some(mesh.scene(SceneOption {
-                    view: DVec3::new(1.0, 1.0, 1.2),
-                    up: DVec3::Z,
-                    shading: true,
-                    ..Default::default()
-                }));
-                self.mesh = Some(mesh);
-                self.zoom = 1.0;
-                self.pan = Vec2::ZERO;
-                self.status = format!("模型已更新：{} 个实体", self.models.len());
-            }
-            Err(error) => {
-                self.mesh = None;
-                self.scene = None;
-                self.status = format!("网格生成失败：{error:?}");
-                self.log(self.status.clone());
+        } else {
+            let solids: Vec<Solid> = self.models.iter().map(|item| item.solid.clone()).collect();
+            match Solid::mesh(solids.iter(), Default::default()) {
+                Ok(mesh) => {
+                    self.mesh = Some(mesh);
+                    self.status = format!("网格更新完成：{} 个实体", self.models.len());
+                }
+                Err(error) => {
+                    self.mesh = None;
+                    self.status = format!("三角网格生成失败：{error:?}");
+                    self.log(self.status.clone());
+                }
             }
         }
+        self.render_dirty = true;
     }
 
     fn open_step(&mut self) {
@@ -117,19 +406,32 @@ impl MyCadApp {
         else {
             return;
         };
-        self.status = format!("正在读取 {}", path.display());
-        match File::open(&path).map_err(|e| format!("文件打开失败：{e}"))
-            .and_then(|mut file| Solid::read_step(&mut file).map_err(|e| format!("STEP 解析失败：{e:?}")))
+
+        match File::open(&path)
+            .map_err(|e| format!("文件打开失败：{e}"))
+            .and_then(|mut file| {
+                Solid::read_step(&mut file).map_err(|e| format!("STEP 解析失败：{e:?}"))
+            })
         {
             Ok(solids) if !solids.is_empty() => {
-                self.models = solids.into_iter().enumerate().map(|(i, solid)| ModelItem {
-                    name: format!("实体 {:03}", i + 1),
-                    solid,
-                }).collect();
-                self.selected = Some(0);
+                self.models = solids
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, solid)| ModelItem {
+                        name: format!("实体 {:03}", i + 1),
+                        solid,
+                    })
+                    .collect();
+                self.selected_model = Some(0);
+                self.selected_face = None;
                 self.current_file = Some(path.clone());
                 self.rebuild_mesh();
-                self.log(format!("STEP 导入成功：{} 个实体，{}", self.models.len(), path.display()));
+                self.fit_all();
+                self.log(format!(
+                    "STEP 导入成功：{} 个实体，{}",
+                    self.models.len(),
+                    path.display()
+                ));
                 self.status = format!("已打开：{}", path.display());
             }
             Ok(_) => {
@@ -143,19 +445,6 @@ impl MyCadApp {
         }
     }
 
-    fn save_step_as(&mut self) {
-        if self.models.is_empty() {
-            self.status = "没有可保存的模型".into();
-            return;
-        }
-        let path = rfd::FileDialog::new()
-            .add_filter("STEP 模型", &["step", "stp"])
-            .set_file_name("model.step")
-            .save_file();
-        let Some(path) = path else { return };
-        self.write_step(path);
-    }
-
     fn save_step(&mut self) {
         if let Some(path) = self.current_file.clone() {
             self.write_step(path);
@@ -164,12 +453,28 @@ impl MyCadApp {
         }
     }
 
+    fn save_step_as(&mut self) {
+        if self.models.is_empty() {
+            self.status = "没有可保存的模型".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("STEP 模型", &["step", "stp"])
+            .set_file_name("model.step")
+            .save_file()
+        else {
+            return;
+        };
+        self.write_step(path);
+    }
+
     fn write_step(&mut self, path: PathBuf) {
         let result = File::create(&path)
             .map_err(|e| format!("无法创建文件：{e}"))
             .and_then(|mut file| {
                 let solids: Vec<Solid> = self.models.iter().map(|item| item.solid.clone()).collect();
-                Solid::write_step(solids.iter(), &mut file).map_err(|e| format!("STEP 写入失败：{e:?}"))
+                Solid::write_step(solids.iter(), &mut file)
+                    .map_err(|e| format!("STEP 写入失败：{e:?}"))
             });
         match result {
             Ok(()) => {
@@ -184,187 +489,436 @@ impl MyCadApp {
         }
     }
 
-    fn fit_view(&mut self) {
-        self.zoom = 1.0;
-        self.pan = Vec2::ZERO;
+    fn model_bounds(&self) -> Option<(DVec3, DVec3)> {
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        for model in &self.models {
+            let [a, b] = model.solid.bounding_box();
+            min = min.min(a);
+            max = max.max(b);
+        }
+        if min.is_finite() && max.is_finite() {
+            Some((min, max))
+        } else {
+            None
+        }
+    }
+
+    fn fit_all(&mut self) {
+        if let Some((min, max)) = self.model_bounds() {
+            self.camera.target = (min + max) * 0.5;
+            self.camera.distance = (max - min).length().max(1.0) * 2.6;
+        } else {
+            self.camera = Camera::default();
+        }
+        self.render_dirty = true;
+    }
+
+    fn set_standard_view(&mut self, view: &str) {
+        match view {
+            "Top" => {
+                self.camera.yaw = 0.0;
+                self.camera.pitch = FRAC_PI_2 - 0.001;
+            }
+            "Bottom" => {
+                self.camera.yaw = 0.0;
+                self.camera.pitch = -FRAC_PI_2 + 0.001;
+            }
+            "Front" => {
+                self.camera.yaw = FRAC_PI_2;
+                self.camera.pitch = 0.0;
+            }
+            "Back" => {
+                self.camera.yaw = -FRAC_PI_2;
+                self.camera.pitch = 0.0;
+            }
+            "Left" => {
+                self.camera.yaw = PI;
+                self.camera.pitch = 0.0;
+            }
+            "Right" => {
+                self.camera.yaw = 0.0;
+                self.camera.pitch = 0.0;
+            }
+            _ => {
+                self.camera.yaw = 0.78;
+                self.camera.pitch = 0.55;
+            }
+        }
+        self.render_dirty = true;
+    }
+
+    fn project_point(matrix: cadrum::DMat4, point: DVec3) -> Option<[f32; 4]> {
+        let clip = matrix * point.extend(1.0);
+        if clip.w <= 0.0001 {
+            return None;
+        }
+        let p = clip / clip.w;
+        if p.z < 0.0 || p.z > 1.0 {
+            return None;
+        }
+        Some([clip.x as f32, clip.y as f32, clip.z as f32, clip.w as f32])
+    }
+
+    fn make_vertex(
+        matrix: cadrum::DMat4,
+        point: DVec3,
+        color: [f32; 4],
+    ) -> Option<GpuVertex> {
+        Some(GpuVertex {
+            clip_position: Self::project_point(matrix, point)?,
+            color,
+        })
+    }
+
+    fn rebuild_gpu_scene(&mut self, rect: Rect) {
+        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let radius = self
+            .model_bounds()
+            .map(|(min, max)| (max - min).length() * 0.5)
+            .unwrap_or(100.0)
+            .max(1.0);
+        let (view_projection, view) = self.camera.matrices(aspect as f64, radius);
+
+        let mut triangles = Vec::<GpuVertex>::new();
+        let mut lines = Vec::<GpuVertex>::new();
+
+        if let Some(mesh) = &self.mesh {
+            let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
+            for triangle in 0..(mesh.indices.len() / 3) {
+                let i0 = mesh.indices[triangle * 3];
+                let i1 = mesh.indices[triangle * 3 + 1];
+                let i2 = mesh.indices[triangle * 3 + 2];
+                let face_id = mesh.face_ids.get(triangle).copied().unwrap_or(0);
+                let normal = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2])
+                    .normalize_or_zero();
+                let diffuse = normal.dot(light).max(0.0);
+                let shade = 0.28 + diffuse * 0.72;
+                let base = mesh.colormap.get(&face_id);
+                let mut color = base
+                    .map(|c| [c.r, c.g, c.b])
+                    .unwrap_or([0.72, 0.76, 0.81]);
+                if self.selected_face == Some(face_id) {
+                    color = [1.0, 0.58, 0.12];
+                }
+                let color = [
+                    (color[0] * shade).clamp(0.0, 1.0),
+                    (color[1] * shade).clamp(0.0, 1.0),
+                    (color[2] * shade).clamp(0.0, 1.0),
+                    1.0,
+                ];
+                for index in [i0, i1, i2] {
+                    if let Some(vertex) = Self::make_vertex(
+                        view_projection,
+                        mesh.vertices[index],
+                        color,
+                    ) {
+                        triangles.push(vertex);
+                    }
+                }
+            }
+
+            let mut previous: Option<DVec3> = None;
+            for point in &mesh.edges {
+                if point.x.is_nan() || point.y.is_nan() || point.z.is_nan() {
+                    previous = None;
+                    continue;
+                }
+                if let Some(last) = previous {
+                    let edge_color = [0.055, 0.065, 0.08, 1.0];
+                    if let (Some(a), Some(b)) = (
+                        Self::make_vertex(view_projection, last, edge_color),
+                        Self::make_vertex(view_projection, *point, edge_color),
+                    ) {
+                        lines.push(a);
+                        lines.push(b);
+                    }
+                }
+                previous = Some(*point);
+            }
+        }
+
+        if self.show_grid {
+            if let Some((min, max)) = self.model_bounds() {
+                let span = (max - min).length().max(10.0);
+                let step = nice_grid_step(span / 12.0);
+                let half = span.max(100.0);
+                let z = min.z - span * 0.002;
+                let start_x = (self.camera.target.x - half / 2.0) / step;
+                let start_y = (self.camera.target.y - half / 2.0) / step;
+                let end_x = (self.camera.target.x + half / 2.0) / step;
+                let end_y = (self.camera.target.y + half / 2.0) / step;
+                let x0 = start_x.floor() as i64;
+                let x1 = end_x.ceil() as i64;
+                let y0 = start_y.floor() as i64;
+                let y1 = end_y.ceil() as i64;
+                let grid_color = [0.16, 0.19, 0.23, 0.8];
+                for i in x0..=x1 {
+                    let x = i as f64 * step;
+                    for (a, b) in [
+                        (DVec3::new(x, self.camera.target.y - half, z), DVec3::new(x, self.camera.target.y + half, z)),
+                    ] {
+                        if let (Some(a), Some(b)) = (
+                            Self::make_vertex(view_projection, a, grid_color),
+                            Self::make_vertex(view_projection, b, grid_color),
+                        ) {
+                            lines.push(a);
+                            lines.push(b);
+                        }
+                    }
+                }
+                for i in y0..=y1 {
+                    let y = i as f64 * step;
+                    let a = DVec3::new(self.camera.target.x - half, y, z);
+                    let b = DVec3::new(self.camera.target.x + half, y, z);
+                    if let (Some(a), Some(b)) = (
+                        Self::make_vertex(view_projection, a, grid_color),
+                        Self::make_vertex(view_projection, b, grid_color),
+                    ) {
+                        lines.push(a);
+                        lines.push(b);
+                    }
+                }
+                let axis_len = half;
+                for (axis, color) in [
+                    (DVec3::X, [0.75, 0.22, 0.20, 1.0]),
+                    (DVec3::Y, [0.20, 0.72, 0.35, 1.0]),
+                ] {
+                    let a = self.camera.target - axis * axis_len;
+                    let b = self.camera.target + axis * axis_len;
+                    if let (Some(a), Some(b)) = (
+                        Self::make_vertex(view_projection, a, color),
+                        Self::make_vertex(view_projection, b, color),
+                    ) {
+                        lines.push(a);
+                        lines.push(b);
+                    }
+                }
+            }
+        }
+
+        if let Ok(mut buffers) = self.gpu_buffers.lock() {
+            buffers.update(&self.gpu_device, &self.gpu_queue, &triangles, &lines);
+        }
+        let _ = view;
+        self.render_dirty = false;
+        self.last_aspect = aspect;
+    }
+
+    fn pick_face(&self, rect: Rect, screen_pos: Pos2) -> Option<u64> {
+        let mesh = self.mesh.as_ref()?;
+        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let radius = self
+            .model_bounds()
+            .map(|(min, max)| (max - min).length() * 0.5)
+            .unwrap_or(100.0)
+            .max(1.0);
+        let (view_projection, _) = self.camera.matrices(aspect as f64, radius);
+        let inverse = view_projection.inverse();
+        let x = ((screen_pos.x - rect.left()) / rect.width()) * 2.0 - 1.0;
+        let y = 1.0 - ((screen_pos.y - rect.top()) / rect.height()) * 2.0;
+        let near = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 0.0, 1.0);
+        let far = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 1.0, 1.0);
+        let origin = near.truncate() / near.w;
+        let direction = (far.truncate() / far.w - origin).normalize();
+        let mut nearest = f64::INFINITY;
+        let mut selected = None;
+        for tri in 0..mesh.indices.len() / 3 {
+            let a = mesh.vertices[mesh.indices[tri * 3]];
+            let b = mesh.vertices[mesh.indices[tri * 3 + 1]];
+            let c = mesh.vertices[mesh.indices[tri * 3 + 2]];
+            if let Some(distance) = ray_triangle(origin, direction, a, b, c) {
+                if distance < nearest {
+                    nearest = distance;
+                    selected = mesh.face_ids.get(tri).copied();
+                }
+            }
+        }
+        selected
     }
 
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("三维视口").strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("三维视口");
             ui.separator();
-            if ui.button("适合窗口").clicked() { self.fit_view(); }
+            for (label, view) in [
+                ("等轴测", "Iso"),
+                ("顶视", "Top"),
+                ("前视", "Front"),
+                ("右视", "Right"),
+                ("左视", "Left"),
+                ("底视", "Bottom"),
+            ] {
+                if ui.small_button(label).clicked() {
+                    self.set_standard_view(view);
+                }
+            }
+            if ui.small_button("适合窗口").clicked() {
+                self.fit_all();
+            }
             ui.checkbox(&mut self.show_grid, "网格");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(format!("缩放 {:.0}%", self.zoom * 100.0));
-            });
+            if ui.button("清除选择").clicked() {
+                self.selected_face = None;
+                self.render_dirty = true;
+            }
         });
         ui.separator();
 
-        let available = ui.available_size();
-        let (rect, response) = ui.allocate_exact_size(available, Sense::drag());
+        let available = ui.available_size().max(Vec2::splat(80.0));
+        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3.0, Color32::from_rgb(25, 29, 35));
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(23, 27, 33));
 
-        if self.show_grid {
-            let step = 25.0 * self.zoom.clamp(0.25, 4.0);
-            let center = rect.center() + self.pan;
-            let grid = Color32::from_rgb(42, 48, 57);
-            let mut x = center.x.rem_euclid(step);
-            while x < rect.width() {
-                painter.line_segment([Pos2::new(rect.left() + x, rect.top()), Pos2::new(rect.left() + x, rect.bottom())], Stroke::new(1.0, grid));
-                x += step;
-            }
-            let mut y = center.y.rem_euclid(step);
-            while y < rect.height() {
-                painter.line_segment([Pos2::new(rect.left(), rect.top() + y), Pos2::new(rect.right(), rect.top() + y)], Stroke::new(1.0, grid));
-                y += step;
-            }
-            painter.line_segment([Pos2::new(rect.left(), center.y), Pos2::new(rect.right(), center.y)], Stroke::new(1.0, Color32::from_rgb(105, 65, 65)));
-            painter.line_segment([Pos2::new(center.x, rect.top()), Pos2::new(center.x, rect.bottom())], Stroke::new(1.0, Color32::from_rgb(65, 95, 125)));
+        let aspect = rect.width() / rect.height().max(1.0);
+        if self.render_dirty || (aspect - self.last_aspect).abs() > 0.002 {
+            self.rebuild_gpu_scene(rect);
         }
 
-        if let Some(scene) = &self.scene {
-            let bounds = scene_bounds(scene);
-            if let Some((min, max)) = bounds {
-                let span = (max - min).max(Vec2::splat(1.0));
-                let scale = (rect.width() / span.x).min(rect.height() / span.y) * 0.72 * self.zoom;
-                let origin = rect.center() + self.pan;
-                let map = |p: egui::Vec2| -> Pos2 {
-                    Pos2::new(origin.x + (p.x - (min.x + max.x) * 0.5) * scale,
-                              origin.y - (p.y - (min.y + max.y) * 0.5) * scale)
-                };
-
-                for (triangle, color) in scene.triangles.iter().zip(scene.color.iter()) {
-                    let points = vec![
-                        map(Vec2::new(triangle[0].x as f32, triangle[0].y as f32)),
-                        map(Vec2::new(triangle[1].x as f32, triangle[1].y as f32)),
-                        map(Vec2::new(triangle[2].x as f32, triangle[2].y as f32)),
-                    ];
-                    painter.add(egui::Shape::convex_polygon(
-                        points,
-                        Color32::from_rgb(color[0], color[1], color[2]),
-                        Stroke::new(0.35, Color32::from_rgb(20, 23, 28)),
-                    ));
-                }
-                draw_polylines(&painter, &scene.edges_visible, &map, Color32::from_rgb(12, 15, 19), 1.1);
-                draw_polylines(&painter, &scene.edges_hidden, &map, Color32::from_gray(105), 0.7);
-            }
-        } else {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER,
-                "打开 STEP 文件以显示模型", egui::FontId::proportional(18.0),
-                Color32::from_gray(150));
-        }
+        painter.add(egui::Shape::Callback(Callback::new_paint_callback(
+            rect,
+            ViewportCallback {
+                buffers: self.gpu_buffers.clone(),
+            },
+        )));
 
         if response.hovered() {
-            let scroll = ui.input(|i| i.raw_scroll_delta.y);
-            if scroll != 0.0 {
-                self.zoom = (self.zoom * (1.0 + scroll * 0.001)).clamp(0.1, 12.0);
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                self.camera.distance = (self.camera.distance * (-scroll as f64 * 0.0015).exp())
+                    .clamp(0.01, 1.0e12);
+                self.render_dirty = true;
             }
         }
-        if response.dragged() {
-            self.pan += response.drag_delta();
+
+        if response.dragged_by(egui::PointerButton::Primary) {
+            let delta = response.drag_delta();
+            self.camera.yaw -= delta.x as f64 * 0.008;
+            self.camera.pitch =
+                (self.camera.pitch + delta.y as f64 * 0.008).clamp(-1.565, 1.565);
+            self.render_dirty = true;
+        }
+
+        if response.dragged_by(egui::PointerButton::Secondary)
+            || (response.dragged() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle)))
+        {
+            let delta = response.drag_delta();
+            let direction = self.camera.direction();
+            let right = direction.cross(DVec3::Z).normalize_or_zero();
+            let up = right.cross(direction).normalize_or_zero();
+            let scale = self.camera.distance / rect.height().max(1.0) as f64 * 1.7;
+            self.camera.target += right * (-delta.x as f64 * scale) + up * (delta.y as f64 * scale);
+            self.render_dirty = true;
+        }
+
+        if response.clicked_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.selected_face = self.pick_face(rect, pos);
+                if let Some(face) = self.selected_face {
+                    self.status = format!("已选择 Face #{face}");
+                } else {
+                    self.status = "未选中拓扑面".into();
+                }
+                self.render_dirty = true;
+            }
+        }
+
+        painter.text(
+            rect.left_top() + Vec2::new(12.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            "LMB: Orbit   RMB/MMB: Pan   Wheel: Zoom",
+            egui::FontId::monospace(11.0),
+            Color32::from_gray(145),
+        );
+    }
+
+    fn draw_properties(&self, ui: &mut egui::Ui) {
+        ui.heading("属性");
+        ui.separator();
+        if let Some(index) = self.selected_model.filter(|i| *i < self.models.len()) {
+            let item = &self.models[index];
+            ui.label(egui::RichText::new(&item.name).strong());
+            let [min, max] = item.solid.bounding_box();
+            egui::Grid::new("property_grid")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.label("拓扑类型"); ui.label("Solid"); ui.end_row();
+                    ui.label("体积"); ui.label(format!("{:.3}", item.solid.volume())); ui.end_row();
+                    ui.label("表面积"); ui.label(format!("{:.3}", item.solid.area())); ui.end_row();
+                    ui.label("包围盒 X"); ui.label(format!("{:.3} ～ {:.3}", min.x, max.x)); ui.end_row();
+                    ui.label("包围盒 Y"); ui.label(format!("{:.3} ～ {:.3}", min.y, max.y)); ui.end_row();
+                    ui.label("包围盒 Z"); ui.label(format!("{:.3} ～ {:.3}", min.z, max.z)); ui.end_row();
+                });
+            if let Some(face_id) = self.selected_face {
+                ui.separator();
+                ui.strong("拓扑面选择");
+                ui.label(format!("Face ID: {face_id}"));
+                if let Some(face) = item.solid.iter_face().find(|face| face.id() == face_id) {
+                    ui.label(format!("面积: {:.3}", face.area()));
+                    ui.label(format!("中心: {:.3}, {:.3}, {:.3}", face.center().x, face.center().y, face.center().z));
+                }
+            }
+        } else {
+            ui.label("请选择模型树中的实体");
         }
     }
 }
 
 impl eframe::App for MyCadApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("menu").resizable(false).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("文件", |ui| {
-                    if ui.button("打开 STEP…").clicked() { ui.close(); self.open_step(); }
-                    if ui.button("保存").clicked() { ui.close(); self.save_step(); }
-                    if ui.button("另存为…").clicked() { ui.close(); self.save_step_as(); }
+                    if ui.button("打开 STEP…").clicked() {
+                        ui.close();
+                        self.open_step();
+                    }
+                    if ui.button("保存").clicked() {
+                        ui.close();
+                        self.save_step();
+                    }
+                    if ui.button("另存为…").clicked() {
+                        ui.close();
+                        self.save_step_as();
+                    }
                     ui.separator();
-                    if ui.button("退出").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                    if ui.button("退出").clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 });
                 ui.menu_button("视图", |ui| {
-                    if ui.button("适合窗口").clicked() { self.fit_view(); ui.close(); }
+                    if ui.button("适合窗口").clicked() {
+                        self.fit_all();
+                        ui.close();
+                    }
                     ui.checkbox(&mut self.show_grid, "显示网格");
                 });
                 ui.menu_button("帮助", |ui| {
                     ui.label("MYcad Rust Edition");
-                    ui.label("egui + cadrum / OpenCASCADE");
+                    ui.label("egui 0.38 · wgpu 30 · cadrum 0.9");
                 });
             });
         });
 
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("📂 打开").clicked() { self.open_step(); }
-                if ui.button("💾 保存").clicked() { self.save_step(); }
+        egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("📂 打开 STEP").clicked() {
+                    self.open_step();
+                }
+                if ui.button("💾 保存").clicked() {
+                    self.save_step();
+                }
                 ui.separator();
-                if ui.button("⌖ 适合窗口").clicked() { self.fit_view(); }
+                if ui.button("⌖ 适合窗口").clicked() {
+                    self.fit_all();
+                }
                 ui.separator();
                 ui.label(egui::RichText::new("MYcad").strong().color(Color32::from_rgb(120, 180, 235)));
-                ui.label("Rust · egui 0.38 · cadrum 0.9");
+                ui.label("Rust · egui 0.38 · wgpu 30 · cadrum 0.9");
             });
         });
 
-        egui::SidePanel::left("model_tree")
-            .default_width(235.0).min_width(180.0).resizable(true)
-            .show(ctx, |ui| {
-                ui.heading("模型结构");
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.collapsing("📦 文档", |ui| {
-                        for (index, item) in self.models.iter().enumerate() {
-                            let selected = self.selected == Some(index);
-                            if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
-                                self.selected = Some(index);
-                            }
-                        }
-                    });
-                });
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.separator();
-                    ui.label(format!("实体数量：{}", self.models.len()));
-                });
-            });
-
-        egui::SidePanel::right("properties")
-            .default_width(265.0).min_width(210.0).resizable(true)
-            .show(ctx, |ui| {
-                ui.heading("属性");
-                ui.separator();
-                if let Some(index) = self.selected.filter(|i| *i < self.models.len()) {
-                    let item = &self.models[index];
-                    ui.label(egui::RichText::new(&item.name).strong());
-                    ui.separator();
-                    let [min, max] = item.solid.bounding_box();
-                    egui::Grid::new("property_grid").num_columns(2).striped(true).show(ui, |ui| {
-                        ui.label("实体序号"); ui.label((index + 1).to_string()); ui.end_row();
-                        ui.label("拓扑类型"); ui.label("Solid"); ui.end_row();
-                        ui.label("体积"); ui.label(format!("{:.3}", item.solid.volume())); ui.end_row();
-                        ui.label("表面积"); ui.label(format!("{:.3}", item.solid.area())); ui.end_row();
-                        ui.label("包围盒 X"); ui.label(format!("{:.3} ～ {:.3}", min.x, max.x)); ui.end_row();
-                        ui.label("包围盒 Y"); ui.label(format!("{:.3} ～ {:.3}", min.y, max.y)); ui.end_row();
-                        ui.label("包围盒 Z"); ui.label(format!("{:.3} ～ {:.3}", min.z, max.z)); ui.end_row();
-                    });
-                } else {
-                    ui.label("请选择模型树中的实体");
-                }
-            });
-
-        egui::TopBottomPanel::bottom("console").resizable(true).default_height(145.0).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("输出");
-                ui.separator();
-                ui.label(&self.status);
-                if ui.button("清空").clicked() { self.log.clear(); }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                for line in &self.log {
-                    ui.label(egui::RichText::new(line).monospace().size(12.0).color(Color32::from_rgb(190, 198, 210)));
-                }
-            });
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| self.draw_viewport(ui));
-
-        egui::TopBottomPanel::bottom("status_bar").exact_height(24.0).show(ctx, |ui| {
+        egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("MYcad");
                 ui.separator();
@@ -376,40 +930,98 @@ impl eframe::App for MyCadApp {
                 });
             });
         });
+
+        egui::Panel::bottom("console")
+            .default_size(130.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("输出");
+                    ui.separator();
+                    if ui.button("清空").clicked() {
+                        self.log.clear();
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &self.log {
+                            ui.label(
+                                egui::RichText::new(line)
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(Color32::from_rgb(190, 198, 210)),
+                            );
+                        }
+                    });
+            });
+
+        egui::Panel::left("model_tree")
+            .default_size(230.0)
+            .min_size(165.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.heading("模型结构");
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.collapsing("📦 文档", |ui| {
+                        for (index, item) in self.models.iter().enumerate() {
+                            let selected = self.selected_model == Some(index);
+                            if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
+                                self.selected_model = Some(index);
+                                self.selected_face = None;
+                            }
+                        }
+                    });
+                });
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.separator();
+                    ui.label(format!("实体数量：{}", self.models.len()));
+                });
+            });
+
+        egui::Panel::right("properties")
+            .default_size(270.0)
+            .min_size(220.0)
+            .resizable(true)
+            .show(ui, |ui| self.draw_properties(ui));
+
+        egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
     }
 }
 
-fn scene_bounds(scene: &Scene2D) -> Option<(Vec2, Vec2)> {
-    let mut min = Vec2::splat(f32::INFINITY);
-    let mut max = Vec2::splat(f32::NEG_INFINITY);
-    for triangle in &scene.triangles {
-        for point in triangle {
-            min.x = min.x.min(point.x as f32);
-            min.y = min.y.min(point.y as f32);
-            max.x = max.x.max(point.x as f32);
-            max.y = max.y.max(point.y as f32);
-        }
-    }
-    if min.x.is_finite() && max.x.is_finite() { Some((min, max)) } else { None }
+fn nice_grid_step(raw: f64) -> f64 {
+    let power = 10.0_f64.powf(raw.max(0.001).log10().floor());
+    let normalized = raw / power;
+    let factor = if normalized < 2.0 {
+        1.0
+    } else if normalized < 5.0 {
+        2.0
+    } else {
+        5.0
+    };
+    factor * power
 }
 
-fn draw_polylines(
-    painter: &egui::Painter,
-    points: &[cadrum::DVec2],
-    map: &impl Fn(Vec2) -> Pos2,
-    color: Color32,
-    width: f32,
-) {
-    let mut previous: Option<Pos2> = None;
-    for point in points {
-        if point.x.is_nan() || point.y.is_nan() {
-            previous = None;
-            continue;
-        }
-        let current = map(Vec2::new(point.x as f32, point.y as f32));
-        if let Some(last) = previous {
-            painter.line_segment([last, current], Stroke::new(width, color));
-        }
-        previous = Some(current);
+fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+    let edge1 = b - a;
+    let edge2 = c - a;
+    let p = direction.cross(edge2);
+    let determinant = edge1.dot(p);
+    if determinant.abs() < 1.0e-10 {
+        return None;
     }
+    let inverse = 1.0 / determinant;
+    let t = origin - a;
+    let u = t.dot(p) * inverse;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = t.cross(edge1);
+    let v = direction.dot(q) * inverse;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let distance = edge2.dot(q) * inverse;
+    (distance > 0.0).then_some(distance)
 }
