@@ -200,7 +200,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("MYcad viewport pipeline layout"),
-            bind_group_layouts: &[&camera_layout],
+            bind_group_layouts: &[Some(&camera_layout)],
             immediate_size: 0,
         });
 
