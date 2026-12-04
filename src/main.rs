@@ -35,6 +35,7 @@ struct ModelItem {
 struct BackgroundStep {
     brep: Vec<u8>,
     meshes: Vec<Mesh>,
+    model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     face_ids_by_model: Vec<Vec<u64>>,
     elapsed: Duration,
 }
@@ -427,6 +428,7 @@ struct MyCadApp {
     meshes: Vec<Mesh>,
     model_vertex_cache: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     dirty_models: Vec<bool>,
+    gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
     selected_model: Option<usize>,
     selected_face: Option<u64>,
@@ -465,6 +467,7 @@ impl MyCadApp {
             meshes: Vec::new(),
             model_vertex_cache: Vec::new(),
             dirty_models: Vec::new(),
+            gpu_dirty_models: Vec::new(),
             grid_dirty: true,
             selected_model: None,
             selected_face: None,
@@ -493,11 +496,16 @@ impl MyCadApp {
         if index < self.dirty_models.len() {
             self.dirty_models[index] = true;
         }
+        if index < self.gpu_dirty_models.len() {
+            self.gpu_dirty_models[index] = true;
+        }
     }
 
     fn mark_all_models_dirty(&mut self) {
         self.dirty_models.resize(self.meshes.len(), true);
         self.dirty_models.fill(true);
+        self.gpu_dirty_models.resize(self.meshes.len(), true);
+        self.gpu_dirty_models.fill(true);
     }
 
     fn log(&mut self, message: impl Into<String>) {
@@ -541,6 +549,7 @@ impl MyCadApp {
         self.meshes = meshes;
         self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
         self.dirty_models = vec![true; self.meshes.len()];
+        self.gpu_dirty_models = vec![true; self.meshes.len()];
         self.grid_dirty = true;
         self.geometry_dirty = true;
         self.status = format!("网格更新完成：{} 个独立实体网格", self.meshes.len());
@@ -580,15 +589,17 @@ impl MyCadApp {
                     Solid::write_brep(solids.iter(), &mut brep)
                         .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
                     let mut meshes = Vec::with_capacity(solids.len());
+                    let mut model_vertices = Vec::with_capacity(solids.len());
                     let face_ids_by_model = solids.iter()
                         .map(|solid| solid.iter_face().map(|face| face.id()).collect())
                         .collect();
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), Default::default())
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
+                        model_vertices.push(Self::build_model_vertices(&mesh, index, Some(0), None, None));
                         meshes.push(mesh);
                     }
-                    Ok(BackgroundStep { brep, meshes, face_ids_by_model, elapsed: started.elapsed() })
+                    Ok(BackgroundStep { brep, meshes, model_vertices, face_ids_by_model, elapsed: started.elapsed() })
                 })();
                 let _ = sender.send(result);
             })
@@ -633,8 +644,9 @@ impl MyCadApp {
                                     visible: true,
                                 }).collect();
                                 self.meshes = remapped_meshes;
-                                self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
-                                self.dirty_models = vec![true; self.meshes.len()];
+                                self.model_vertex_cache = loaded.model_vertices;
+                                self.dirty_models = vec![false; self.meshes.len()];
+                                self.gpu_dirty_models = vec![true; self.meshes.len()];
                                 self.grid_dirty = true;
                                 self.geometry_dirty = true;
                                 self.render_dirty = true;
@@ -803,6 +815,62 @@ impl MyCadApp {
         }
     }
 
+    fn build_model_vertices(
+        mesh: &Mesh,
+        model_index: usize,
+        selected_model: Option<usize>,
+        selected_face: Option<u64>,
+        selected_edge: Option<usize>,
+    ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
+        let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
+        let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
+        let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
+        for triangle in 0..(mesh.indices.len() / 3) {
+            let i0 = mesh.indices[triangle * 3];
+            let i1 = mesh.indices[triangle * 3 + 1];
+            let i2 = mesh.indices[triangle * 3 + 2];
+            let face_id = mesh.face_ids.get(triangle).copied().unwrap_or(0);
+            let normal = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2]).normalize_or_zero();
+            let shade = (0.28 + normal.dot(light).max(0.0) * 0.72) as f32;
+            let mut color = mesh.colormap.get(&face_id)
+                .map(|c| c.to_linear()).unwrap_or([0.72, 0.76, 0.81]);
+            if selected_model == Some(model_index) && selected_face == Some(face_id) {
+                color = [1.0, 0.58, 0.12];
+            }
+            let color = [
+                (color[0] * shade).clamp(0.0, 1.0),
+                (color[1] * shade).clamp(0.0, 1.0),
+                (color[2] * shade).clamp(0.0, 1.0),
+                1.0,
+            ];
+            triangles.extend_from_slice(&[
+                Self::make_vertex(mesh.vertices[i0], color),
+                Self::make_vertex(mesh.vertices[i1], color),
+                Self::make_vertex(mesh.vertices[i2], color),
+            ]);
+        }
+        let mut previous: Option<DVec3> = None;
+        let mut edge_index = 0usize;
+        for point in &mesh.edges {
+            if !point.is_finite() {
+                previous = None;
+                continue;
+            }
+            if let Some(last) = previous {
+                let edge_color = if selected_model == Some(model_index) && selected_edge == Some(edge_index) {
+                    [1.0, 0.48, 0.08, 1.0]
+                } else {
+                    [0.055, 0.065, 0.08, 1.0]
+                };
+                lines.push(Self::make_vertex(last, edge_color));
+                lines.push(Self::make_vertex(*point, edge_color));
+                edge_index += 1;
+            }
+            previous = Some(*point);
+        }
+        (triangles, lines)
+    }
+
     fn update_camera_uniform(&self, aspect: f32) {
         let radius = self.model_bounds()
             .map(|(min, max)| (max - min).length() * 0.5)
@@ -835,9 +903,13 @@ impl MyCadApp {
         if self.model_vertex_cache.len() != self.meshes.len() {
             self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
             self.dirty_models = vec![true; self.meshes.len()];
+            self.gpu_dirty_models = vec![true; self.meshes.len()];
         }
         if self.dirty_models.len() != self.meshes.len() {
             self.dirty_models = vec![true; self.meshes.len()];
+        }
+        if self.gpu_dirty_models.len() != self.meshes.len() {
+            self.gpu_dirty_models = vec![true; self.meshes.len()];
         }
 
         for model_index in 0..self.meshes.len() {
@@ -845,64 +917,11 @@ impl MyCadApp {
                 continue;
             }
             let mesh = &self.meshes[model_index];
-            // Each source triangle expands to exactly three GPU vertices. Reserve
-            // upfront to avoid repeated reallocations on large STEP assemblies.
-            let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
-            let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
-            if !self.models.get(model_index).is_some_and(|model| model.visible) {
-                self.model_vertex_cache[model_index] = (triangles, lines);
-                continue;
-            }
-            let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
-            for triangle in 0..(mesh.indices.len() / 3) {
-                let i0 = mesh.indices[triangle * 3];
-                let i1 = mesh.indices[triangle * 3 + 1];
-                let i2 = mesh.indices[triangle * 3 + 2];
-                let face_id = mesh.face_ids.get(triangle).copied().unwrap_or(0);
-                let normal = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2])
-                    .normalize_or_zero();
-                let diffuse = normal.dot(light).max(0.0);
-                let shade = (0.28 + diffuse * 0.72) as f32;
-                let base = mesh.colormap.get(&face_id);
-                let mut color = base
-                    .map(|c| c.to_linear())
-                    .unwrap_or([0.72, 0.76, 0.81]);
-                if self.selected_model == Some(model_index) && self.selected_face == Some(face_id) {
-                    color = [1.0, 0.58, 0.12];
-                }
-                let color = [
-                    (color[0] * shade).clamp(0.0, 1.0),
-                    (color[1] * shade).clamp(0.0, 1.0),
-                    (color[2] * shade).clamp(0.0, 1.0),
-                    1.0,
-                ];
-                triangles.extend_from_slice(&[
-                    Self::make_vertex(mesh.vertices[i0], color),
-                    Self::make_vertex(mesh.vertices[i1], color),
-                    Self::make_vertex(mesh.vertices[i2], color),
-                ]);
-            }
-
-            let mut previous: Option<DVec3> = None;
-            let mut edge_index = 0usize;
-            for point in &mesh.edges {
-                if point.x.is_nan() || point.y.is_nan() || point.z.is_nan() {
-                    previous = None;
-                    continue;
-                }
-                if let Some(last) = previous {
-                    let edge_color = if self.selected_model == Some(model_index) && self.selected_edge == Some(edge_index) {
-                        [1.0, 0.48, 0.08, 1.0]
-                    } else {
-                        [0.055, 0.065, 0.08, 1.0]
-                    };
-                    lines.push(Self::make_vertex(last, edge_color));
-                    lines.push(Self::make_vertex(*point, edge_color));
-                    edge_index += 1;
-                }
-                previous = Some(*point);
-            }
-            self.model_vertex_cache[model_index] = (triangles, lines);
+            self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
+                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge)
+            } else {
+                (Vec::new(), Vec::new())
+            };
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
@@ -975,10 +994,11 @@ impl MyCadApp {
             &self.gpu_device,
             &self.gpu_queue,
             &self.model_vertex_cache,
-            &self.dirty_models,
+            &self.gpu_dirty_models,
             grid_update,
         );
         self.dirty_models.fill(false);
+        self.gpu_dirty_models.fill(false);
         self.grid_dirty = false;
         self.geometry_dirty = false;
         self.render_dirty = false;
