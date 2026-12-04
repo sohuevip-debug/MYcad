@@ -717,6 +717,7 @@ impl MyCadApp {
                         let brep_restore = restore_started.elapsed();
                         match restored {
                             Ok(solids) if solids.len() == loaded.meshes.len() => {
+                                let install_started = Instant::now();
                                 let mut remapped_meshes = loaded.meshes;
                                 for (index, solid) in solids.iter().enumerate() {
                                     let old_ids = loaded.face_ids_by_model.get(index).cloned().unwrap_or_default();
@@ -754,15 +755,17 @@ impl MyCadApp {
                                 self.selected_edge = None;
                                 self.current_file = path.clone();
                                 self.fit_all();
+                                let ui_install = install_started.elapsed();
                                 let elapsed = worker_elapsed.as_secs_f32();
                                 self.status = format!("模型已载入：{} 个实体，后台 {:.2}s / BREP 恢复 {:.2}s", self.models.len(), elapsed, brep_restore.as_secs_f32());
                                 self.log(format!(
-                                    "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | BREP 恢复 {:.2}s | 后台合计 {:.2}s | {}",
+                                    "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | BREP 恢复 {:.2}s | UI 安装/面映射 {:.2}s | 后台合计 {:.2}s | {}",
                                     self.models.len(),
                                     step_parse.as_secs_f32(),
                                     brep_serialize.as_secs_f32(),
                                     mesh_and_staging.as_secs_f32(),
                                     brep_restore.as_secs_f32(),
+                                    ui_install.as_secs_f32(),
                                     elapsed,
                                     path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                                 ));
