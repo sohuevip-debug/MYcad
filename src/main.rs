@@ -645,6 +645,8 @@ impl MyCadApp {
         } else {
             self.camera = Camera::default();
         }
+        self.grid_dirty = true;
+        self.geometry_dirty = true;
         self.render_dirty = true;
     }
 
@@ -654,6 +656,8 @@ impl MyCadApp {
         let [min, max] = item.solid.bounding_box();
         self.camera.target = (min + max) * 0.5;
         self.camera.distance = (max - min).length().max(1.0) * 2.6;
+        self.grid_dirty = true;
+        self.geometry_dirty = true;
         self.render_dirty = true;
     }
 
@@ -1072,6 +1076,8 @@ impl MyCadApp {
             let up = right.cross(direction).normalize_or_zero();
             let scale = self.camera.distance / rect.height().max(1.0) as f64 * 1.7;
             self.camera.target += right * (-delta.x as f64 * scale) + up * (delta.y as f64 * scale);
+            self.grid_dirty = true;
+            self.geometry_dirty = true;
             self.render_dirty = true;
         }
 
