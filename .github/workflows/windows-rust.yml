@@ -3,6 +3,8 @@ name: Windows Rust build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'mycad/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -10,6 +12,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write
 
 jobs:
   check:
@@ -28,11 +33,26 @@ jobs:
           New-Item -ItemType Directory -Force -Path mycad | Out-Null
           Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
           @(
-            "Commit: $env:GITHUB_SHA"
+            "Source commit: $env:GITHUB_SHA"
             "Workflow run: $env:GITHUB_RUN_ID"
             "Configuration: release"
             "Target: x86_64-pc-windows-msvc"
+            "Built at (UTC): $(Get-Date -AsUTC -Format o)"
           ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
+      - name: Commit executable into mycad directory
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mycad/mycad.exe mycad/BUILD_INFO.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Publish MYcad Windows build"
+            git push origin "HEAD:$env:GITHUB_REF_NAME"
+          } else {
+            Write-Host "The mycad directory already contains this exact build."
+          }
       - name: Upload MYcad Windows build
         uses: actions/upload-artifact@v4
         with:

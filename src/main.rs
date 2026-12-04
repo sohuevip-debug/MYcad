@@ -20,8 +20,7 @@ fn startup_log(message: &str) {
 }
 
 fn chrono_free_timestamp() -> String {
-    // A monotonic timestamp is sufficient to order startup diagnostics without
-    // adding a date/time dependency to the executable.
+    // Wall-clock timestamps make startup logs easier to correlate with Windows events.
     format!("{:?}", std::time::SystemTime::now())
 }
 
@@ -591,11 +590,12 @@ struct MyCadApp {
 
 impl MyCadApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        startup_log("MyCadApp::new entered.");
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let render_state = cc
-            .wgpu_render_state
-            .as_ref()
-            .expect("MYcad requires eframe's wgpu renderer");
+        let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
+            panic!("MYcad 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
+        });
+        startup_log("eframe wgpu render state acquired; creating CAD render pipelines.");
         let gpu_buffers = Arc::new(Mutex::new(RenderBuffers::new(
             &render_state.device,
             render_state.target_format,
@@ -632,7 +632,9 @@ impl MyCadApp {
             loading_path: None,
             loading_started: None,
         };
+        startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
+        startup_log("Built-in demo solid and mesh initialized; desktop UI is ready.");
         app
     }
 
@@ -660,6 +662,7 @@ impl MyCadApp {
     }
 
     fn add_demo_model(&mut self) {
+        startup_log("Creating demo OCCT solid.");
         let solid = Solid::cube(
             DVec3::new(-40.0, -27.5, -17.5),
             DVec3::new(40.0, 27.5, 17.5),
@@ -683,6 +686,7 @@ impl MyCadApp {
             area: metrics.area,
         });
         self.selected_model = Some(0);
+        startup_log("Demo OCCT solid created; tessellating initial viewport mesh.");
         self.rebuild_mesh();
         self.fit_all();
         self.log("已创建示例实体。打开 STEP 文件可载入实际模型。");
