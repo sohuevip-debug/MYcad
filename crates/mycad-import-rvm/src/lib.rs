@@ -1,57 +1,359 @@
-use std::path::PathBuf;
+use std::{
+    collections::HashSet,
+    fs::File,
+    path::Path,
+};
+
+use cadrum::{Color, DVec3, Mesh};
+use glam::{Affine3A, Vec3};
+use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
+use rvm_rs::{
+    Store, Visitor, parse_rvm, traverse,
+    export::tessellator::{Tessellate, get_scale},
+    store::{Attribute, Geometry, GeometryKind, GeometryId, Node, NodeId, NodeKind},
+};
 
-fn rvmparser_executable() -> Result<PathBuf, String> {
-    let executable_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
-    let mut candidates = Vec::new();
-    if let Some(dir) = executable_dir {
-        candidates.push(dir.join("workers").join("rvm").join("rvmparser.exe"));
-        if let Some(parent) = dir.parent() {
-            candidates.push(parent.join("mycad").join("workers").join("rvm").join("rvmparser.exe"));
-        }
-    }
-    if let Ok(dir) = std::env::current_dir() {
-        candidates.push(dir.join("mycad").join("workers").join("rvm").join("rvmparser.exe"));
-        candidates.push(dir.join("workers").join("rvm").join("rvmparser.exe"));
-    }
-    candidates.into_iter().find(|path| path.is_file())
-        .ok_or_else(|| "找不到原生 RVM 解析器 workers/rvm/rvmparser.exe".to_string())
+struct ImportVisitor {
+    models: Vec<ImportedModel>,
+    names: Vec<String>,
+    transforms: Vec<Affine3A>,
+    next_face_id: u64,
+    error: Option<String>,
 }
 
-pub fn import(path: &std::path::Path) -> Result<Vec<ImportedModel>, String> {
-    let parser = rvmparser_executable()?;
-    let unique = format!("MYcad-rvm-{}-{}", std::process::id(), std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
-    let directory = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&directory).map_err(|error| format!("创建 RVM 临时目录失败：{error}"))?;
-    let glb_path = directory.join("model.glb");
-    let result = (|| {
-        let output = std::process::Command::new(&parser)
-            .arg(format!("--output-gltf={}", glb_path.display()))
-            .arg("--output-gltf-attributes=true")
-            .arg("--output-gltf-rotate-z-to-y=false")
-            .arg("--output-gltf-merge-geos=false")
-            .arg("--tolerance=0.1")
-            .arg(path)
-            .args(rvm_attribute_sidecars(path))
-            .output()
-            .map_err(|error| format!("启动原生 RVM 解析器失败：{error}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            return Err(format!("RVM 解析失败（退出码 {:?}）：{} {}", output.status.code(), stderr.trim(), stdout.trim()));
+impl Default for ImportVisitor {
+    fn default() -> Self {
+        Self {
+            models: Vec::new(),
+            names: Vec::new(),
+            transforms: Vec::new(),
+            next_face_id: 0,
+            error: None,
         }
-        let glb = std::fs::read(&glb_path)
-            .map_err(|error| format!("RVM GLB 输出读取失败：{error}"))?;
-        mycad_import_rvt::parse_gltf_models(&glb)
-    })();
-    let _ = std::fs::remove_dir_all(&directory);
-    result
+    }
 }
 
-fn rvm_attribute_sidecars(path: &std::path::Path) -> Vec<PathBuf> {
-    ["att", "txt"].into_iter()
-        .map(|extension| path.with_extension(extension))
-        .filter(|candidate| candidate.is_file())
-        .collect()
+impl Visitor for ImportVisitor {
+    fn visit_node(&mut self, _node_id: NodeId, node: &Node, store: &mut Store) {
+        let (name, local_transform) = match &node.kind {
+            NodeKind::File(file) => (
+                store.get_string(file.info).to_owned(),
+                Affine3A::IDENTITY,
+            ),
+            NodeKind::Model(model) => (
+                store.get_string(model.name).to_owned(),
+                Affine3A::IDENTITY,
+            ),
+            NodeKind::Group(group) => (
+                store.get_string(group.name).to_owned(),
+                Affine3A::from_translation(group.translation),
+            ),
+        };
+
+        let parent = self.transforms.last().copied().unwrap_or(Affine3A::IDENTITY);
+        self.transforms.push(parent * local_transform);
+        self.names.push(name);
+    }
+
+    fn visit_geometry(
+        &mut self,
+        _geometry_id: GeometryId,
+        geometry: &Geometry,
+        _store: &mut Store,
+    ) {
+        if self.error.is_some() {
+            return;
+        }
+
+        let triangulation = match &geometry.kind {
+            GeometryKind::Pyramid(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::Box(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::RectangularTorus(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::CircularTorus(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::EllipticalDish(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::SphericalDish(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::Snout(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::Cylinder(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::Sphere(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::Line(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+            GeometryKind::FacetGroup(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
+        };
+
+        if triangulation.vertices.len() % 3 != 0
+            || triangulation.indices.len() < 3
+            || triangulation.indices.len() % 3 != 0
+        {
+            self.error = Some("RVM 几何细分结果格式无效".to_string());
+            return;
+        }
+
+        let parent = self.transforms.last().copied().unwrap_or(Affine3A::IDENTITY);
+        let world = parent * geometry.transform;
+        let positions: Vec<Vec3> = triangulation
+            .vertices
+            .chunks_exact(3)
+            .map(|v| world.transform_point3(Vec3::new(v[0], v[1], v[2])))
+            .collect();
+
+        if triangulation.indices.iter().any(|&index| index as usize >= positions.len()) {
+            self.error = Some("RVM 几何索引超出顶点范围".to_string());
+            return;
+        }
+
+        let mut local_normals: Vec<Vec3> = if triangulation.normals.len() == triangulation.vertices.len() {
+            triangulation.normals
+                .chunks_exact(3)
+                .map(|n| Vec3::new(n[0], n[1], n[2]))
+                .collect()
+        } else {
+            vec![Vec3::ZERO; positions.len()]
+        };
+
+        if triangulation.normals.len() != triangulation.vertices.len() {
+            for triangle in triangulation.indices.chunks_exact(3) {
+                let (a, b, c) = (
+                    triangle[0] as usize,
+                    triangle[1] as usize,
+                    triangle[2] as usize,
+                );
+                let va = Vec3::new(
+                    triangulation.vertices[a * 3],
+                    triangulation.vertices[a * 3 + 1],
+                    triangulation.vertices[a * 3 + 2],
+                );
+                let vb = Vec3::new(
+                    triangulation.vertices[b * 3],
+                    triangulation.vertices[b * 3 + 1],
+                    triangulation.vertices[b * 3 + 2],
+                );
+                let vc = Vec3::new(
+                    triangulation.vertices[c * 3],
+                    triangulation.vertices[c * 3 + 1],
+                    triangulation.vertices[c * 3 + 2],
+                );
+                let normal = (vb - va).cross(vc - va).normalize_or_zero();
+                local_normals[a] += normal;
+                local_normals[b] += normal;
+                local_normals[c] += normal;
+            }
+        }
+
+        let normals: Vec<DVec3> = local_normals
+            .into_iter()
+            .map(|normal| {
+                let transformed = world.transform_vector3(normal).normalize_or_zero();
+                DVec3::new(transformed.x as f64, transformed.y as f64, transformed.z as f64)
+            })
+            .collect();
+
+        let vertices: Vec<DVec3> = positions
+            .iter()
+            .map(|point| DVec3::new(point.x as f64, point.y as f64, point.z as f64))
+            .collect();
+
+        if vertices.is_empty() || vertices.iter().any(|point| !point.is_finite()) {
+            self.error = Some("RVM 几何包含空顶点或非有限坐标".to_string());
+            return;
+        }
+
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        for point in &vertices {
+            min = min.min(*point);
+            max = max.max(*point);
+        }
+
+        let face_id = self.next_face_id;
+        self.next_face_id = self.next_face_id.saturating_add(1);
+        let color = geometry.color_rgb.max(geometry.color);
+        let mesh = Mesh {
+            vertices,
+            normals,
+            indices: triangulation.indices.iter().map(|&index| index as usize).collect(),
+            face_ids: vec![face_id; triangulation.indices.len() / 3],
+            colormap: std::collections::HashMap::from([(
+                face_id,
+                Color {
+                    r: ((color >> 16) & 0xff) as f32 / 255.0,
+                    g: ((color >> 8) & 0xff) as f32 / 255.0,
+                    b: (color & 0xff) as f32 / 255.0,
+                },
+            )]),
+            edges: Vec::new(),
+        };
+
+        let hierarchy = self.names.iter().filter(|name| !name.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+        let name = if hierarchy.is_empty() {
+            format!("RVM Geometry {}", face_id + 1)
+        } else {
+            format!("{hierarchy} / Geometry {}", face_id + 1)
+        };
+
+        self.models.push(ImportedModel {
+            name,
+            bounds: [min, max],
+            mesh,
+        });
+    }
+
+    fn leave_node(&mut self, _node_id: NodeId, _node: &Node, _store: &mut Store) {
+        self.transforms.pop();
+        self.names.pop();
+    }
+}
+
+pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
+    let file = File::open(path)
+        .map_err(|error| format!("打开 RVM 文件失败：{error}"))?;
+    let mmap = unsafe { Mmap::map(&file) }
+        .map_err(|error| format!("映射 RVM 文件失败：{error}"))?;
+
+    let mut store = Store::new();
+    parse_rvm(&mmap, &mut store)
+        .map_err(|error| format!("RVM Rust 解析失败：{error}"))?;
+
+    apply_attribute_sidecars(path, &mut store)?;
+
+    let mut visitor = ImportVisitor::default();
+    traverse(&mut store, &mut visitor);
+
+    if let Some(error) = visitor.error {
+        return Err(error);
+    }
+    if visitor.models.is_empty() {
+        return Err("RVM 文件已解析，但没有生成可显示的三角网格".to_string());
+    }
+
+    Ok(visitor.models)
+}
+
+fn apply_attribute_sidecars(path: &Path, store: &mut Store) -> Result<(), String> {
+    for extension in ["att", "txt"] {
+        let sidecar = path.with_extension(extension);
+        if !sidecar.is_file() {
+            continue;
+        }
+        let content = std::fs::read_to_string(&sidecar)
+            .map_err(|error| format!("读取 RVM 属性文件 {} 失败：{error}", sidecar.display()))?;
+        attach_attributes(&content, store);
+    }
+    Ok(())
+}
+
+fn attach_attributes(content: &str, store: &mut Store) {
+    let mut stack: Vec<(usize, NodeId)> = Vec::new();
+    let mut used = HashSet::new();
+
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = line.chars().take_while(|ch| ch.is_whitespace()).count();
+        let trimmed = line.trim();
+
+        if let Some(raw_name) = trimmed.strip_prefix("NEW") {
+            let name = raw_name.trim().trim_matches(|ch| ch == '\'' || ch == '"');
+            while let Some((parent_indent, _)) = stack.last().copied() {
+                if parent_indent < indent {
+                    break;
+                }
+                stack.pop();
+            }
+
+            let target = if let Some((_, parent)) = stack.last().copied() {
+                find_child_group(store, parent, name, &used)
+            } else {
+                find_group_in_roots(store, name, &used)
+            };
+
+            if let Some(node_id) = target {
+                used.insert(node_id);
+                stack.push((indent, node_id));
+            }
+        } else if trimmed == "END" {
+            stack.pop();
+        } else if trimmed.contains(":=") {
+            let Some((_, node_id)) = stack.last().copied() else {
+                continue;
+            };
+            let pairs: Vec<(String, String)> = trimmed
+                .split("&end&")
+                .filter_map(|part| {
+                    let (key, value) = part.trim().split_once(":=")?;
+                    Some((
+                        key.trim().to_string(),
+                        value.trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string(),
+                    ))
+                })
+                .collect();
+
+            let interned: Vec<(rvm_rs::store::StringId, rvm_rs::store::StringId)> = pairs
+                .iter()
+                .map(|(key, value)| (store.intern_string(key), store.intern_string(value)))
+                .collect();
+
+            if let Some(node) = store.get_node_mut(node_id) {
+                if let NodeKind::Group(group) = &mut node.kind {
+                    group.attributes.extend(
+                        interned.into_iter().map(|(key, value)| Attribute { key, value }),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn find_group_in_roots(store: &Store, name: &str, used: &HashSet<NodeId>) -> Option<NodeId> {
+    for &root in store.roots() {
+        if let Some(found) = find_group_recursive(store, root, name, used) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_group_recursive(
+    store: &Store,
+    node_id: NodeId,
+    name: &str,
+    used: &HashSet<NodeId>,
+) -> Option<NodeId> {
+    let node = store.get_node(node_id)?;
+    if let NodeKind::Group(group) = &node.kind {
+        if !used.contains(&node_id) && store.get_string(group.name) == name {
+            return Some(node_id);
+        }
+    }
+
+    let mut child = node.first_child;
+    while let Some(child_id) = child {
+        if let Some(found) = find_group_recursive(store, child_id, name, used) {
+            return Some(found);
+        }
+        child = store.get_node(child_id).and_then(|child_node| child_node.next);
+    }
+    None
+}
+
+fn find_child_group(
+    store: &Store,
+    parent: NodeId,
+    name: &str,
+    used: &HashSet<NodeId>,
+) -> Option<NodeId> {
+    let mut child = store.get_node(parent).and_then(|node| node.first_child);
+    while let Some(child_id) = child {
+        if !used.contains(&child_id) {
+            if let Some(node) = store.get_node(child_id) {
+                if let NodeKind::Group(group) = &node.kind {
+                    if store.get_string(group.name) == name {
+                        return Some(child_id);
+                    }
+                }
+            }
+        }
+        child = store.get_node(child_id).and_then(|node| node.next);
+    }
+    None
 }
