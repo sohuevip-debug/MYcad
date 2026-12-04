@@ -21,6 +21,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configure access to private RVM parser repository
+        shell: pwsh
+        env:
+          RVM_RS_TOKEN: ${{ secrets.RVM_RS_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RVM_RS_TOKEN)) {
+            throw "Missing repository secret RVM_RS_TOKEN. Add a read-only token with access to sohuevip-debug/rvm-rs."
+          }
+          $pair = "x-access-token:$env:RVM_RS_TOKEN"
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+          git config --global http.https://github.com/.extraheader "AUTHORIZATION: basic $encoded"
+          "CARGO_NET_GIT_FETCH_WITH_CLI=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Rust dependencies and build outputs
