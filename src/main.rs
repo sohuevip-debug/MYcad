@@ -331,6 +331,7 @@ struct GpuVertex {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraUniform {
     view_projection: [[f32; 4]; 4],
+    camera_position: [f32; 4],
 }
 
 struct ModelRenderBuffer {
@@ -390,10 +391,12 @@ struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) world_position: vec3<f32>,
 };
 
 struct Camera {
     view_projection: mat4x4<f32>,
+    camera_position: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -407,6 +410,7 @@ fn vs_main(
     out.position = camera.view_projection * world_position;
     out.color = color;
     out.normal = normal.xyz;
+    out.world_position = world_position.xyz;
     return out;
 }
 
@@ -419,15 +423,20 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     let n = normalize(in.normal);
-    let key_light = normalize(vec3<f32>(-0.45, -0.55, 0.72));
-    let fill_light = normalize(vec3<f32>(0.60, 0.35, 0.55));
-    let key = max(dot(n, key_light), 0.0);
-    let fill = max(dot(n, fill_light), 0.0);
+    let light_dir = normalize(vec3<f32>(-0.45, -0.55, 0.72));
+    let fill_dir = normalize(vec3<f32>(0.60, 0.35, 0.55));
+    let view_dir = normalize(camera.camera_position.xyz - in.world_position);
+    let diffuse = max(dot(n, light_dir), 0.0);
+    let fill = max(dot(n, fill_dir), 0.0);
 
-    // High ambient contribution keeps CAD surfaces readable; two broad lights
-    // preserve shape cues without the harsh black faces of the old CPU shading.
-    let illumination = 0.46 + 0.48 * key + 0.20 * fill;
-    let lit = min(in.color.rgb * illumination, vec3<f32>(1.0));
+    // Blinn-Phong highlight adds a controlled CAD-style polished-metal sheen.
+    let half_vector = normalize(light_dir + view_dir);
+    let specular = pow(max(dot(n, half_vector), 0.0), 48.0) * 0.32;
+    let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0) * 0.06;
+    let illumination = 0.38 + 0.55 * diffuse + 0.16 * fill;
+    let base = in.color.rgb * illumination;
+    let highlight = vec3<f32>(1.0, 0.96, 0.88) * (specular + rim);
+    let lit = min(base + highlight, vec3<f32>(1.0));
     return vec4<f32>(lit, in.color.a);
 }
 "#.into(),
@@ -1388,10 +1397,12 @@ impl MyCadApp {
             .max(1.0);
         let (view_projection, _) = self.camera.matrices(aspect as f64, radius);
         let columns = view_projection.to_cols_array();
+        let camera_position = self.camera.target + self.camera.direction() * self.camera.distance;
         let uniform = CameraUniform {
             view_projection: std::array::from_fn(|column| {
                 std::array::from_fn(|row| columns[column * 4 + row] as f32)
             }),
+            camera_position: [camera_position.x as f32, camera_position.y as f32, camera_position.z as f32, 1.0],
         };
         self.gpu_queue.write_buffer(
             &self.gpu_buffers.lock().expect("GPU buffers poisoned").camera_buffer,
