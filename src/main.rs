@@ -615,7 +615,7 @@ impl MyCadApp {
         let mut triangles = Vec::<GpuVertex>::new();
         let mut lines = Vec::<GpuVertex>::new();
 
-        if let Some(mesh) = &self.mesh {
+        for (model_index, mesh) in self.meshes.iter().enumerate() {
             let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
             for triangle in 0..(mesh.indices.len() / 3) {
                 let i0 = mesh.indices[triangle * 3];
