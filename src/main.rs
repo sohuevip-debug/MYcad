@@ -863,8 +863,16 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DisplayMode {
+    Shaded,
+    ShadedWithEdges,
+    Wireframe,
+}
+
 struct ViewportCallback {
     buffers: Arc<Mutex<RenderBuffers>>,
+    display_mode: DisplayMode,
 }
 
 impl CallbackTrait for ViewportCallback {
@@ -876,18 +884,22 @@ impl CallbackTrait for ViewportCallback {
     ) {
         let Ok(buffers) = self.buffers.lock() else { return };
         render_pass.set_bind_group(0, &buffers.camera_bind_group, &[]);
-        render_pass.set_pipeline(&buffers.triangle_pipeline);
-        for batch in buffers.batch_buffers.iter().flatten() {
-            if batch.triangle_count > 0 {
-                render_pass.set_vertex_buffer(0, batch.triangle_buffer.slice(..));
-                render_pass.draw(0..batch.triangle_count, 0..1);
+        if self.display_mode != DisplayMode::Wireframe {
+            render_pass.set_pipeline(&buffers.triangle_pipeline);
+            for batch in buffers.batch_buffers.iter().flatten() {
+                if batch.triangle_count > 0 {
+                    render_pass.set_vertex_buffer(0, batch.triangle_buffer.slice(..));
+                    render_pass.draw(0..batch.triangle_count, 0..1);
+                }
             }
         }
-        render_pass.set_pipeline(&buffers.line_pipeline);
-        for batch in buffers.batch_buffers.iter().flatten() {
-            if batch.line_count > 0 {
-                render_pass.set_vertex_buffer(0, batch.line_buffer.slice(..));
-                render_pass.draw(0..batch.line_count, 0..1);
+        if self.display_mode != DisplayMode::Shaded {
+            render_pass.set_pipeline(&buffers.line_pipeline);
+            for batch in buffers.batch_buffers.iter().flatten() {
+                if batch.line_count > 0 {
+                    render_pass.set_vertex_buffer(0, batch.line_buffer.slice(..));
+                    render_pass.draw(0..batch.line_count, 0..1);
+                }
             }
         }
         if buffers.grid_count > 0 {
@@ -918,6 +930,7 @@ struct MyCadApp {
     status: String,
     camera: Camera,
     show_grid: bool,
+    display_mode: DisplayMode,
     render_dirty: bool,
     geometry_dirty: bool,
     last_aspect: f32,
@@ -963,6 +976,7 @@ impl MyCadApp {
             status: "就绪".into(),
             camera: Camera::default(),
             show_grid: true,
+            display_mode: DisplayMode::ShadedWithEdges,
             render_dirty: true,
             geometry_dirty: true,
             last_aspect: 0.0,
@@ -1843,6 +1857,17 @@ impl MyCadApp {
                 self.camera.orthographic = false;
                 self.render_dirty = true;
             }
+            ui.separator();
+            for (label, mode) in [
+                ("平滑着色", DisplayMode::Shaded),
+                ("带边着色", DisplayMode::ShadedWithEdges),
+                ("线框", DisplayMode::Wireframe),
+            ] {
+                if ui.selectable_label(self.display_mode == mode, label).clicked() {
+                    self.display_mode = mode;
+                    self.render_dirty = true;
+                }
+            }
             if ui.checkbox(&mut self.show_grid, "网格").changed() {
                 self.grid_dirty = true;
                 self.geometry_dirty = true;
@@ -1883,6 +1908,7 @@ impl MyCadApp {
             rect,
             ViewportCallback {
                 buffers: self.gpu_buffers.clone(),
+                display_mode: self.display_mode,
             },
         )));
 
