@@ -88,6 +88,13 @@ fn append_gltf_node(
             };
             let node_name = node.name().unwrap_or("Model");
             let mesh_name = mesh.name().unwrap_or("Mesh");
+            let mut imported = imported;
+            let base_color = primitive.material().pbr_metallic_roughness().base_color_factor();
+            imported.colormap.insert(face_id, cadrum::Color {
+                r: base_color[0].clamp(0.0, 1.0),
+                g: base_color[1].clamp(0.0, 1.0),
+                b: base_color[2].clamp(0.0, 1.0),
+            });
             output.push(ImportedModel {
                 name: format!("{node_name} / {mesh_name} / {primitive_index}"),
                 bounds: [min, max],
