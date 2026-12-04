@@ -1211,7 +1211,7 @@ impl MyCadApp {
                                 .map_err(|error| format!("GLB 文件读取失败：{error}"))?
                         };
                         parse_gltf_models(&glb)
-                    }?
+                    }
                 })();
                 match result {
                     Ok(models) if models.is_empty() => {
