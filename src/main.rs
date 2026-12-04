@@ -793,7 +793,7 @@ impl MyCadApp {
                         self.gpu_dirty_models.extend(std::iter::repeat_n(true, batch_count));
                         self.total_triangles += triangles;
                         self.visible_triangles += triangles;
-                        self.geometry_dirty = false;
+                        self.geometry_dirty = true;
                         self.render_dirty = true;
                         self.status = format!(
                             "渐进式加载：已显示 {} / {} 个实体（{} 个三角形）",
