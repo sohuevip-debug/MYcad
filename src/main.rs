@@ -184,7 +184,7 @@ struct RenderBuffers {
     line_pipeline: wgpu::RenderPipeline,
     camera_bind_group: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
-    model_buffers: Vec<ModelRenderBuffer>,
+    model_buffers: Vec<Option<ModelRenderBuffer>>,
     upload_cursor: usize,
     grid_buffer: wgpu::Buffer,
     grid_capacity: u64,
@@ -388,9 +388,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         const UPLOAD_BUDGET_BYTES: usize = 16 * 1024 * 1024;
         const MAX_MODELS_PER_FRAME: usize = 256;
         self.model_buffers.truncate(models.len());
-        while self.model_buffers.len() < models.len() {
-            self.model_buffers.push(ModelRenderBuffer::new(device));
-        }
+        self.model_buffers.resize_with(models.len(), || None);
 
         // Bound both transfer volume and queue-write count per UI frame. A rotating
         // cursor prevents repeatedly scanning from model zero when a large assembly
@@ -417,7 +415,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                     self.upload_cursor = index;
                     break;
                 }
-                self.model_buffers[index].update(device, queue, triangles, lines);
+                let buffer = self.model_buffers[index]
+                    .get_or_insert_with(|| ModelRenderBuffer::new(device));
+                buffer.update(device, queue, triangles, lines);
                 if let Some(dirty) = dirty_models.get_mut(index) {
                     *dirty = false;
                 }
@@ -448,14 +448,14 @@ impl CallbackTrait for ViewportCallback {
         let Ok(buffers) = self.buffers.lock() else { return };
         render_pass.set_bind_group(0, &buffers.camera_bind_group, &[]);
         render_pass.set_pipeline(&buffers.triangle_pipeline);
-        for model in &buffers.model_buffers {
+        for model in buffers.model_buffers.iter().flatten() {
             if model.triangle_count > 0 {
                 render_pass.set_vertex_buffer(0, model.triangle_buffer.slice(..));
                 render_pass.draw(0..model.triangle_count, 0..1);
             }
         }
         render_pass.set_pipeline(&buffers.line_pipeline);
-        for model in &buffers.model_buffers {
+        for model in buffers.model_buffers.iter().flatten() {
             if model.line_count > 0 {
                 render_pass.set_vertex_buffer(0, model.line_buffer.slice(..));
                 render_pass.draw(0..model.line_count, 0..1);
