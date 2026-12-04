@@ -1,3 +1,0 @@
-#include <windows.h>
-// MYcad currently creates its main frame and native controls programmatically.
-// This resource file is retained for Visual Studio resource-tool integration.
