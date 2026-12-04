@@ -95,6 +95,71 @@ struct ModelItem {
     area: f64,
 }
 
+#[derive(Default)]
+struct ModelTreeNode {
+    name: String,
+    path: Vec<String>,
+    children: Vec<ModelTreeNode>,
+    model_indices: Vec<usize>,
+}
+
+fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
+    let mut root = ModelTreeNode { name: "文档".into(), ..Default::default() };
+    for (model_index, model) in models.iter().enumerate() {
+        let mut node = &mut root;
+        for part in model.hierarchy.iter().filter(|part| !part.is_empty()) {
+            let child_index = node.children.iter().position(|child| child.name == *part);
+            let index = child_index.unwrap_or_else(|| {
+                let mut path = node.path.clone();
+                path.push(part.clone());
+                node.children.push(ModelTreeNode {
+                    name: part.clone(),
+                    path,
+                    ..Default::default()
+                });
+                node.children.len() - 1
+            });
+            node = &mut node.children[index];
+        }
+        node.model_indices.push(model_index);
+    }
+    root
+}
+
+fn draw_model_tree_node(
+    ui: &mut egui::Ui,
+    node: &ModelTreeNode,
+    models: &[ModelItem],
+    actions: &mut Vec<(usize, Option<bool>, bool)>,
+) {
+    for child in &node.children {
+        egui::CollapsingHeader::new(child.name.clone())
+            .id_salt(child.path.clone())
+            .default_open(child.path.len() <= 2)
+            .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
+    }
+    for &index in &node.model_indices {
+        let Some(model) = models.get(index) else { continue };
+        let mut visible = model.visible;
+        let mut visibility = None;
+        let mut selected = false;
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut visible, "").changed() {
+                visibility = Some(visible);
+            }
+            let label_width = ui.available_width().max(40.0);
+            let response = ui.add_sized(
+                [label_width, 20.0],
+                egui::Label::new(format!("◇ {}", model.name)).truncate(),
+            );
+            selected = response.on_hover_text(&model.name).clicked();
+        });
+        if visibility.is_some() || selected {
+            actions.push((index, visibility, selected));
+        }
+    }
+}
+
 struct ModelMetrics {
     bounds: [DVec3; 2],
     volume: f64,
@@ -1859,69 +1924,44 @@ impl eframe::App for MyCadApp {
                     }
                 });
                 ui.separator();
-                ui.collapsing("📦 文档", |ui| {
-                    // Virtualize the tree: only build widgets for rows visible in
-                    // the scroll viewport, rather than every solid in a large STEP.
-                    egui::ScrollArea::vertical().show_rows(
-                        ui,
-                        24.0,
-                        self.models.len(),
-                        |ui, visible_rows| {
-                            for index in visible_rows {
-                                let name = self.models[index].name.clone();
-                                let hierarchy = self.models[index].hierarchy.clone();
-                                let display_name = if hierarchy.is_empty() {
-                                    name.clone()
-                                } else {
-                                    format!("{} / {}", hierarchy.join(" / "), name)
-                                };
-                                let mut visible = self.models[index].visible;
-                                let mut visibility_changed = false;
-                                let mut select_clicked = false;
-                                ui.horizontal(|ui| {
-                                    visibility_changed = ui.checkbox(&mut visible, "").changed();
-                                    let label_width = ui.available_width().max(40.0);
-                                    let response = ui.add_sized(
-                                        [label_width, 20.0],
-                                        egui::Label::new(format!("◇ {}", display_name)).truncate(),
-                                    );
-                                    select_clicked = response.on_hover_text(&display_name).clicked();
-                                });
-                                if visibility_changed {
-                                    self.models[index].visible = visible;
-                                    let triangle_count = self.meshes.get(index).map_or(0, |mesh| mesh.indices.len() / 3);
-                                    if visible {
-                                        self.visible_model_count += 1;
-                                        self.visible_triangles += triangle_count;
-                                    } else {
-                                        self.visible_model_count = self.visible_model_count.saturating_sub(1);
-                                        self.visible_triangles = self.visible_triangles.saturating_sub(triangle_count);
-                                    }
-                                    self.mark_model_dirty(index);
-                                    self.grid_dirty = true;
-                                    if !visible && self.selected_model == Some(index) {
-                                        self.selected_model = None;
-                                        self.selected_face = None;
-                                        self.selected_edge = None;
-                                    }
-                                    self.geometry_dirty = true;
-                                    self.render_dirty = true;
-                                }
-                                if select_clicked && visible {
-                                    if let Some(previous) = self.selected_model {
-                                        self.mark_model_dirty(previous);
-                                    }
-                                    self.selected_model = Some(index);
-                                    self.mark_model_dirty(index);
-                                    self.selected_face = None;
-                                    self.selected_edge = None;
-                                    self.geometry_dirty = true;
-                                    self.render_dirty = true;
-                                }
-                            }
-                        },
-                    );
+                let tree = build_model_tree(&self.models);
+                let mut tree_actions = Vec::new();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    draw_model_tree_node(ui, &tree, &self.models, &mut tree_actions);
                 });
+                for (index, visibility, select_clicked) in tree_actions {
+                    if let Some(visible) = visibility {
+                        self.models[index].visible = visible;
+                        let triangle_count = self.meshes.get(index).map_or(0, |mesh| mesh.indices.len() / 3);
+                        if visible {
+                            self.visible_model_count += 1;
+                            self.visible_triangles += triangle_count;
+                        } else {
+                            self.visible_model_count = self.visible_model_count.saturating_sub(1);
+                            self.visible_triangles = self.visible_triangles.saturating_sub(triangle_count);
+                        }
+                        self.mark_model_dirty(index);
+                        self.grid_dirty = true;
+                        if !visible && self.selected_model == Some(index) {
+                            self.selected_model = None;
+                            self.selected_face = None;
+                            self.selected_edge = None;
+                        }
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
+                    if select_clicked && self.models[index].visible {
+                        if let Some(previous) = self.selected_model {
+                            self.mark_model_dirty(previous);
+                        }
+                        self.selected_model = Some(index);
+                        self.mark_model_dirty(index);
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
+                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
                     ui.label(format!("可见实体：{} / {}", self.visible_model_count, self.models.len()));
