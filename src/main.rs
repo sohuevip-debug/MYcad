@@ -100,7 +100,13 @@ struct ModelTreeNode {
     name: String,
     path: Vec<String>,
     children: Vec<ModelTreeNode>,
+    direct_model_indices: Vec<usize>,
     model_indices: Vec<usize>,
+}
+
+enum ModelTreeAction {
+    SetVisibility(Vec<usize>, bool),
+    Select(usize),
 }
 
 fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
@@ -121,8 +127,16 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
             });
             node = &mut node.children[index];
         }
-        node.model_indices.push(model_index);
+        node.direct_model_indices.push(model_index);
     }
+    fn collect_indices(node: &mut ModelTreeNode) {
+        node.model_indices.clone_from(&node.direct_model_indices);
+        for child in &mut node.children {
+            collect_indices(child);
+            node.model_indices.extend(child.model_indices.iter().copied());
+        }
+    }
+    collect_indices(&mut root);
     root
 }
 
@@ -130,22 +144,29 @@ fn draw_model_tree_node(
     ui: &mut egui::Ui,
     node: &ModelTreeNode,
     models: &[ModelItem],
-    actions: &mut Vec<(usize, Option<bool>, bool)>,
+    actions: &mut Vec<ModelTreeAction>,
 ) {
     for child in &node.children {
-        egui::CollapsingHeader::new(child.name.clone())
-            .id_salt(child.path.clone())
-            .default_open(child.path.len() <= 2)
-            .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
+        let all_visible = !child.model_indices.is_empty()
+            && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
+        let mut visible = all_visible;
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
+                actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
+            }
+            egui::CollapsingHeader::new(child.name.clone())
+                .id_salt(child.path.clone())
+                .default_open(child.path.len() <= 2)
+                .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
+        });
     }
-    for &index in &node.model_indices {
+    for &index in &node.direct_model_indices {
         let Some(model) = models.get(index) else { continue };
         let mut visible = model.visible;
-        let mut visibility = None;
         let mut selected = false;
         ui.horizontal(|ui| {
             if ui.checkbox(&mut visible, "").changed() {
-                visibility = Some(visible);
+                actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
             }
             let label_width = ui.available_width().max(40.0);
             let response = ui.add_sized(
@@ -154,8 +175,8 @@ fn draw_model_tree_node(
             );
             selected = response.on_hover_text(&model.name).clicked();
         });
-        if visibility.is_some() || selected {
-            actions.push((index, visibility, selected));
+        if selected {
+            actions.push(ModelTreeAction::Select(index));
         }
     }
 }
@@ -1929,37 +1950,45 @@ impl eframe::App for MyCadApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     draw_model_tree_node(ui, &tree, &self.models, &mut tree_actions);
                 });
-                for (index, visibility, select_clicked) in tree_actions {
-                    if let Some(visible) = visibility {
-                        self.models[index].visible = visible;
-                        let triangle_count = self.meshes.get(index).map_or(0, |mesh| mesh.indices.len() / 3);
-                        if visible {
-                            self.visible_model_count += 1;
-                            self.visible_triangles += triangle_count;
-                        } else {
-                            self.visible_model_count = self.visible_model_count.saturating_sub(1);
-                            self.visible_triangles = self.visible_triangles.saturating_sub(triangle_count);
+                for action in tree_actions {
+                    match action {
+                        ModelTreeAction::SetVisibility(indices, visible) => {
+                            for index in indices {
+                                if index >= self.models.len() || self.models[index].visible == visible {
+                                    continue;
+                                }
+                                self.models[index].visible = visible;
+                                let triangle_count = self.meshes.get(index).map_or(0, |mesh| mesh.indices.len() / 3);
+                                if visible {
+                                    self.visible_model_count += 1;
+                                    self.visible_triangles += triangle_count;
+                                } else {
+                                    self.visible_model_count = self.visible_model_count.saturating_sub(1);
+                                    self.visible_triangles = self.visible_triangles.saturating_sub(triangle_count);
+                                }
+                                self.mark_model_dirty(index);
+                                if !visible && self.selected_model == Some(index) {
+                                    self.selected_model = None;
+                                    self.selected_face = None;
+                                    self.selected_edge = None;
+                                }
+                            }
+                            self.grid_dirty = true;
+                            self.geometry_dirty = true;
+                            self.render_dirty = true;
                         }
-                        self.mark_model_dirty(index);
-                        self.grid_dirty = true;
-                        if !visible && self.selected_model == Some(index) {
-                            self.selected_model = None;
+                        ModelTreeAction::Select(index) if self.models.get(index).is_some_and(|model| model.visible) => {
+                            if let Some(previous) = self.selected_model {
+                                self.mark_model_dirty(previous);
+                            }
+                            self.selected_model = Some(index);
+                            self.mark_model_dirty(index);
                             self.selected_face = None;
                             self.selected_edge = None;
+                            self.geometry_dirty = true;
+                            self.render_dirty = true;
                         }
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
-                    }
-                    if select_clicked && self.models[index].visible {
-                        if let Some(previous) = self.selected_model {
-                            self.mark_model_dirty(previous);
-                        }
-                        self.selected_model = Some(index);
-                        self.mark_model_dirty(index);
-                        self.selected_face = None;
-                        self.selected_edge = None;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
+                        ModelTreeAction::Select(_) => {}
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
