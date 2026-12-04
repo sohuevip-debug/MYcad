@@ -392,6 +392,7 @@ struct MyCadApp {
     camera: Camera,
     show_grid: bool,
     render_dirty: bool,
+    geometry_dirty: bool,
     last_aspect: f32,
     gpu_device: wgpu::Device,
     gpu_queue: wgpu::Queue,
@@ -423,6 +424,7 @@ impl MyCadApp {
             camera: Camera::default(),
             show_grid: true,
             render_dirty: true,
+            geometry_dirty: true,
             last_aspect: 0.0,
             gpu_device: render_state.device.clone(),
             gpu_queue: render_state.queue.clone(),
@@ -471,6 +473,7 @@ impl MyCadApp {
             }
         }
         self.meshes = meshes;
+        self.geometry_dirty = true;
         self.status = format!("网格更新完成：{} 个独立实体网格", self.meshes.len());
         self.render_dirty = true;
     }
@@ -665,6 +668,12 @@ impl MyCadApp {
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         self.update_camera_uniform(aspect);
 
+        if !self.geometry_dirty {
+            self.render_dirty = false;
+            self.last_aspect = aspect;
+            return;
+        }
+
         let mut triangles = Vec::<GpuVertex>::new();
         let mut lines = Vec::<GpuVertex>::new();
 
@@ -794,6 +803,7 @@ impl MyCadApp {
         if let Ok(mut buffers) = self.gpu_buffers.lock() {
             buffers.update(&self.gpu_device, &self.gpu_queue, &triangles, &lines);
         }
+        self.geometry_dirty = false;
         self.render_dirty = false;
         self.last_aspect = aspect;
     }
@@ -908,16 +918,21 @@ impl MyCadApp {
                 self.camera.orthographic = false;
                 self.render_dirty = true;
             }
-            ui.checkbox(&mut self.show_grid, "网格");
+            if ui.checkbox(&mut self.show_grid, "网格").changed() {
+                self.geometry_dirty = true;
+                self.render_dirty = true;
+            }
             if ui.selectable_label(self.edge_selection_mode, "边选择").clicked() {
                 self.edge_selection_mode = !self.edge_selection_mode;
                 self.selected_face = None;
                 self.selected_edge = None;
+                self.geometry_dirty = true;
                 self.render_dirty = true;
             }
             if ui.button("清除选择").clicked() {
                 self.selected_face = None;
                 self.selected_edge = None;
+                self.geometry_dirty = true;
                 self.render_dirty = true;
             }
         });
@@ -989,6 +1004,7 @@ impl MyCadApp {
                         .map(|face| format!("已选择 Face #{face}"))
                         .unwrap_or_else(|| "未选中拓扑面".into());
                 }
+                self.geometry_dirty = true;
                 self.render_dirty = true;
             }
         }
@@ -1068,7 +1084,10 @@ impl eframe::App for MyCadApp {
                         self.fit_all();
                         ui.close();
                     }
-                    ui.checkbox(&mut self.show_grid, "显示网格");
+                    if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
                     ui.separator();
                     if ui.selectable_label(self.camera.orthographic, "正交投影").clicked() {
                         self.camera.orthographic = true;
@@ -1170,12 +1189,14 @@ impl eframe::App for MyCadApp {
                                     self.selected_face = None;
                                     self.selected_edge = None;
                                 }
+                                self.geometry_dirty = true;
                                 self.render_dirty = true;
                             }
                             if select_clicked && visible {
                                 self.selected_model = Some(index);
                                 self.selected_face = None;
                                 self.selected_edge = None;
+                                self.geometry_dirty = true;
                                 self.render_dirty = true;
                             }
                         }
