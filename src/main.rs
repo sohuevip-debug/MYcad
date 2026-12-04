@@ -47,6 +47,9 @@ struct BackgroundStep {
     model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     face_ids_by_model: Vec<Vec<u64>>,
     metrics: Vec<ModelMetrics>,
+    step_parse: Duration,
+    brep_serialize: Duration,
+    mesh_and_staging: Duration,
     elapsed: Duration,
 }
 
@@ -639,17 +642,22 @@ impl MyCadApp {
                 let result = (|| {
                     let mut file = File::open(&worker_path)
                         .map_err(|e| format!("文件打开失败：{e}"))?;
+                    let phase_started = Instant::now();
                     let solids = Solid::read_step(&mut file)
                         .map_err(|e| format!("STEP 解析失败：{e:?}"))?;
+                    let step_parse = phase_started.elapsed();
                     if solids.is_empty() {
                         return Err("STEP 文件中没有可用实体".to_string());
                     }
 
                     // Keep OCCT-owned Solid objects on the worker thread. Only plain
                     // BREP bytes and Rust mesh data cross back to the UI thread.
+                    let phase_started = Instant::now();
                     let mut brep = Vec::new();
                     Solid::write_brep(solids.iter(), &mut brep)
                         .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
+                    let brep_serialize = phase_started.elapsed();
+                    let phase_started = Instant::now();
                     let mut meshes = Vec::with_capacity(solids.len());
                     let mut model_vertices = Vec::with_capacity(solids.len());
                     let face_ids_by_model = solids.iter()
@@ -666,7 +674,18 @@ impl MyCadApp {
                         model_vertices.push(Self::build_model_vertices(&mesh, index, Some(0), None, None));
                         meshes.push(mesh);
                     }
-                    Ok(BackgroundStep { brep, meshes, model_vertices, face_ids_by_model, metrics, elapsed: started.elapsed() })
+                    let mesh_and_staging = phase_started.elapsed();
+                    Ok(BackgroundStep {
+                        brep,
+                        meshes,
+                        model_vertices,
+                        face_ids_by_model,
+                        metrics,
+                        step_parse,
+                        brep_serialize,
+                        mesh_and_staging,
+                        elapsed: started.elapsed(),
+                    })
                 })();
                 let _ = sender.send(result);
             })
@@ -688,8 +707,15 @@ impl MyCadApp {
                 self.loading_started = None;
                 match result {
                     Ok(loaded) => {
+                        let step_parse = loaded.step_parse;
+                        let brep_serialize = loaded.brep_serialize;
+                        let mesh_and_staging = loaded.mesh_and_staging;
+                        let worker_elapsed = loaded.elapsed;
+                        let restore_started = Instant::now();
                         let mut cursor = Cursor::new(loaded.brep);
-                        match Solid::read_brep(&mut cursor) {
+                        let restored = Solid::read_brep(&mut cursor);
+                        let brep_restore = restore_started.elapsed();
+                        match restored {
                             Ok(solids) if solids.len() == loaded.meshes.len() => {
                                 let mut remapped_meshes = loaded.meshes;
                                 for (index, solid) in solids.iter().enumerate() {
@@ -728,9 +754,18 @@ impl MyCadApp {
                                 self.selected_edge = None;
                                 self.current_file = path.clone();
                                 self.fit_all();
-                                let elapsed = loaded.elapsed.as_secs_f32();
-                                self.status = format!("模型已载入：{} 个实体，后台解析/网格 {:.2}s", self.models.len(), elapsed);
-                                self.log(format!("STEP 导入完成：{} 个实体，耗时 {:.2}s，{}", self.models.len(), elapsed, path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())));
+                                let elapsed = worker_elapsed.as_secs_f32();
+                                self.status = format!("模型已载入：{} 个实体，后台 {:.2}s / BREP 恢复 {:.2}s", self.models.len(), elapsed, brep_restore.as_secs_f32());
+                                self.log(format!(
+                                    "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | BREP 恢复 {:.2}s | 后台合计 {:.2}s | {}",
+                                    self.models.len(),
+                                    step_parse.as_secs_f32(),
+                                    brep_serialize.as_secs_f32(),
+                                    mesh_and_staging.as_secs_f32(),
+                                    brep_restore.as_secs_f32(),
+                                    elapsed,
+                                    path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
+                                ));
                             }
                             Ok(solids) => {
                                 self.status = format!("模型恢复失败：BREP 实体数 {} 与网格数 {} 不一致", solids.len(), loaded.meshes.len());
