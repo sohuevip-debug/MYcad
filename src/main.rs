@@ -50,10 +50,15 @@ struct FaceInfo {
 enum StepLoadMessage {
     Metadata {
         metrics: Vec<ModelMetrics>,
-        face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
         step_parse: Duration,
     },
     MeshBatch {
+        meshes: Vec<Mesh>,
+        model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
+    },
+    FaceDetails {
+        details: Vec<std::collections::HashMap<u64, FaceInfo>>,
+    },
         meshes: Vec<Mesh>,
         model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     },
@@ -200,7 +205,7 @@ struct RenderBuffers {
     line_pipeline: wgpu::RenderPipeline,
     camera_bind_group: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
-    model_buffers: Vec<Option<ModelRenderBuffer>>,
+    batch_buffers: Vec<Option<ModelRenderBuffer>>,
     upload_cursor: usize,
     grid_buffer: wgpu::Buffer,
     grid_capacity: u64,
@@ -360,7 +365,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             line_pipeline,
             camera_bind_group,
             camera_buffer,
-            model_buffers: Vec::new(),
+            batch_buffers: Vec::new(),
             upload_cursor: 0,
             grid_buffer,
             grid_capacity: 4,
@@ -402,44 +407,55 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         grid: Option<&[GpuVertex]>,
     ) -> bool {
         const UPLOAD_BUDGET_BYTES: usize = 16 * 1024 * 1024;
-        const MAX_MODELS_PER_FRAME: usize = 256;
-        self.model_buffers.truncate(models.len());
-        self.model_buffers.resize_with(models.len(), || None);
-
-        // Bound both transfer volume and queue-write count per UI frame. A rotating
-        // cursor prevents repeatedly scanning from model zero when a large assembly
-        // needs many frames to upload.
+        const MAX_BATCHES_PER_FRAME: usize = 128;
+        const MODELS_PER_DRAW_BATCH: usize = 32;
         let model_count = models.len();
-        if model_count == 0 {
+        let batch_count = (model_count + MODELS_PER_DRAW_BATCH - 1) / MODELS_PER_DRAW_BATCH;
+        self.batch_buffers.truncate(batch_count);
+        self.batch_buffers.resize_with(batch_count, || None);
+
+        // Merge adjacent solids into a shared GPU buffer. Visibility and selection
+        // remain per-solid in the CPU cache; only the affected 32-solid batch is
+        // rebuilt. This cuts draw calls from O(solids) to O(solids / 32).
+        if batch_count == 0 {
             self.upload_cursor = 0;
         } else {
-            let start = self.upload_cursor % model_count;
+            let start = self.upload_cursor % batch_count;
             let mut uploaded_bytes = 0usize;
-            let mut uploaded_models = 0usize;
-            for offset in 0..model_count {
-                let index = (start + offset) % model_count;
-                if !dirty_models.get(index).copied().unwrap_or(true) {
+            let mut uploaded_batches = 0usize;
+            for offset in 0..batch_count {
+                let batch_index = (start + offset) % batch_count;
+                let first = batch_index * MODELS_PER_DRAW_BATCH;
+                let end = (first + MODELS_PER_DRAW_BATCH).min(model_count);
+                if !dirty_models[first..end].iter().any(|dirty| *dirty) {
                     continue;
                 }
-                let (triangles, lines) = &models[index];
-                let bytes = (triangles.len() + lines.len())
+
+                let triangle_count: usize = models[first..end].iter().map(|m| m.0.len()).sum();
+                let line_count: usize = models[first..end].iter().map(|m| m.1.len()).sum();
+                let bytes = (triangle_count + line_count)
                     .saturating_mul(std::mem::size_of::<GpuVertex>());
-                if uploaded_models > 0
-                    && (uploaded_models >= MAX_MODELS_PER_FRAME
+                if uploaded_batches > 0
+                    && (uploaded_batches >= MAX_BATCHES_PER_FRAME
                         || uploaded_bytes.saturating_add(bytes) > UPLOAD_BUDGET_BYTES)
                 {
-                    self.upload_cursor = index;
+                    self.upload_cursor = batch_index;
                     break;
                 }
-                let buffer = self.model_buffers[index]
-                    .get_or_insert_with(|| ModelRenderBuffer::new(device));
-                buffer.update(device, queue, triangles, lines);
-                if let Some(dirty) = dirty_models.get_mut(index) {
-                    *dirty = false;
+
+                let mut triangles = Vec::with_capacity(triangle_count);
+                let mut lines = Vec::with_capacity(line_count);
+                for (model_triangles, model_lines) in &models[first..end] {
+                    triangles.extend_from_slice(model_triangles);
+                    lines.extend_from_slice(model_lines);
                 }
+                let buffer = self.batch_buffers[batch_index]
+                    .get_or_insert_with(|| ModelRenderBuffer::new(device));
+                buffer.update(device, queue, &triangles, &lines);
+                dirty_models[first..end].fill(false);
                 uploaded_bytes = uploaded_bytes.saturating_add(bytes);
-                uploaded_models += 1;
-                self.upload_cursor = (index + 1) % model_count;
+                uploaded_batches += 1;
+                self.upload_cursor = (batch_index + 1) % batch_count;
             }
         }
         if let Some(grid) = grid {
@@ -464,17 +480,17 @@ impl CallbackTrait for ViewportCallback {
         let Ok(buffers) = self.buffers.lock() else { return };
         render_pass.set_bind_group(0, &buffers.camera_bind_group, &[]);
         render_pass.set_pipeline(&buffers.triangle_pipeline);
-        for model in buffers.model_buffers.iter().flatten() {
-            if model.triangle_count > 0 {
-                render_pass.set_vertex_buffer(0, model.triangle_buffer.slice(..));
-                render_pass.draw(0..model.triangle_count, 0..1);
+        for batch in buffers.batch_buffers.iter().flatten() {
+            if batch.triangle_count > 0 {
+                render_pass.set_vertex_buffer(0, batch.triangle_buffer.slice(..));
+                render_pass.draw(0..batch.triangle_count, 0..1);
             }
         }
         render_pass.set_pipeline(&buffers.line_pipeline);
-        for model in buffers.model_buffers.iter().flatten() {
-            if model.line_count > 0 {
-                render_pass.set_vertex_buffer(0, model.line_buffer.slice(..));
-                render_pass.draw(0..model.line_count, 0..1);
+        for batch in buffers.batch_buffers.iter().flatten() {
+            if batch.line_count > 0 {
+                render_pass.set_vertex_buffer(0, batch.line_buffer.slice(..));
+                render_pass.draw(0..batch.line_count, 0..1);
             }
         }
         if buffers.grid_count > 0 {
@@ -678,12 +694,6 @@ impl MyCadApp {
 
                     // Send lightweight assembly metadata first so the model tree,
                     // bounds and camera can be initialized before tessellation ends.
-                    let face_details_by_model = solids.iter().map(|solid| {
-                        solid.iter_face().map(|face| (face.id(), FaceInfo {
-                            area: face.area(),
-                            center: face.center(),
-                        })).collect()
-                    }).collect();
                     let metrics = solids.iter().map(|solid| ModelMetrics {
                         bounds: solid.bounding_box(),
                         volume: solid.volume(),
@@ -691,7 +701,6 @@ impl MyCadApp {
                     }).collect();
                     sender.send(StepLoadMessage::Metadata {
                         metrics,
-                        face_details_by_model,
                         step_parse,
                     }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
 
@@ -723,6 +732,19 @@ impl MyCadApp {
                         }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
                     }
                     let mesh_and_staging = mesh_started.elapsed();
+
+                    // Face area/center queries are deferred until after the first
+                    // geometry batches have been sent, so expensive topology detail
+                    // extraction no longer blocks the first visible model.
+                    let face_details_by_model = solids.iter().map(|solid| {
+                        solid.iter_face().map(|face| (face.id(), FaceInfo {
+                            area: face.area(),
+                            center: face.center(),
+                        })).collect()
+                    }).collect();
+                    sender.send(StepLoadMessage::FaceDetails {
+                        details: face_details_by_model,
+                    }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
 
                     // BREP serialization is intentionally after the first visible
                     // geometry batches; it no longer delays first paint.
@@ -757,7 +779,7 @@ impl MyCadApp {
         match receiver.try_recv() {
             Ok(message) => {
                 match message {
-                    StepLoadMessage::Metadata { metrics, face_details_by_model, step_parse } => {
+                    StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
                         self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
                             name: format!("实体 {:03}", i + 1),
@@ -769,7 +791,7 @@ impl MyCadApp {
                         }).collect();
                         self.meshes.clear();
                         self.model_vertex_cache.clear();
-                        self.face_details_by_model = face_details_by_model;
+                        self.face_details_by_model = Vec::new();
                         self.source_brep = None;
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
@@ -811,6 +833,9 @@ impl MyCadApp {
                             ));
                         }
                         ctx.request_repaint();
+                    }
+                    StepLoadMessage::FaceDetails { details } => {
+                        self.face_details_by_model = details;
                     }
                     StepLoadMessage::Completed { brep, brep_serialize, mesh_and_staging, elapsed } => {
                         self.source_brep = Some(Arc::new(brep));
@@ -882,6 +907,13 @@ impl MyCadApp {
     fn write_step(&mut self, path: PathBuf) {
         if self.pending_load.is_some() {
             self.status = "模型仍在加载，请等待加载完成后再保存".into();
+            return;
+        }
+        if self.source_brep.is_none()
+            && !self.models.is_empty()
+            && self.models.iter().all(|model| model.solid.is_none())
+        {
+            self.status = "当前模型未完成内核几何恢复，不能保存；请重新打开原始 STEP 文件".into();
             return;
         }
         let source_brep = self.source_brep.clone();
