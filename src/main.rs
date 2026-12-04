@@ -471,6 +471,9 @@ impl CallbackTrait for ViewportCallback {
 struct MyCadApp {
     models: Vec<ModelItem>,
     meshes: Vec<Mesh>,
+    total_triangles: usize,
+    visible_triangles: usize,
+    visible_model_count: usize,
     model_vertex_cache: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
@@ -510,6 +513,9 @@ impl MyCadApp {
         let mut app = Self {
             models: Vec::new(),
             meshes: Vec::new(),
+            total_triangles: 0,
+            visible_triangles: 0,
+            visible_model_count: 0,
             model_vertex_cache: Vec::new(),
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
@@ -600,6 +606,9 @@ impl MyCadApp {
             }
         }
         self.meshes = meshes;
+        self.total_triangles = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
+        self.visible_triangles = self.total_triangles;
+        self.visible_model_count = self.models.iter().filter(|model| model.visible).count();
         self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
         self.dirty_models = vec![true; self.meshes.len()];
         self.gpu_dirty_models = vec![true; self.meshes.len()];
@@ -705,6 +714,9 @@ impl MyCadApp {
                                     area: metrics.area,
                                 }).collect();
                                 self.meshes = remapped_meshes;
+                                self.total_triangles = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
+                                self.visible_triangles = self.total_triangles;
+                                self.visible_model_count = self.models.len();
                                 self.model_vertex_cache = loaded.model_vertices;
                                 self.dirty_models = vec![false; self.meshes.len()];
                                 self.gpu_dirty_models = vec![true; self.meshes.len()];
@@ -1146,13 +1158,8 @@ impl MyCadApp {
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("三维视口");
-            let visible_triangles: usize = self.meshes.iter().enumerate()
-                .filter(|(i, _)| self.models.get(*i).is_some_and(|m| m.visible))
-                .map(|(_, mesh)| mesh.indices.len() / 3)
-                .sum();
-            let total_triangles: usize = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
             ui.separator();
-            ui.label(format!("三角面 {visible_triangles} / {total_triangles}"));
+            ui.label(format!("三角面 {} / {}", self.visible_triangles, self.total_triangles));
             for (label, view) in [
                 ("等轴测", "Iso"),
                 ("顶视", "Top"),
@@ -1402,7 +1409,7 @@ impl eframe::App for MyCadApp {
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(format!("{} / {} 个实体可见", self.models.iter().filter(|m| m.visible).count(), self.models.len()));
+                    ui.label(format!("{} / {} 个实体可见", self.visible_model_count, self.models.len()));
                     ui.separator();
                     ui.label("单位：mm");
                 });
@@ -1445,6 +1452,8 @@ impl eframe::App for MyCadApp {
                         for model in &mut self.models {
                             model.visible = true;
                         }
+                        self.visible_model_count = self.models.len();
+                        self.visible_triangles = self.total_triangles;
                         self.mark_all_models_dirty();
                         self.grid_dirty = true;
                         self.geometry_dirty = true;
@@ -1454,6 +1463,8 @@ impl eframe::App for MyCadApp {
                         for model in &mut self.models {
                             model.visible = false;
                         }
+                        self.visible_model_count = 0;
+                        self.visible_triangles = 0;
                         self.selected_model = None;
                         self.selected_face = None;
                         self.selected_edge = None;
@@ -1486,6 +1497,14 @@ impl eframe::App for MyCadApp {
                                 });
                                 if visibility_changed {
                                     self.models[index].visible = visible;
+                                    let triangle_count = self.meshes.get(index).map_or(0, |mesh| mesh.indices.len() / 3);
+                                    if visible {
+                                        self.visible_model_count += 1;
+                                        self.visible_triangles += triangle_count;
+                                    } else {
+                                        self.visible_model_count = self.visible_model_count.saturating_sub(1);
+                                        self.visible_triangles = self.visible_triangles.saturating_sub(triangle_count);
+                                    }
                                     self.mark_model_dirty(index);
                                     self.grid_dirty = true;
                                     if !visible && self.selected_model == Some(index) {
@@ -1513,7 +1532,7 @@ impl eframe::App for MyCadApp {
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
-                    ui.label(format!("可见实体：{} / {}", self.models.iter().filter(|m| m.visible).count(), self.models.len()));
+                    ui.label(format!("可见实体：{} / {}", self.visible_model_count, self.models.len()));
                 });
             });
 
