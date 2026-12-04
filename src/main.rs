@@ -310,8 +310,8 @@ impl Camera {
     }
 }
 
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
 const VERTEX_BUFFER_LAYOUT: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
     [Some(wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuVertex>() as u64,
@@ -324,6 +324,7 @@ const VERTEX_BUFFER_LAYOUT: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
 struct GpuVertex {
     world_position: [f32; 4],
     color: [f32; 4],
+    normal: [f32; 4],
 }
 
 #[repr(C)]
@@ -388,6 +389,7 @@ impl RenderBuffers {
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) normal: vec3<f32>,
 };
 
 struct Camera {
@@ -398,17 +400,35 @@ struct Camera {
 @vertex
 fn vs_main(
     @location(0) world_position: vec4<f32>,
-    @location(1) color: vec4<f32>
+    @location(1) color: vec4<f32>,
+    @location(2) normal: vec4<f32>
 ) -> VertexOut {
     var out: VertexOut;
     out.position = camera.view_projection * world_position;
     out.color = color;
+    out.normal = normal.xyz;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    return in.color;
+    // Lines and grid vertices carry a zero normal and keep their authored color.
+    let normal_length = length(in.normal);
+    if normal_length < 0.001 {
+        return in.color;
+    }
+
+    let n = normalize(in.normal);
+    let key_light = normalize(vec3<f32>(-0.45, -0.55, 0.72));
+    let fill_light = normalize(vec3<f32>(0.60, 0.35, 0.55));
+    let key = max(dot(n, key_light), 0.0);
+    let fill = max(dot(n, fill_light), 0.0);
+
+    // High ambient contribution keeps CAD surfaces readable; two broad lights
+    // preserve shape cues without the harsh black faces of the old CPU shading.
+    let illumination = 0.46 + 0.48 * key + 0.20 * fill;
+    let lit = min(in.color.rgb * illumination, vec3<f32>(1.0));
+    return vec4<f32>(lit, in.color.a);
 }
 "#.into(),
             ),
@@ -1293,6 +1313,15 @@ impl MyCadApp {
         GpuVertex {
             world_position: [point.x as f32, point.y as f32, point.z as f32, 1.0],
             color,
+            normal: [0.0; 4],
+        }
+    }
+
+    fn make_surface_vertex(point: DVec3, color: [f32; 4], normal: DVec3) -> GpuVertex {
+        GpuVertex {
+            world_position: [point.x as f32, point.y as f32, point.z as f32, 1.0],
+            color,
+            normal: [normal.x as f32, normal.y as f32, normal.z as f32, 0.0],
         }
     }
 
@@ -1305,29 +1334,29 @@ impl MyCadApp {
     ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
         let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
-        let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
         for triangle in 0..(mesh.indices.len() / 3) {
             let i0 = mesh.indices[triangle * 3];
             let i1 = mesh.indices[triangle * 3 + 1];
             let i2 = mesh.indices[triangle * 3 + 2];
             let face_id = mesh.face_ids.get(triangle).copied().unwrap_or(0);
-            let normal = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2]).normalize_or_zero();
-            let shade = (0.28 + normal.dot(light).max(0.0) * 0.72) as f32;
+            let fallback_normal = (mesh.vertices[i1] - mesh.vertices[i0])
+                .cross(mesh.vertices[i2] - mesh.vertices[i0])
+                .normalize_or_zero();
             let mut color = mesh.colormap.get(&face_id)
-                .map(|c| c.to_linear()).unwrap_or([0.72, 0.76, 0.81]);
+                .map(|c| c.to_linear()).unwrap_or([0.78, 0.81, 0.86]);
             if selected_model == Some(model_index) && selected_face == Some(face_id) {
                 color = [1.0, 0.58, 0.12];
             }
-            let color = [
-                (color[0] * shade).clamp(0.0, 1.0),
-                (color[1] * shade).clamp(0.0, 1.0),
-                (color[2] * shade).clamp(0.0, 1.0),
-                1.0,
-            ];
+            let normal_at = |index: usize| {
+                mesh.normals.get(index).copied()
+                    .filter(|normal| normal.is_finite() && normal.length_squared() > 1.0e-12)
+                    .unwrap_or(fallback_normal)
+                    .normalize_or_zero()
+            };
             triangles.extend_from_slice(&[
-                Self::make_vertex(mesh.vertices[i0], color),
-                Self::make_vertex(mesh.vertices[i1], color),
-                Self::make_vertex(mesh.vertices[i2], color),
+                Self::make_surface_vertex(mesh.vertices[i0], [color[0], color[1], color[2], 1.0], normal_at(i0)),
+                Self::make_surface_vertex(mesh.vertices[i1], [color[0], color[1], color[2], 1.0], normal_at(i1)),
+                Self::make_surface_vertex(mesh.vertices[i2], [color[0], color[1], color[2], 1.0], normal_at(i2)),
             ]);
         }
         let mut previous: Option<DVec3> = None;
@@ -1341,7 +1370,7 @@ impl MyCadApp {
                 let edge_color = if selected_model == Some(model_index) && selected_edge == Some(edge_index) {
                     [1.0, 0.48, 0.08, 1.0]
                 } else {
-                    [0.055, 0.065, 0.08, 1.0]
+                    [0.12, 0.14, 0.18, 1.0]
                 };
                 lines.push(Self::make_vertex(last, edge_color));
                 lines.push(Self::make_vertex(*point, edge_color));
