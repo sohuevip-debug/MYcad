@@ -845,8 +845,10 @@ impl MyCadApp {
                 continue;
             }
             let mesh = &self.meshes[model_index];
-            let mut triangles = Vec::<GpuVertex>::new();
-            let mut lines = Vec::<GpuVertex>::new();
+            // Each source triangle expands to exactly three GPU vertices. Reserve
+            // upfront to avoid repeated reallocations on large STEP assemblies.
+            let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
+            let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
             if !self.models.get(model_index).is_some_and(|model| model.visible) {
                 self.model_vertex_cache[model_index] = (triangles, lines);
                 continue;
@@ -874,13 +876,11 @@ impl MyCadApp {
                     (color[2] * shade).clamp(0.0, 1.0),
                     1.0,
                 ];
-                if let (Some(a), Some(b), Some(c)) = (
-                    Some(Self::make_vertex(mesh.vertices[i0], color)),
-                    Some(Self::make_vertex(mesh.vertices[i1], color)),
-                    Some(Self::make_vertex(mesh.vertices[i2], color)),
-                ) {
-                    triangles.extend_from_slice(&[a, b, c]);
-                }
+                triangles.extend_from_slice(&[
+                    Self::make_vertex(mesh.vertices[i0], color),
+                    Self::make_vertex(mesh.vertices[i1], color),
+                    Self::make_vertex(mesh.vertices[i2], color),
+                ]);
             }
 
             let mut previous: Option<DVec3> = None;
@@ -896,13 +896,8 @@ impl MyCadApp {
                     } else {
                         [0.055, 0.065, 0.08, 1.0]
                     };
-                    if let (Some(a), Some(b)) = (
-                        Some(Self::make_vertex(last, edge_color)),
-                        Some(Self::make_vertex(*point, edge_color)),
-                    ) {
-                        lines.push(a);
-                        lines.push(b);
-                    }
+                    lines.push(Self::make_vertex(last, edge_color));
+                    lines.push(Self::make_vertex(*point, edge_color));
                     edge_index += 1;
                 }
                 previous = Some(*point);
