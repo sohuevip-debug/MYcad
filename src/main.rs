@@ -1258,6 +1258,7 @@ impl eframe::App for MyCadApp {
                             model.visible = true;
                         }
                         self.mark_all_models_dirty();
+                        self.grid_dirty = true;
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
@@ -1269,6 +1270,7 @@ impl eframe::App for MyCadApp {
                         self.selected_face = None;
                         self.selected_edge = None;
                         self.mark_all_models_dirty();
+                        self.grid_dirty = true;
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
@@ -1291,6 +1293,7 @@ impl eframe::App for MyCadApp {
                             if visibility_changed {
                                 self.models[index].visible = visible;
                                 self.mark_model_dirty(index);
+                                self.grid_dirty = true;
                                 if !visible && self.selected_model == Some(index) {
                                     self.selected_model = None;
                                     self.selected_face = None;
