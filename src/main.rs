@@ -131,7 +131,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             push_constant_ranges: &[],
         });
 
-        let vertex = wgpu::VertexState {
+        let make_vertex_state = || wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
@@ -151,7 +151,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let triangle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("MYcad shaded solid pipeline"),
             layout: Some(&layout),
-            vertex: vertex.clone(),
+            vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 cull_mode: None,
@@ -607,14 +607,12 @@ impl MyCadApp {
                     (color[2] * shade).clamp(0.0, 1.0),
                     1.0,
                 ];
-                for index in [i0, i1, i2] {
-                    if let Some(vertex) = Self::make_vertex(
-                        view_projection,
-                        mesh.vertices[index],
-                        color,
-                    ) {
-                        triangles.push(vertex);
-                    }
+                if let (Some(a), Some(b), Some(c)) = (
+                    Self::make_vertex(view_projection, mesh.vertices[i0], color),
+                    Self::make_vertex(view_projection, mesh.vertices[i1], color),
+                    Self::make_vertex(view_projection, mesh.vertices[i2], color),
+                ) {
+                    triangles.extend_from_slice(&[a, b, c]);
                 }
             }
 
