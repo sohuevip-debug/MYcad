@@ -1069,14 +1069,14 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "glb"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb"])
             .pick_file()
         else {
             return;
         };
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "glb" {
+        if extension == "rvt" || extension == "rvm" || extension == "glb" {
             self.open_interchange(path);
             return;
         }
@@ -1196,17 +1196,21 @@ impl MyCadApp {
                 let started = Instant::now();
                 let result = (|| -> Result<Vec<ImportedModel>, String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-                    let glb = if extension == "rvt" {
-                        let mut file = rvt::RevitFile::open(&worker_path)
-                            .map_err(|error| format!("Revit 文件解析失败：{error:?}"))?;
-                        let model = RvtDocExporter.export(&mut file)
-                            .map_err(|error| format!("Revit 几何恢复失败：{error:?}"))?;
-                        rvt::ifc::gltf::model_to_glb(&model)
+                    if extension == "rvm" {
+                        import_rvm(&worker_path)
                     } else {
-                        std::fs::read(&worker_path)
-                            .map_err(|error| format!("GLB 文件读取失败：{error}"))?
-                    };
-                    parse_gltf_models(&glb)
+                        let glb = if extension == "rvt" {
+                            let mut file = rvt::RevitFile::open(&worker_path)
+                                .map_err(|error| format!("Revit 文件解析失败：{error:?}"))?;
+                            let model = RvtDocExporter.export(&mut file)
+                                .map_err(|error| format!("Revit 几何恢复失败：{error:?}"))?;
+                            rvt::ifc::gltf::model_to_glb(&model)
+                        } else {
+                            std::fs::read(&worker_path)
+                                .map_err(|error| format!("GLB 文件读取失败：{error}"))?
+                        };
+                        parse_gltf_models(&glb)
+                    }?
                 })();
                 match result {
                     Ok(models) if models.is_empty() => {
