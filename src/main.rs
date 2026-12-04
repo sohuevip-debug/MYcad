@@ -30,6 +30,15 @@ struct ModelItem {
     name: String,
     solid: Solid,
     visible: bool,
+    bounds: [DVec3; 2],
+    volume: f64,
+    area: f64,
+}
+
+struct ModelMetrics {
+    bounds: [DVec3; 2],
+    volume: f64,
+    area: f64,
 }
 
 struct BackgroundStep {
@@ -37,6 +46,7 @@ struct BackgroundStep {
     meshes: Vec<Mesh>,
     model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     face_ids_by_model: Vec<Vec<u64>>,
+    metrics: Vec<ModelMetrics>,
     elapsed: Duration,
 }
 
@@ -536,10 +546,18 @@ impl MyCadApp {
             DVec3::new(40.0, 27.5, 17.5),
         )
         .color("#8aa9c9");
+        let metrics = ModelMetrics {
+            bounds: solid.bounding_box(),
+            volume: solid.volume(),
+            area: solid.area(),
+        };
         self.models.push(ModelItem {
             name: "示例零件（长方体）".into(),
             solid,
             visible: true,
+            bounds: metrics.bounds,
+            volume: metrics.volume,
+            area: metrics.area,
         });
         self.selected_model = Some(0);
         self.rebuild_mesh();
@@ -608,13 +626,18 @@ impl MyCadApp {
                     let face_ids_by_model = solids.iter()
                         .map(|solid| solid.iter_face().map(|face| face.id()).collect())
                         .collect();
+                    let metrics = solids.iter().map(|solid| ModelMetrics {
+                        bounds: solid.bounding_box(),
+                        volume: solid.volume(),
+                        area: solid.area(),
+                    }).collect();
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), Default::default())
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
                         model_vertices.push(Self::build_model_vertices(&mesh, index, Some(0), None, None));
                         meshes.push(mesh);
                     }
-                    Ok(BackgroundStep { brep, meshes, model_vertices, face_ids_by_model, elapsed: started.elapsed() })
+                    Ok(BackgroundStep { brep, meshes, model_vertices, face_ids_by_model, metrics, elapsed: started.elapsed() })
                 })();
                 let _ = sender.send(result);
             })
@@ -653,10 +676,13 @@ impl MyCadApp {
                                             .collect();
                                     }
                                 }
-                                self.models = solids.into_iter().enumerate().map(|(i, solid)| ModelItem {
+                                self.models = solids.into_iter().enumerate().zip(loaded.metrics).map(|((i, solid), metrics)| ModelItem {
                                     name: format!("实体 {:03}", i + 1),
                                     solid,
                                     visible: true,
+                                    bounds: metrics.bounds,
+                                    volume: metrics.volume,
+                                    area: metrics.area,
                                 }).collect();
                                 self.meshes = remapped_meshes;
                                 self.model_vertex_cache = loaded.model_vertices;
@@ -755,9 +781,8 @@ impl MyCadApp {
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = DVec3::splat(f64::NEG_INFINITY);
         for model in self.models.iter().filter(|model| model.visible) {
-            let [a, b] = model.solid.bounding_box();
-            min = min.min(a);
-            max = max.max(b);
+            min = min.min(model.bounds[0]);
+            max = max.max(model.bounds[1]);
         }
         if min.is_finite() && max.is_finite() {
             Some((min, max))
@@ -781,7 +806,7 @@ impl MyCadApp {
     fn fit_selected(&mut self) {
         let Some(index) = self.selected_model else { return; };
         let Some(item) = self.models.get(index).filter(|item| item.visible) else { return; };
-        let [min, max] = item.solid.bounding_box();
+        let [min, max] = item.bounds;
         self.camera.target = (min + max) * 0.5;
         self.camera.distance = (max - min).length().max(1.0) * 2.6;
         self.grid_dirty = true;
@@ -1250,14 +1275,14 @@ impl MyCadApp {
         if let Some(index) = self.selected_model.filter(|i| *i < self.models.len()) {
             let item = &self.models[index];
             ui.label(egui::RichText::new(&item.name).strong());
-            let [min, max] = item.solid.bounding_box();
+            let [min, max] = item.bounds;
             egui::Grid::new("property_grid")
                 .num_columns(2)
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("拓扑类型"); ui.label("Solid"); ui.end_row();
-                    ui.label("体积"); ui.label(format!("{:.3}", item.solid.volume())); ui.end_row();
-                    ui.label("表面积"); ui.label(format!("{:.3}", item.solid.area())); ui.end_row();
+                    ui.label("体积"); ui.label(format!("{:.3}", item.volume)); ui.end_row();
+                    ui.label("表面积"); ui.label(format!("{:.3}", item.area)); ui.end_row();
                     ui.label("包围盒 X"); ui.label(format!("{:.3} ～ {:.3}", min.x, max.x)); ui.end_row();
                     ui.label("包围盒 Y"); ui.label(format!("{:.3} ～ {:.3}", min.y, max.y)); ui.end_row();
                     ui.label("包围盒 Z"); ui.label(format!("{:.3} ～ {:.3}", min.z, max.z)); ui.end_row();
