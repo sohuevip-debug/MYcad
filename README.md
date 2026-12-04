@@ -1,26 +1,36 @@
 # MYcad
-Minimal Windows MFC + OCCT 8.0.2 desktop CAD shell.
 
-## UI
-- One 文件 ribbon with only 打开 and 保存
-- Left model structure tree; center OCCT 3D viewport; right model properties
-- Bottom log output and copyright/status strip
+MYcad is transitioning to a Rust desktop CAD application built around **egui 0.38** and **cadrum 0.9** (headless, statically linked OpenCASCADE).
 
-STEP (.step/.stp) is the initial exchange format. Opening transfers STEP root shapes into the viewer and adds tree items. Saving exports loaded shapes to STEP.
+## Current Rust application
 
-## Build
-Extract `occt-combined-release-no-pch.zip` to a stable path. In a VS 2022 x64 developer environment:
+- Native desktop shell using eframe / egui
+- File menu and toolbar
+- Resizable model tree and properties panels
+- Output log and status bar
+- STEP import and export through cadrum
+- CAD-style isometric model preview generated from cadrum tessellation
+- Mouse-wheel zoom and drag pan
+
+The viewport currently uses cadrum's projected mesh scene rendered by egui's painter. This is an initial functional viewport, not yet a full interactive 3D camera or face/edge selection system. A dedicated wgpu 3D renderer is a later milestone.
+
+## Build (Windows x64 MSVC)
+
+Install Rust 1.95 or newer and the Visual Studio 2022 C++ build tools. cadrum downloads its matching prebuilt OCCT package for supported Windows targets.
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOCCT_ROOT="C:/SDK/OCCT-8.0.2" -DMYCAD_OCCT_LINKAGE=STATIC
-cmake --build build --config Release
+cargo check
+cargo run --release
 ```
 
-MFC is configured for static linking. Match OCCT and MYcad architecture, MSVC toolset and runtime configuration.
+## Current scope
 
-## OCCT static-first policy
-The default is `MYCAD_OCCT_LINKAGE=STATIC`. This expects `OpenCASCADEConfig.cmake` to describe a genuine static OCCT build. A Windows `.lib` beside a matching `.dll` is generally an import library, not a static archive. If the selected combined binary SDK contains only shared OCCT binaries, configure with `-DMYCAD_OCCT_LINKAGE=AUTO` to use the libraries exported by that SDK as the fallback.
+The first Rust milestone focuses on the desktop shell, STEP document flow, model tree, basic properties, and a visible CAD model. DWG/DXF import/export, sketching, parametric feature history, exact topological picking, and the dedicated wgpu viewport are not implemented yet.
 
-If static OCCT is required, build OCCT 8.0.2 from source with shared libraries disabled (OCCT CMake option `BUILD_LIBRARY_TYPE=Static`), install it, and point `OCCT_ROOT` / `OpenCASCADE_DIR` to that installation. If a required OCCT module or third-party dependency has no static build, use its matching shared library only. Never mix binaries from different OCCT builds/toolsets.
+## Legacy source
 
-The selected release-only SDK does not provide a matching Debug build. Runtime acceptance must be performed on Windows with the chosen OCCT package and representative STEP files.
+The previous MFC + OCCT implementation remains in the repository for reference but is no longer the primary application entry point. The Rust binary is built from `src/main.rs`.
+
+## Licensing
+
+MYcad's Rust application code is MIT licensed. cadrum is MIT licensed and statically links OpenCASCADE; applications distributing binaries must also comply with the included OCCT LGPL 2.1 licensing obligations.
