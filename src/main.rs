@@ -176,7 +176,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("MYcad topology edge pipeline"),
             layout: Some(&layout),
-            vertex,
+            vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::LineList,
                 cull_mode: None,
