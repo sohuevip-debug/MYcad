@@ -515,8 +515,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             }
         }
         if let Some(grid) = grid {
-            Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
-            self.grid_count = grid.len() as u32;
+            if grid.is_empty() {
+                // An empty upload means the user disabled the grid. Clear the draw
+                // count explicitly; retaining the previous count leaves stale lines.
+                self.grid_count = 0;
+            } else {
+                Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
+                self.grid_count = grid.len() as u32;
+            }
         }
         dirty_models.iter().any(|dirty| *dirty)
     }
@@ -1286,7 +1292,8 @@ impl MyCadApp {
 
     fn pick_face(&self, rect: Rect, screen_pos: Pos2) -> Option<u64> {
         let model_index = self.selected_model?;
-        if !self.models.get(model_index)?.visible { return None; }
+        let model = self.models.get(model_index)?;
+        if !model.visible { return None; }
         let mesh = self.meshes.get(model_index)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self
@@ -1302,6 +1309,11 @@ impl MyCadApp {
         let far = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 1.0, 1.0);
         let origin = near.truncate() / near.w;
         let direction = (far.truncate() / far.w - origin).normalize();
+        // Reject clicks outside the selected solid's bounds before testing every
+        // triangle. This makes miss-clicks on dense STEP meshes much cheaper.
+        if !ray_intersects_aabb(origin, direction, model.bounds[0], model.bounds[1]) {
+            return None;
+        }
         let mut nearest = f64::INFINITY;
         let mut selected = None;
         for tri in 0..mesh.indices.len() / 3 {
@@ -1765,6 +1777,35 @@ fn nice_grid_step(raw: f64) -> f64 {
         5.0
     };
     factor * power
+}
+
+fn ray_intersects_aabb(origin: DVec3, direction: DVec3, min: DVec3, max: DVec3) -> bool {
+    let mut t_near: f64 = 0.0;
+    let mut t_far: f64 = f64::INFINITY;
+    for (o, d, lo, hi) in [
+        (origin.x, direction.x, min.x, max.x),
+        (origin.y, direction.y, min.y, max.y),
+        (origin.z, direction.z, min.z, max.z),
+    ] {
+        if d.abs() < 1.0e-12 {
+            if o < lo || o > hi {
+                return false;
+            }
+            continue;
+        }
+        let inverse = 1.0 / d;
+        let mut t1 = (lo - o) * inverse;
+        let mut t2 = (hi - o) * inverse;
+        if t1 > t2 {
+            std::mem::swap(&mut t1, &mut t2);
+        }
+        t_near = t_near.max(t1);
+        t_far = t_far.min(t2);
+        if t_far < t_near {
+            return false;
+        }
+    }
+    t_far >= 0.0
 }
 
 fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
