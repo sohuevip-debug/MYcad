@@ -499,11 +499,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: -1,
-                    slope_scale: -1.0,
-                    clamp: 0.0,
-                },
+                // wgpu forbids depth bias for LineList topology.
+                // Keep depth testing enabled; use zero bias for topology edges.
+                bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState { count: 4, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
