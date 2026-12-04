@@ -74,6 +74,15 @@ impl Camera {
     }
 }
 
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+const VERTEX_BUFFER_LAYOUT: [wgpu::VertexBufferLayout<'static>; 1] =
+    [wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &VERTEX_ATTRIBUTES,
+    }];
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuVertex {
@@ -94,9 +103,6 @@ struct RenderBuffers {
 
 impl RenderBuffers {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("MYcad CAD viewport shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -135,11 +141,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<GpuVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &ATTRIBUTES,
-            }],
+            buffers: &VERTEX_BUFFER_LAYOUT,
         };
         let depth = Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
