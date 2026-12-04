@@ -838,7 +838,12 @@ impl MyCadApp {
         {
             let delta = response.drag_delta();
             let direction = self.camera.direction();
-            let right = direction.cross(DVec3::Z).normalize_or_zero();
+            let world_up = if direction.dot(DVec3::Z).abs() > 0.985 {
+                DVec3::Y
+            } else {
+                DVec3::Z
+            };
+            let right = direction.cross(world_up).normalize_or_zero();
             let up = right.cross(direction).normalize_or_zero();
             let scale = self.camera.distance / rect.height().max(1.0) as f64 * 1.7;
             self.camera.target += right * (-delta.x as f64 * scale) + up * (delta.y as f64 * scale);
