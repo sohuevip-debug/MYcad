@@ -12,8 +12,9 @@ pub fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
         .or_else(|| document.scenes().next().map(|scene| scene.nodes().collect()))
         .unwrap_or_default();
     let mut primitive_id = 0u64;
+    let document_name = document.scenes().next().and_then(|scene| scene.name()).unwrap_or("Scene").to_string();
     for node in roots {
-        append_gltf_node(&node, DMat4::IDENTITY, &buffers, &mut output, &mut primitive_id)?;
+        append_gltf_node(&node, DMat4::IDENTITY, &buffers, &mut output, &mut primitive_id, vec![document_name.clone()])?;
     }
     Ok(output)
 }
@@ -24,10 +25,13 @@ fn append_gltf_node(
     buffers: &[gltf::buffer::Data],
     output: &mut Vec<ImportedModel>,
     primitive_id: &mut u64,
+    mut hierarchy: Vec<String>,
 ) -> Result<(), String> {
     let local = node.transform().matrix();
     let local_columns: [f64; 16] = std::array::from_fn(|index| local[index / 4][index % 4] as f64);
     let world = parent_transform * DMat4::from_cols_array(&local_columns);
+    let node_name = node.name().unwrap_or("Node").to_string();
+    hierarchy.push(node_name);
     if let Some(mesh) = node.mesh() {
         for (primitive_index, primitive) in mesh.primitives().enumerate() {
             if primitive.mode() != gltf::mesh::Mode::Triangles {
@@ -86,8 +90,7 @@ fn append_gltf_node(
                 colormap: HashMap::new(),
                 edges: Vec::new(),
             };
-            let node_name = node.name().unwrap_or("Model");
-            let mesh_name = mesh.name().unwrap_or("Mesh");
+            let mesh_name = mesh.name().unwrap_or("Mesh").to_string();
             let mut imported = imported;
             let base_color = primitive.material().pbr_metallic_roughness().base_color_factor();
             imported.colormap.insert(face_id, cadrum::Color {
@@ -95,15 +98,18 @@ fn append_gltf_node(
                 g: base_color[1].clamp(0.0, 1.0),
                 b: base_color[2].clamp(0.0, 1.0),
             });
+            let mut model_hierarchy = hierarchy.clone();
+            model_hierarchy.push(mesh_name);
             output.push(ImportedModel {
-                name: format!("{node_name} / {mesh_name} / {primitive_index}"),
+                hierarchy: model_hierarchy,
+                name: format!("Primitive {}", primitive_index + 1),
                 bounds: [min, max],
                 mesh: imported,
             });
         }
     }
     for child in node.children() {
-        append_gltf_node(&child, world, buffers, output, primitive_id)?;
+        append_gltf_node(&child, world, buffers, output, primitive_id, hierarchy.clone())?;
     }
     Ok(())
 }
