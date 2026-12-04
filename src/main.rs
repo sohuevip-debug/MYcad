@@ -733,6 +733,7 @@ impl MyCadApp {
                         let mesh_and_staging = loaded.mesh_and_staging;
                         let worker_elapsed = loaded.elapsed;
                         let entity_count = loaded.meshes.len();
+                        let install_started = Instant::now();
 
                         self.models = loaded.metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
                             name: format!("实体 {:03}", i + 1),
@@ -759,6 +760,7 @@ impl MyCadApp {
                         self.selected_edge = None;
                         self.current_file = path.clone();
                         self.fit_all();
+                        let ui_install = install_started.elapsed();
 
                         let elapsed = worker_elapsed.as_secs_f32();
                         self.status = format!("模型已载入：{} 个实体，首屏数据已就绪", self.models.len());
@@ -768,7 +770,7 @@ impl MyCadApp {
                             step_parse.as_secs_f32(),
                             brep_serialize.as_secs_f32(),
                             mesh_and_staging.as_secs_f32(),
-                            0.0_f32,
+                            ui_install.as_secs_f32(),
                             elapsed,
                             path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                         ));
