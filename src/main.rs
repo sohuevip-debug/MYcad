@@ -47,16 +47,23 @@ struct FaceInfo {
     center: DVec3,
 }
 
-struct BackgroundStep {
-    brep: Vec<u8>,
-    meshes: Vec<Mesh>,
-    model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
-    face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
-    metrics: Vec<ModelMetrics>,
-    step_parse: Duration,
-    brep_serialize: Duration,
-    mesh_and_staging: Duration,
-    elapsed: Duration,
+enum StepLoadMessage {
+    Metadata {
+        metrics: Vec<ModelMetrics>,
+        face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
+        step_parse: Duration,
+    },
+    MeshBatch {
+        meshes: Vec<Mesh>,
+        model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
+    },
+    Completed {
+        brep: Vec<u8>,
+        brep_serialize: Duration,
+        mesh_and_staging: Duration,
+        elapsed: Duration,
+    },
+    Failed(String),
 }
 
 #[derive(Clone, Copy)]
@@ -504,7 +511,7 @@ struct MyCadApp {
     gpu_device: wgpu::Device,
     gpu_queue: wgpu::Queue,
     gpu_buffers: Arc<Mutex<RenderBuffers>>,
-    pending_load: Option<mpsc::Receiver<Result<BackgroundStep, String>>>,
+    pending_load: Option<mpsc::Receiver<StepLoadMessage>>,
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
 }
@@ -656,8 +663,9 @@ impl MyCadApp {
         thread::Builder::new()
             .name("mycad-step-loader".into())
             .spawn(move || {
+                const BATCH_SIZE: usize = 12;
                 let started = Instant::now();
-                let result = (|| {
+                let result = (|| -> Result<(), String> {
                     let mut file = File::open(&worker_path)
                         .map_err(|e| format!("文件打开失败：{e}"))?;
                     let phase_started = Instant::now();
@@ -668,16 +676,8 @@ impl MyCadApp {
                         return Err("STEP 文件中没有可用实体".to_string());
                     }
 
-                    // Keep OCCT-owned Solid objects on the worker thread. Only plain
-                    // BREP bytes and Rust mesh data cross back to the UI thread.
-                    let phase_started = Instant::now();
-                    let mut brep = Vec::new();
-                    Solid::write_brep(solids.iter(), &mut brep)
-                        .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
-                    let brep_serialize = phase_started.elapsed();
-                    let phase_started = Instant::now();
-                    let mut meshes = Vec::with_capacity(solids.len());
-                    let mut model_vertices = Vec::with_capacity(solids.len());
+                    // Send lightweight assembly metadata first so the model tree,
+                    // bounds and camera can be initialized before tessellation ends.
                     let face_details_by_model = solids.iter().map(|solid| {
                         solid.iter_face().map(|face| (face.id(), FaceInfo {
                             area: face.area(),
@@ -689,26 +689,59 @@ impl MyCadApp {
                         volume: solid.volume(),
                         area: solid.area(),
                     }).collect();
+                    sender.send(StepLoadMessage::Metadata {
+                        metrics,
+                        face_details_by_model,
+                        step_parse,
+                    }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
+
+                    // Tessellate in small batches. The UI can render each completed
+                    // batch while the worker continues processing the rest.
+                    let mesh_started = Instant::now();
+                    let mut batch_meshes = Vec::with_capacity(BATCH_SIZE);
+                    let mut batch_vertices = Vec::with_capacity(BATCH_SIZE);
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), Default::default())
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
-                        model_vertices.push(Self::build_model_vertices(&mesh, index, Some(0), None, None));
-                        meshes.push(mesh);
+                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), None, None);
+                        batch_meshes.push(mesh);
+                        batch_vertices.push(vertices);
+                        if batch_meshes.len() >= BATCH_SIZE {
+                            sender.send(StepLoadMessage::MeshBatch {
+                                meshes: std::mem::take(&mut batch_meshes),
+                                model_vertices: std::mem::replace(
+                                    &mut batch_vertices,
+                                    Vec::with_capacity(BATCH_SIZE),
+                                ),
+                            }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
+                        }
                     }
-                    let mesh_and_staging = phase_started.elapsed();
-                    Ok(BackgroundStep {
+                    if !batch_meshes.is_empty() {
+                        sender.send(StepLoadMessage::MeshBatch {
+                            meshes: batch_meshes,
+                            model_vertices: batch_vertices,
+                        }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
+                    }
+                    let mesh_and_staging = mesh_started.elapsed();
+
+                    // BREP serialization is intentionally after the first visible
+                    // geometry batches; it no longer delays first paint.
+                    let phase_started = Instant::now();
+                    let mut brep = Vec::new();
+                    Solid::write_brep(solids.iter(), &mut brep)
+                        .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
+                    let brep_serialize = phase_started.elapsed();
+                    sender.send(StepLoadMessage::Completed {
                         brep,
-                        meshes,
-                        model_vertices,
-                        face_details_by_model,
-                        metrics,
-                        step_parse,
                         brep_serialize,
                         mesh_and_staging,
                         elapsed: started.elapsed(),
-                    })
+                    }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
+                    Ok(())
                 })();
-                let _ = sender.send(result);
+                if let Err(error) = result {
+                    let _ = sender.send(StepLoadMessage::Failed(error));
+                }
             })
             .expect("failed to start STEP loading thread");
 
@@ -722,24 +755,11 @@ impl MyCadApp {
     fn poll_step_load(&mut self, ctx: &egui::Context) {
         let Some(receiver) = self.pending_load.as_ref() else { return };
         match receiver.try_recv() {
-            Ok(result) => {
-                self.pending_load = None;
-                let path = self.loading_path.take();
-                self.loading_started = None;
-                match result {
-                    Ok(loaded) => {
-                        // Do not deserialize the complete BREP on the UI thread.
-                        // The worker already produced render meshes, display vertices,
-                        // topology IDs, face properties and model metrics. Install those
-                        // immediately; keep BREP bytes for an explicit later save.
-                        let step_parse = loaded.step_parse;
-                        let brep_serialize = loaded.brep_serialize;
-                        let mesh_and_staging = loaded.mesh_and_staging;
-                        let worker_elapsed = loaded.elapsed;
-                        let entity_count = loaded.meshes.len();
-                        let install_started = Instant::now();
-
-                        self.models = loaded.metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
+            Ok(message) => {
+                match message {
+                    StepLoadMessage::Metadata { metrics, face_details_by_model, step_parse } => {
+                        let count = metrics.len();
+                        self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
                             name: format!("实体 {:03}", i + 1),
                             solid: None,
                             visible: true,
@@ -747,48 +767,71 @@ impl MyCadApp {
                             volume: metrics.volume,
                             area: metrics.area,
                         }).collect();
-                        self.meshes = loaded.meshes;
-                        self.face_details_by_model = loaded.face_details_by_model;
-                        self.source_brep = Some(Arc::new(loaded.brep));
-                        self.total_triangles = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
-                        self.visible_triangles = self.total_triangles;
-                        self.visible_model_count = self.models.len();
-                        self.model_vertex_cache = loaded.model_vertices;
-                        self.dirty_models = vec![false; self.meshes.len()];
-                        self.gpu_dirty_models = vec![true; self.meshes.len()];
-                        self.grid_dirty = true;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
+                        self.meshes.clear();
+                        self.model_vertex_cache.clear();
+                        self.face_details_by_model = face_details_by_model;
+                        self.source_brep = None;
+                        self.dirty_models.clear();
+                        self.gpu_dirty_models.clear();
+                        self.total_triangles = 0;
+                        self.visible_triangles = 0;
+                        self.visible_model_count = count;
                         self.selected_model = Some(0);
                         self.selected_face = None;
                         self.selected_edge = None;
-                        self.current_file = path.clone();
+                        self.current_file = self.loading_path.clone();
                         self.fit_all();
-                        let ui_install = install_started.elapsed();
-
-                        let elapsed = worker_elapsed.as_secs_f32();
-                        self.status = format!("模型已载入：{} 个实体，首屏数据已就绪", self.models.len());
+                        self.status = format!("STEP 已解析，正在逐批生成网格：0 / {count}");
+                        self.log(format!("STEP 解析完成：{count} 个实体，用时 {:.2}s；开始渐进式显示", step_parse.as_secs_f32()));
+                    }
+                    StepLoadMessage::MeshBatch { meshes, model_vertices } => {
+                        let batch_count = meshes.len();
+                        let triangles: usize = meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
+                        self.meshes.extend(meshes);
+                        self.model_vertex_cache.extend(model_vertices);
+                        self.dirty_models.extend(std::iter::repeat_n(false, batch_count));
+                        self.gpu_dirty_models.extend(std::iter::repeat_n(true, batch_count));
+                        self.total_triangles += triangles;
+                        self.visible_triangles += triangles;
+                        self.geometry_dirty = false;
+                        self.render_dirty = true;
+                        self.status = format!(
+                            "渐进式加载：已显示 {} / {} 个实体（{} 个三角形）",
+                            self.meshes.len(), self.models.len(), self.total_triangles
+                        );
+                        ctx.request_repaint();
+                    }
+                    StepLoadMessage::Completed { brep, brep_serialize, mesh_and_staging, elapsed } => {
+                        self.source_brep = Some(Arc::new(brep));
+                        let path = self.loading_path.take();
+                        self.loading_started = None;
+                        self.pending_load = None;
+                        self.status = format!("模型载入完成：{} 个实体", self.models.len());
                         self.log(format!(
-                            "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | UI 安装 {:.3}s | 后台合计 {:.2}s | BREP 延迟恢复（保存时） | {}",
-                            entity_count,
-                            step_parse.as_secs_f32(),
-                            brep_serialize.as_secs_f32(),
+                            "STEP 渐进加载完成：{} 个实体 | 网格+顶点 {:.2}s | BREP 序列化 {:.2}s（首屏后执行） | 后台总计 {:.2}s | {}",
+                            self.models.len(),
                             mesh_and_staging.as_secs_f32(),
-                            ui_install.as_secs_f32(),
-                            elapsed,
+                            brep_serialize.as_secs_f32(),
+                            elapsed.as_secs_f32(),
                             path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                         ));
                     }
-                    Err(error) => {
+                    StepLoadMessage::Failed(error) => {
+                        self.loading_path = None;
+                        self.loading_started = None;
+                        self.pending_load = None;
                         self.status = error.clone();
                         self.log(error);
                     }
+                }
+                if self.pending_load.is_some() {
+                    ctx.request_repaint_after(Duration::from_millis(16));
                 }
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some(started) = self.loading_started {
                     let elapsed = started.elapsed().as_secs_f32();
-                    self.status = format!("后台加载模型中… {:.1}s", elapsed);
+                    self.status = format!("后台渐进加载中… {:.1}s", elapsed);
                 }
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
