@@ -139,10 +139,13 @@ impl Visitor for ImportVisitor {
             }
         }
 
+        // Normals are covectors: non-uniformly scaled or sheared RVM transforms
+        // must use the inverse-transpose matrix, not the position transform.
+        let normal_matrix = world.matrix3.inverse().transpose();
         let normals: Vec<DVec3> = local_normals
             .into_iter()
             .map(|normal| {
-                let transformed = world.transform_vector3(normal).normalize_or_zero();
+                let transformed = (normal_matrix * normal).normalize_or_zero();
                 DVec3::new(transformed.x as f64, transformed.y as f64, transformed.z as f64)
             })
             .collect();
@@ -166,7 +169,7 @@ impl Visitor for ImportVisitor {
 
         let face_id = self.next_face_id;
         self.next_face_id = self.next_face_id.saturating_add(1);
-        let color = geometry.color_rgb.max(geometry.color);
+        let color = geometry.color_rgb;
         let mesh = Mesh {
             vertices,
             normals,
