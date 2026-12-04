@@ -1,6 +1,6 @@
-Source commit: b24538009377aa0ced43d51010d42d9466152f6d
-Workflow run: 47350681797
+Source commit: bec6c6ef1977375894b8599a29bcf56ea268e74e
+Workflow run: 47363422085
 Configuration: release
 Target: x86_64-pc-windows-msvc
 RVM parser: happyrust/rvm-rs (in-process Rust)
-Built at (UTC): 2026-12-04T14:17:53.9688611Z
+Built at (UTC): 2026-12-04T15:35:51.4104235Z
