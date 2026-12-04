@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cadrum = "0.9.2"
 mycad-import-types = { path = "../mycad-import-types" }
+mycad-import-rvt = { path = "../mycad-import-rvt" }
