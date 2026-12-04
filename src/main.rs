@@ -785,6 +785,11 @@ impl MyCadApp {
                         self.log(format!("STEP 解析完成：{count} 个实体，用时 {:.2}s；开始渐进式显示", step_parse.as_secs_f32()));
                     }
                     StepLoadMessage::MeshBatch { meshes, model_vertices } => {
+                        let first_batch = self.meshes.is_empty();
+                        let first_batch_elapsed = first_batch.then(|| {
+                            self.loading_started.map(|started| started.elapsed())
+                                .unwrap_or_default()
+                        });
                         let batch_count = meshes.len();
                         let triangles: usize = meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
                         self.meshes.extend(meshes);
@@ -799,6 +804,12 @@ impl MyCadApp {
                             "渐进式加载：已显示 {} / {} 个实体（{} 个三角形）",
                             self.meshes.len(), self.models.len(), self.total_triangles
                         );
+                        if let Some(elapsed) = first_batch_elapsed {
+                            self.log(format!(
+                                "首批几何已就绪：{} 个实体、{} 个三角形，等待 {:.2}s",
+                                batch_count, triangles, elapsed.as_secs_f32()
+                            ));
+                        }
                         ctx.request_repaint();
                     }
                     StepLoadMessage::Completed { brep, brep_serialize, mesh_and_staging, elapsed } => {
