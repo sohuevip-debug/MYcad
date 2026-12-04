@@ -349,7 +349,8 @@ fn parse_obj_models(path: &std::path::Path) -> Result<Vec<ImportedModel>, String
                         builder.vertices.push(positions[vertex_index]);
                         let normal = normal_index.map(|index| source_normals[index]).filter(|n| n.length_squared() > 1.0e-12).unwrap_or(geometric_normal);
                         builder.normals.push(normal);
-                        builder.indices.push(builder.indices.len());
+                        let vertex_index = builder.indices.len();
+                        builder.indices.push(vertex_index);
                     }
                     builder.face_ids.push(face_id);
                     let color = material_colors.get(&current_material).copied().unwrap_or(cadrum::Color {
@@ -1214,7 +1215,7 @@ impl MyCadApp {
                 })();
                 match result {
                     Ok(models) if models.is_empty() => {
-                        let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。该 Revit 版本或模型内容可能尚未被 rvt-rs 几何导出覆盖。".into()));
+                        let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。请检查文件内容或对应解析器的格式支持范围。".into()));
                     }
                     Ok(models) => {
                         let _ = sender.send(StepLoadMessage::Imported { models, elapsed: started.elapsed() });
