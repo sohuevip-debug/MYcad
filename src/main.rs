@@ -219,7 +219,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
