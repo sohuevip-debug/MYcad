@@ -797,8 +797,8 @@ impl MyCadApp {
                             Some(Self::make_vertex(a, grid_color)),
                             Some(Self::make_vertex(b, grid_color)),
                         ) {
-                            grid_grid_lines.push(a);
-                            grid_grid_lines.push(b);
+                            grid_lines.push(a);
+                            grid_lines.push(b);
                         }
                     }
                 }
