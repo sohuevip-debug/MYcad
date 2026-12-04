@@ -1,11 +1,10 @@
 use cadrum::{DVec3, Mesh, Solid};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use egui_wgpu::{Callback, CallbackResources, CallbackTrait, PaintCallbackInfo};
+use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
+use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use wgpu::util::DeviceExt;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -66,22 +65,36 @@ impl Camera {
         } else {
             DVec3::Z
         };
-        let view = cadrum::DMat4::look_at_rh(eye, self.target, up);
+        let forward = (self.target - eye).normalize();
+        let right = forward.cross(up).normalize();
+        let camera_up = right.cross(forward);
+        let view = cadrum::DMat4::from_cols_array(&[
+            right.x, camera_up.x, -forward.x, 0.0,
+            right.y, camera_up.y, -forward.y, 0.0,
+            right.z, camera_up.z, -forward.z, 0.0,
+            -right.dot(eye), -camera_up.dot(eye), forward.dot(eye), 1.0,
+        ]);
         let near = (model_radius * 0.0005).max(0.001);
         let far = (self.distance + model_radius * 20.0).max(near * 100.0);
-        let projection = cadrum::DMat4::perspective_rh(45.0_f64.to_radians(), aspect.max(0.01), near, far);
+        let f = 1.0 / (45.0_f64.to_radians() * 0.5).tan();
+        let projection = cadrum::DMat4::from_cols_array(&[
+            f / aspect.max(0.01), 0.0, 0.0, 0.0,
+            0.0, f, 0.0, 0.0,
+            0.0, 0.0, far / (near - far), -1.0,
+            0.0, 0.0, (near * far) / (near - far), 0.0,
+        ]);
         (projection * view, view)
     }
 }
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-const VERTEX_BUFFER_LAYOUT: [wgpu::VertexBufferLayout<'static>; 1] =
-    [wgpu::VertexBufferLayout {
+const VERTEX_BUFFER_LAYOUT: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
+    [Some(wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &VERTEX_ATTRIBUTES,
-    }];
+    })];
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -134,7 +147,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("MYcad viewport pipeline layout"),
             bind_group_layouts: &[],
-            push_constant_ranges: &[],
+            immediate_size: 0,
         });
 
         let make_vertex_state = || wgpu::VertexState {
@@ -171,7 +184,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -595,7 +608,7 @@ impl MyCadApp {
                 let normal = (mesh.normals[i0] + mesh.normals[i1] + mesh.normals[i2])
                     .normalize_or_zero();
                 let diffuse = normal.dot(light).max(0.0);
-                let shade = 0.28 + diffuse * 0.72;
+                let shade = (0.28 + diffuse * 0.72) as f32;
                 let base = mesh.colormap.get(&face_id);
                 let mut color = base
                     .map(|c| c.to_linear())
