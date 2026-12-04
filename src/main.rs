@@ -1674,7 +1674,8 @@ impl MyCadApp {
         ui.separator();
         if let Some(index) = self.selected_model.filter(|i| *i < self.models.len()) {
             let item = &self.models[index];
-            ui.label(egui::RichText::new(&item.name).strong());
+            ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate())
+                .on_hover_text(&item.name);
             let [min, max] = item.bounds;
             egui::Grid::new("property_grid")
                 .num_columns(2)
@@ -1817,6 +1818,7 @@ impl eframe::App for MyCadApp {
         egui::Panel::left("model_tree")
             .default_size(230.0)
             .min_size(165.0)
+            .max_size(340.0)
             .resizable(true)
             .show(ui, |ui| {
                 ui.heading("模型结构");
@@ -1863,10 +1865,12 @@ impl eframe::App for MyCadApp {
                                 let mut select_clicked = false;
                                 ui.horizontal(|ui| {
                                     visibility_changed = ui.checkbox(&mut visible, "").changed();
-                                    select_clicked = ui.selectable_label(
-                                        self.selected_model == Some(index),
-                                        format!("◇ {}", name),
-                                    ).clicked();
+                                    let label_width = ui.available_width().max(40.0);
+                                    let response = ui.add_sized(
+                                        [label_width, 20.0],
+                                        egui::Label::new(format!("◇ {}", name)).truncate(),
+                                    );
+                                    select_clicked = response.on_hover_text(&name).clicked();
                                 });
                                 if visibility_changed {
                                     self.models[index].visible = visible;
