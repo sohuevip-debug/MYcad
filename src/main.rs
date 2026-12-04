@@ -28,7 +28,7 @@ fn main() -> eframe::Result<()> {
 
 struct ModelItem {
     name: String,
-    solid: Solid,
+    solid: Option<Solid>,
     visible: bool,
     bounds: [DVec3; 2],
     volume: f64,
@@ -41,11 +41,17 @@ struct ModelMetrics {
     area: f64,
 }
 
+#[derive(Clone, Copy)]
+struct FaceInfo {
+    area: f64,
+    center: DVec3,
+}
+
 struct BackgroundStep {
     brep: Vec<u8>,
     meshes: Vec<Mesh>,
     model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
-    face_ids_by_model: Vec<Vec<u64>>,
+    face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
     metrics: Vec<ModelMetrics>,
     step_parse: Duration,
     brep_serialize: Duration,
@@ -478,6 +484,8 @@ struct MyCadApp {
     visible_triangles: usize,
     visible_model_count: usize,
     model_vertex_cache: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
+    face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
+    source_brep: Option<Arc<Vec<u8>>>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
@@ -520,6 +528,8 @@ impl MyCadApp {
             visible_triangles: 0,
             visible_model_count: 0,
             model_vertex_cache: Vec::new(),
+            face_details_by_model: Vec::new(),
+            source_brep: None,
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
             grid_dirty: true,
@@ -582,7 +592,7 @@ impl MyCadApp {
         };
         self.models.push(ModelItem {
             name: "示例零件（长方体）".into(),
-            solid,
+            solid: Some(solid),
             visible: true,
             bounds: metrics.bounds,
             volume: metrics.volume,
@@ -597,7 +607,11 @@ impl MyCadApp {
     fn rebuild_mesh(&mut self) {
         let mut meshes = Vec::with_capacity(self.models.len());
         for (index, item) in self.models.iter().enumerate() {
-            match Solid::mesh(std::iter::once(&item.solid), Default::default()) {
+            let Some(solid) = item.solid.as_ref() else {
+                self.status = format!("实体 {} 尚未恢复内核几何", index + 1);
+                return;
+            };
+            match Solid::mesh(std::iter::once(solid), Default::default()) {
                 Ok(mesh) => meshes.push(mesh),
                 Err(error) => {
                     self.meshes.clear();
@@ -660,9 +674,12 @@ impl MyCadApp {
                     let phase_started = Instant::now();
                     let mut meshes = Vec::with_capacity(solids.len());
                     let mut model_vertices = Vec::with_capacity(solids.len());
-                    let face_ids_by_model = solids.iter()
-                        .map(|solid| solid.iter_face().map(|face| face.id()).collect())
-                        .collect();
+                    let face_details_by_model = solids.iter().map(|solid| {
+                        solid.iter_face().map(|face| (face.id(), FaceInfo {
+                            area: face.area(),
+                            center: face.center(),
+                        })).collect()
+                    }).collect();
                     let metrics = solids.iter().map(|solid| ModelMetrics {
                         bounds: solid.bounding_box(),
                         volume: solid.volume(),
@@ -679,7 +696,7 @@ impl MyCadApp {
                         brep,
                         meshes,
                         model_vertices,
-                        face_ids_by_model,
+                        face_details_by_model,
                         metrics,
                         step_parse,
                         brep_serialize,
@@ -707,78 +724,54 @@ impl MyCadApp {
                 self.loading_started = None;
                 match result {
                     Ok(loaded) => {
+                        // Do not deserialize the complete BREP on the UI thread.
+                        // The worker already produced render meshes, display vertices,
+                        // topology IDs, face properties and model metrics. Install those
+                        // immediately; keep BREP bytes for an explicit later save.
                         let step_parse = loaded.step_parse;
                         let brep_serialize = loaded.brep_serialize;
                         let mesh_and_staging = loaded.mesh_and_staging;
                         let worker_elapsed = loaded.elapsed;
-                        let restore_started = Instant::now();
-                        let mut cursor = Cursor::new(loaded.brep);
-                        let restored = Solid::read_brep(&mut cursor);
-                        let brep_restore = restore_started.elapsed();
-                        match restored {
-                            Ok(solids) if solids.len() == loaded.meshes.len() => {
-                                let install_started = Instant::now();
-                                let mut remapped_meshes = loaded.meshes;
-                                for (index, solid) in solids.iter().enumerate() {
-                                    let old_ids = loaded.face_ids_by_model.get(index).cloned().unwrap_or_default();
-                                    let new_ids: Vec<u64> = solid.iter_face().map(|face| face.id()).collect();
-                                    let id_map: std::collections::HashMap<u64, u64> = old_ids.into_iter().zip(new_ids).collect();
-                                    if let Some(mesh) = remapped_meshes.get_mut(index) {
-                                        for face_id in &mut mesh.face_ids {
-                                            if let Some(new_id) = id_map.get(face_id) { *face_id = *new_id; }
-                                        }
-                                        mesh.colormap = mesh.colormap.iter()
-                                            .filter_map(|(old_id, color)| id_map.get(old_id).map(|new_id| (*new_id, *color)))
-                                            .collect();
-                                    }
-                                }
-                                self.models = solids.into_iter().enumerate().zip(loaded.metrics).map(|((i, solid), metrics)| ModelItem {
-                                    name: format!("实体 {:03}", i + 1),
-                                    solid,
-                                    visible: true,
-                                    bounds: metrics.bounds,
-                                    volume: metrics.volume,
-                                    area: metrics.area,
-                                }).collect();
-                                self.meshes = remapped_meshes;
-                                self.total_triangles = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
-                                self.visible_triangles = self.total_triangles;
-                                self.visible_model_count = self.models.len();
-                                self.model_vertex_cache = loaded.model_vertices;
-                                self.dirty_models = vec![false; self.meshes.len()];
-                                self.gpu_dirty_models = vec![true; self.meshes.len()];
-                                self.grid_dirty = true;
-                                self.geometry_dirty = true;
-                                self.render_dirty = true;
-                                self.selected_model = Some(0);
-                                self.selected_face = None;
-                                self.selected_edge = None;
-                                self.current_file = path.clone();
-                                self.fit_all();
-                                let ui_install = install_started.elapsed();
-                                let elapsed = worker_elapsed.as_secs_f32();
-                                self.status = format!("模型已载入：{} 个实体，后台 {:.2}s / BREP 恢复 {:.2}s", self.models.len(), elapsed, brep_restore.as_secs_f32());
-                                self.log(format!(
-                                    "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | BREP 恢复 {:.2}s | UI 安装/面映射 {:.2}s | 后台合计 {:.2}s | {}",
-                                    self.models.len(),
-                                    step_parse.as_secs_f32(),
-                                    brep_serialize.as_secs_f32(),
-                                    mesh_and_staging.as_secs_f32(),
-                                    brep_restore.as_secs_f32(),
-                                    ui_install.as_secs_f32(),
-                                    elapsed,
-                                    path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
-                                ));
-                            }
-                            Ok(solids) => {
-                                self.status = format!("模型恢复失败：BREP 实体数 {} 与网格数 {} 不一致", solids.len(), loaded.meshes.len());
-                                self.log(self.status.clone());
-                            }
-                            Err(error) => {
-                                self.status = format!("模型恢复失败：{error:?}");
-                                self.log(self.status.clone());
-                            }
-                        }
+                        let entity_count = loaded.meshes.len();
+
+                        self.models = loaded.metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
+                            name: format!("实体 {:03}", i + 1),
+                            solid: None,
+                            visible: true,
+                            bounds: metrics.bounds,
+                            volume: metrics.volume,
+                            area: metrics.area,
+                        }).collect();
+                        self.meshes = loaded.meshes;
+                        self.face_details_by_model = loaded.face_details_by_model;
+                        self.source_brep = Some(Arc::new(loaded.brep));
+                        self.total_triangles = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
+                        self.visible_triangles = self.total_triangles;
+                        self.visible_model_count = self.models.len();
+                        self.model_vertex_cache = loaded.model_vertices;
+                        self.dirty_models = vec![false; self.meshes.len()];
+                        self.gpu_dirty_models = vec![true; self.meshes.len()];
+                        self.grid_dirty = true;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                        self.selected_model = Some(0);
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.current_file = path.clone();
+                        self.fit_all();
+
+                        let elapsed = worker_elapsed.as_secs_f32();
+                        self.status = format!("模型已载入：{} 个实体，首屏数据已就绪", self.models.len());
+                        self.log(format!(
+                            "STEP 导入：{} 个实体 | STEP 解析 {:.2}s | BREP 序列化 {:.2}s | 网格+顶点预处理 {:.2}s | UI 安装 {:.3}s | 后台合计 {:.2}s | BREP 延迟恢复（保存时） | {}",
+                            entity_count,
+                            step_parse.as_secs_f32(),
+                            brep_serialize.as_secs_f32(),
+                            mesh_and_staging.as_secs_f32(),
+                            0.0_f32,
+                            elapsed,
+                            path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
+                        ));
                     }
                     Err(error) => {
                         self.status = error.clone();
@@ -827,11 +820,21 @@ impl MyCadApp {
     }
 
     fn write_step(&mut self, path: PathBuf) {
+        let source_brep = self.source_brep.clone();
+        let fallback_solids: Vec<Solid> = self.models.iter()
+            .filter_map(|item| item.solid.as_ref().cloned())
+            .collect();
         let result = File::create(&path)
             .map_err(|e| format!("无法创建文件：{e}"))
             .and_then(|mut file| {
-                let solids: Vec<Solid> = self.models.iter().map(|item| item.solid.clone()).collect();
-                Solid::write_step(solids.iter(), &mut file)
+                let restored = if let Some(brep) = source_brep {
+                    let mut cursor = Cursor::new(brep.as_slice());
+                    Solid::read_brep(&mut cursor)
+                        .map_err(|e| format!("保存前恢复 BREP 失败：{e:?}"))?
+                } else {
+                    fallback_solids
+                };
+                Solid::write_step(restored.iter(), &mut file)
                     .map_err(|e| format!("STEP 写入失败：{e:?}"))
             });
         match result {
@@ -1362,9 +1365,9 @@ impl MyCadApp {
                 ui.separator();
                 ui.strong("拓扑面选择");
                 ui.label(format!("Face ID: {face_id}"));
-                if let Some(face) = item.solid.iter_face().find(|face| face.id() == face_id) {
-                    ui.label(format!("面积: {:.3}", face.area()));
-                    ui.label(format!("中心: {:.3}, {:.3}, {:.3}", face.center().x, face.center().y, face.center().z));
+                if let Some(face) = self.face_details_by_model.get(index).and_then(|faces| faces.get(&face_id)) {
+                    ui.label(format!("面积: {:.3}", face.area));
+                    ui.label(format!("中心: {:.3}, {:.3}, {:.3}", face.center.x, face.center.y, face.center.z));
                 }
             }
         } else {
