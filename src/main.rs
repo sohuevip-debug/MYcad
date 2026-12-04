@@ -1419,43 +1419,52 @@ impl eframe::App for MyCadApp {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.collapsing("📦 文档", |ui| {
-                        for index in 0..self.models.len() {
-                            let name = self.models[index].name.clone();
-                            let mut visible = self.models[index].visible;
-                            let mut visibility_changed = false;
-                            let mut select_clicked = false;
-                            ui.horizontal(|ui| {
-                                visibility_changed = ui.checkbox(&mut visible, "").changed();
-                                select_clicked = ui.selectable_label(
-                                    self.selected_model == Some(index),
-                                    format!("◇ {}", name),
-                                ).clicked();
-                            });
-                            if visibility_changed {
-                                self.models[index].visible = visible;
-                                self.mark_model_dirty(index);
-                                self.grid_dirty = true;
-                                if !visible && self.selected_model == Some(index) {
-                                    self.selected_model = None;
+                ui.collapsing("📦 文档", |ui| {
+                    // Virtualize the tree: only build widgets for rows visible in
+                    // the scroll viewport, rather than every solid in a large STEP.
+                    egui::ScrollArea::vertical().show_rows(
+                        ui,
+                        24.0,
+                        self.models.len(),
+                        |ui, visible_rows| {
+                            for index in visible_rows {
+                                let name = self.models[index].name.clone();
+                                let mut visible = self.models[index].visible;
+                                let mut visibility_changed = false;
+                                let mut select_clicked = false;
+                                ui.horizontal(|ui| {
+                                    visibility_changed = ui.checkbox(&mut visible, "").changed();
+                                    select_clicked = ui.selectable_label(
+                                        self.selected_model == Some(index),
+                                        format!("◇ {}", name),
+                                    ).clicked();
+                                });
+                                if visibility_changed {
+                                    self.models[index].visible = visible;
+                                    self.mark_model_dirty(index);
+                                    self.grid_dirty = true;
+                                    if !visible && self.selected_model == Some(index) {
+                                        self.selected_model = None;
+                                        self.selected_face = None;
+                                        self.selected_edge = None;
+                                    }
+                                    self.geometry_dirty = true;
+                                    self.render_dirty = true;
+                                }
+                                if select_clicked && visible {
+                                    if let Some(previous) = self.selected_model {
+                                        self.mark_model_dirty(previous);
+                                    }
+                                    self.selected_model = Some(index);
+                                    self.mark_model_dirty(index);
                                     self.selected_face = None;
                                     self.selected_edge = None;
+                                    self.geometry_dirty = true;
+                                    self.render_dirty = true;
                                 }
-                                self.geometry_dirty = true;
-                                self.render_dirty = true;
                             }
-                            if select_clicked && visible {
-                                if let Some(previous) = self.selected_model { self.mark_model_dirty(previous); }
-                                self.selected_model = Some(index);
-                                self.mark_model_dirty(index);
-                                self.selected_face = None;
-                                self.selected_edge = None;
-                                self.geometry_dirty = true;
-                                self.render_dirty = true;
-                            }
-                        }
-                    });
+                        },
+                    );
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
