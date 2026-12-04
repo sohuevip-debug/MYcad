@@ -1,5 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-use cadrum::{DVec3, Mesh, Solid};
+use cadrum::{DMat4, DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::collections::HashMap;
+use rvt::ifc::{Exporter, RvtDocExporter};
 
 
 fn startup_log(message: &str) {
@@ -105,6 +107,111 @@ struct FaceInfo {
     center: DVec3,
 }
 
+struct ImportedModel {
+    name: String,
+    bounds: [DVec3; 2],
+    mesh: Mesh,
+}
+
+
+fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
+    let (document, buffers, _images) = gltf::import_slice(bytes)
+        .map_err(|error| format!("glTF/GLB 解析失败：{error}"))?;
+    let mut output = Vec::new();
+    let roots: Vec<gltf::Node<'_>> = document.default_scene()
+        .map(|scene| scene.nodes().collect())
+        .or_else(|| document.scenes().next().map(|scene| scene.nodes().collect()))
+        .unwrap_or_default();
+    let mut primitive_id = 0u64;
+    for node in roots {
+        append_gltf_node(&node, DMat4::IDENTITY, &buffers, &mut output, &mut primitive_id)?;
+    }
+    Ok(output)
+}
+
+fn append_gltf_node(
+    node: &gltf::Node<'_>,
+    parent_transform: DMat4,
+    buffers: &[gltf::buffer::Data],
+    output: &mut Vec<ImportedModel>,
+    primitive_id: &mut u64,
+) -> Result<(), String> {
+    let local = node.transform().matrix();
+    let local_columns: [f64; 16] = std::array::from_fn(|index| local[index / 4][index % 4] as f64);
+    let world = parent_transform * DMat4::from_cols_array(&local_columns);
+    if let Some(mesh) = node.mesh() {
+        for (primitive_index, primitive) in mesh.primitives().enumerate() {
+            if primitive.mode() != gltf::mesh::Mode::Triangles {
+                continue;
+            }
+            let reader = primitive.reader(|buffer| Some(buffers[buffer.index()].0.as_slice()));
+            let positions: Vec<[f32; 3]> = reader.read_positions()
+                .ok_or_else(|| format!("网格 {} 缺少顶点位置", mesh.index()))?
+                .collect();
+            let vertices: Vec<DVec3> = positions.iter().map(|position| {
+                world.transform_point3(DVec3::new(position[0] as f64, position[1] as f64, position[2] as f64))
+            }).collect();
+            let indices: Vec<usize> = reader.read_indices()
+                .map(|values| values.into_u32().map(|value| value as usize).collect())
+                .unwrap_or_else(|| (0..vertices.len()).collect());
+            if indices.len() < 3 || indices.len() % 3 != 0 {
+                continue;
+            }
+
+            let mut normals: Vec<DVec3> = reader.read_normals()
+                .map(|values| values.map(|normal| world.transform_vector3(DVec3::new(normal[0] as f64, normal[1] as f64, normal[2] as f64)).normalize_or_zero()).collect())
+                .unwrap_or_default();
+            if normals.len() != vertices.len() {
+                normals = vec![DVec3::ZERO; vertices.len()];
+                for triangle in indices.chunks_exact(3) {
+                    let (a, b, c) = (triangle[0], triangle[1], triangle[2]);
+                    if a >= vertices.len() || b >= vertices.len() || c >= vertices.len() {
+                        return Err("glTF 网格索引超出顶点范围".into());
+                    }
+                    let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]).normalize_or_zero();
+                    normals[a] += normal;
+                    normals[b] += normal;
+                    normals[c] += normal;
+                }
+                for normal in &mut normals {
+                    *normal = normal.normalize_or_zero();
+                }
+            }
+            if vertices.iter().any(|point| !point.is_finite()) {
+                return Err("glTF 网格包含非有限坐标".into());
+            }
+            let mut min = DVec3::splat(f64::INFINITY);
+            let mut max = DVec3::splat(f64::NEG_INFINITY);
+            for point in &vertices {
+                min = min.min(*point);
+                max = max.max(*point);
+            }
+            let face_id = *primitive_id;
+            *primitive_id = primitive_id.saturating_add(1);
+            let triangle_count = indices.len() / 3;
+            let imported = Mesh {
+                vertices,
+                normals,
+                indices,
+                face_ids: vec![face_id; triangle_count],
+                colormap: HashMap::new(),
+                edges: Vec::new(),
+            };
+            let node_name = node.name().unwrap_or("Model");
+            let mesh_name = mesh.name().unwrap_or("Mesh");
+            output.push(ImportedModel {
+                name: format!("{node_name} / {mesh_name} / {primitive_index}"),
+                bounds: [min, max],
+                mesh: imported,
+            });
+        }
+    }
+    for child in node.children() {
+        append_gltf_node(&child, world, buffers, output, primitive_id)?;
+    }
+    Ok(())
+}
+
 enum StepLoadMessage {
     Metadata {
         metrics: Vec<ModelMetrics>,
@@ -122,6 +229,10 @@ enum StepLoadMessage {
         brep: Vec<u8>,
         brep_serialize: Duration,
         mesh_and_staging: Duration,
+        elapsed: Duration,
+    },
+    Imported {
+        models: Vec<ImportedModel>,
         elapsed: Duration,
     },
     Failed(String),
@@ -735,11 +846,17 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("STEP 模型", &["step", "stp"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "glb"])
             .pick_file()
         else {
             return;
         };
+
+        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+        if extension == "rvt" || extension == "glb" {
+            self.open_interchange(path);
+            return;
+        }
 
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
@@ -847,6 +964,46 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
+    fn open_interchange(&mut self, path: PathBuf) {
+        let worker_path = path.clone();
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("mycad-interchange-loader".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let result = (|| -> Result<Vec<ImportedModel>, String> {
+                    let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+                    let glb = if extension == "rvt" {
+                        let mut file = rvt::RevitFile::open(&worker_path)
+                            .map_err(|error| format!("Revit 文件解析失败：{error:?}"))?;
+                        let model = RvtDocExporter.export(&mut file)
+                            .map_err(|error| format!("Revit 几何恢复失败：{error:?}"))?;
+                        rvt::ifc::gltf::model_to_glb(&model)
+                    } else {
+                        std::fs::read(&worker_path)
+                            .map_err(|error| format!("GLB 文件读取失败：{error}"))?
+                    };
+                    parse_gltf_models(&glb)
+                })();
+                match result {
+                    Ok(models) if models.is_empty() => {
+                        let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。该 Revit 版本或模型内容可能尚未被 rvt-rs 几何导出覆盖。".into()));
+                    }
+                    Ok(models) => {
+                        let _ = sender.send(StepLoadMessage::Imported { models, elapsed: started.elapsed() });
+                    }
+                    Err(error) => { let _ = sender.send(StepLoadMessage::Failed(error)); }
+                }
+            })
+            .expect("failed to start interchange loading thread");
+
+        self.pending_load = Some(receiver);
+        self.loading_path = Some(path.clone());
+        self.loading_started = Some(Instant::now());
+        self.status = format!("正在后台读取并转换模型：{}", path.display());
+        self.log(self.status.clone());
+    }
+
     fn poll_step_load(&mut self, ctx: &egui::Context) {
         let Some(receiver) = self.pending_load.as_ref() else { return };
         match receiver.try_recv() {
@@ -928,6 +1085,46 @@ impl MyCadApp {
                             elapsed.as_secs_f32(),
                             path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                         ));
+                    }
+                    StepLoadMessage::Imported { models, elapsed } => {
+                        let mut imported_models = Vec::with_capacity(models.len());
+                        let mut meshes = Vec::with_capacity(models.len());
+                        let mut vertex_cache = Vec::with_capacity(models.len());
+                        let mut total_triangles = 0usize;
+                        for (index, imported) in models.into_iter().enumerate() {
+                            total_triangles += imported.mesh.indices.len() / 3;
+                            vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None));
+                            imported_models.push(ModelItem {
+                                name: imported.name,
+                                solid: None,
+                                visible: true,
+                                bounds: imported.bounds,
+                                volume: 0.0,
+                                area: 0.0,
+                            });
+                            meshes.push(imported.mesh);
+                        }
+                        self.models = imported_models;
+                        self.meshes = meshes;
+                        self.model_vertex_cache = vertex_cache;
+                        self.face_details_by_model.clear();
+                        self.source_brep = None;
+                        self.dirty_models = vec![false; self.meshes.len()];
+                        self.gpu_dirty_models = vec![true; self.meshes.len()];
+                        self.total_triangles = total_triangles;
+                        self.visible_triangles = total_triangles;
+                        self.visible_model_count = self.models.len();
+                        self.selected_model = (!self.models.is_empty()).then_some(0);
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.current_file = self.loading_path.clone();
+                        self.fit_all();
+                        let path = self.loading_path.take();
+                        self.loading_started = None;
+                        self.pending_load = None;
+                        self.status = format!("模型载入完成：{} 个网格 / {} 个三角形", self.models.len(), self.total_triangles);
+                        self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形，用时 {:.2}s | {}", self.models.len(), self.total_triangles, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
+                        ctx.request_repaint();
                     }
                     StepLoadMessage::Failed(error) => {
                         self.loading_path = None;
@@ -1561,7 +1758,7 @@ impl eframe::App for MyCadApp {
         egui::Panel::top("menu").resizable(false).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("文件", |ui| {
-                    if ui.button("打开 STEP…").clicked() {
+                    if ui.button("打开模型…").clicked() {
                         ui.close();
                         self.open_step();
                     }
@@ -1607,7 +1804,7 @@ impl eframe::App for MyCadApp {
 
         egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("📂 打开 STEP").clicked() {
+                if ui.button("📂 打开模型").clicked() {
                     self.open_step();
                 }
                 if ui.button("💾 保存").clicked() {

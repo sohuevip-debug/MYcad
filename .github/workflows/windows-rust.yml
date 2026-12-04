@@ -49,7 +49,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mycad/mycad.exe mycad/BUILD_INFO.txt
+          git add mycad/mycad.exe mycad/BUILD_INFO.txt Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Publish MYcad Windows build"
