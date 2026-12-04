@@ -113,13 +113,21 @@ const VERTEX_BUFFER_LAYOUT: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuVertex {
-    clip_position: [f32; 4],
+    world_position: [f32; 4],
     color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CameraUniform {
+    view_projection: [[f32; 4]; 4],
 }
 
 struct RenderBuffers {
     triangle_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    camera_bind_group: wgpu::BindGroup,
+    camera_buffer: wgpu::Buffer,
     triangle_buffer: wgpu::Buffer,
     line_buffer: wgpu::Buffer,
     triangle_capacity: u64,
@@ -139,13 +147,18 @@ struct VertexOut {
     @location(0) color: vec4<f32>,
 };
 
+struct Camera {
+    view_projection: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+
 @vertex
 fn vs_main(
-    @location(0) clip_position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
     @location(1) color: vec4<f32>
 ) -> VertexOut {
     var out: VertexOut;
-    out.position = clip_position;
+    out.position = camera.view_projection * world_position;
     out.color = color;
     return out;
 }
@@ -158,9 +171,36 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             ),
         });
 
+        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("MYcad camera uniform layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("MYcad camera uniform buffer"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("MYcad camera uniform bind group"),
+            layout: &camera_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("MYcad viewport pipeline layout"),
-            bind_group_layouts: &[],
+            bind_group_layouts: &[&camera_layout],
             immediate_size: 0,
         });
 
@@ -249,6 +289,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         Self {
             triangle_pipeline,
             line_pipeline,
+            camera_bind_group,
+            camera_buffer,
             triangle_buffer: empty_buffer(),
             line_buffer: empty_buffer(),
             triangle_capacity: 4,
@@ -323,6 +365,7 @@ impl CallbackTrait for ViewportCallback {
         _resources: &CallbackResources,
     ) {
         let Ok(buffers) = self.buffers.lock() else { return };
+        render_pass.set_bind_group(0, &buffers.camera_bind_group, &[]);
         if buffers.triangle_count > 0 {
             render_pass.set_pipeline(&buffers.triangle_pipeline);
             render_pass.set_vertex_buffer(0, buffers.triangle_buffer.slice(..));
@@ -592,27 +635,30 @@ impl MyCadApp {
         self.render_dirty = true;
     }
 
-    fn project_point(matrix: cadrum::DMat4, point: DVec3) -> Option<[f32; 4]> {
-        let clip = matrix * point.extend(1.0);
-        if clip.w <= 0.0001 {
-            return None;
+    fn make_vertex(point: DVec3, color: [f32; 4]) -> GpuVertex {
+        GpuVertex {
+            world_position: [point.x as f32, point.y as f32, point.z as f32, 1.0],
+            color,
         }
-        let p = clip / clip.w;
-        if p.z < 0.0 || p.z > 1.0 {
-            return None;
-        }
-        Some([clip.x as f32, clip.y as f32, clip.z as f32, clip.w as f32])
     }
 
-    fn make_vertex(
-        matrix: cadrum::DMat4,
-        point: DVec3,
-        color: [f32; 4],
-    ) -> Option<GpuVertex> {
-        Some(GpuVertex {
-            clip_position: Self::project_point(matrix, point)?,
-            color,
-        })
+    fn update_camera_uniform(&self, aspect: f32) {
+        let radius = self.model_bounds()
+            .map(|(min, max)| (max - min).length() * 0.5)
+            .unwrap_or(100.0)
+            .max(1.0);
+        let (view_projection, _) = self.camera.matrices(aspect as f64, radius);
+        let columns = view_projection.to_cols_array();
+        let uniform = CameraUniform {
+            view_projection: std::array::from_fn(|column| {
+                std::array::from_fn(|row| columns[column * 4 + row] as f32)
+            }),
+        };
+        self.gpu_queue.write_buffer(
+            &self.gpu_buffers.lock().expect("GPU buffers poisoned").camera_buffer,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
     }
 
     fn rebuild_gpu_scene(&mut self, rect: Rect) {
@@ -622,7 +668,8 @@ impl MyCadApp {
             .map(|(min, max)| (max - min).length() * 0.5)
             .unwrap_or(100.0)
             .max(1.0);
-        let (view_projection, view) = self.camera.matrices(aspect as f64, radius);
+        self.update_camera_uniform(aspect);
+        let _radius = radius;
 
         let mut triangles = Vec::<GpuVertex>::new();
         let mut lines = Vec::<GpuVertex>::new();
@@ -657,9 +704,9 @@ impl MyCadApp {
                     1.0,
                 ];
                 if let (Some(a), Some(b), Some(c)) = (
-                    Self::make_vertex(view_projection, mesh.vertices[i0], color),
-                    Self::make_vertex(view_projection, mesh.vertices[i1], color),
-                    Self::make_vertex(view_projection, mesh.vertices[i2], color),
+                    Some(Self::make_vertex(mesh.vertices[i0], color)),
+                    Some(Self::make_vertex(mesh.vertices[i1], color)),
+                    Some(Self::make_vertex(mesh.vertices[i2], color)),
                 ) {
                     triangles.extend_from_slice(&[a, b, c]);
                 }
@@ -679,8 +726,8 @@ impl MyCadApp {
                         [0.055, 0.065, 0.08, 1.0]
                     };
                     if let (Some(a), Some(b)) = (
-                        Self::make_vertex(view_projection, last, edge_color),
-                        Self::make_vertex(view_projection, *point, edge_color),
+                        Some(Self::make_vertex(last, edge_color)),
+                        Some(Self::make_vertex(*point, edge_color)),
                     ) {
                         lines.push(a);
                         lines.push(b);
@@ -712,8 +759,8 @@ impl MyCadApp {
                         (DVec3::new(x, self.camera.target.y - half, z), DVec3::new(x, self.camera.target.y + half, z)),
                     ] {
                         if let (Some(a), Some(b)) = (
-                            Self::make_vertex(view_projection, a, grid_color),
-                            Self::make_vertex(view_projection, b, grid_color),
+                            Some(Self::make_vertex(a, grid_color)),
+                            Some(Self::make_vertex(b, grid_color)),
                         ) {
                             lines.push(a);
                             lines.push(b);
@@ -740,8 +787,8 @@ impl MyCadApp {
                     let a = self.camera.target - axis * axis_len;
                     let b = self.camera.target + axis * axis_len;
                     if let (Some(a), Some(b)) = (
-                        Self::make_vertex(view_projection, a, color),
-                        Self::make_vertex(view_projection, b, color),
+                        Some(Self::make_vertex(a, color)),
+                        Some(Self::make_vertex(b, color)),
                     ) {
                         lines.push(a);
                         lines.push(b);
@@ -753,7 +800,6 @@ impl MyCadApp {
         if let Ok(mut buffers) = self.gpu_buffers.lock() {
             buffers.update(&self.gpu_device, &self.gpu_queue, &triangles, &lines);
         }
-        let _ = view;
         self.render_dirty = false;
         self.last_aspect = aspect;
     }
