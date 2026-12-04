@@ -5,3 +5,5 @@
 *.brep
 *.glb
 *.stl
+/mycad/mycad.exe
+/mycad/BUILD_INFO.txt
