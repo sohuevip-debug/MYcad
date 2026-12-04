@@ -26,6 +26,7 @@ fn main() -> eframe::Result<()> {
 struct ModelItem {
     name: String,
     solid: Solid,
+    visible: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -404,6 +405,7 @@ impl MyCadApp {
         self.models.push(ModelItem {
             name: "示例零件（长方体）".into(),
             solid,
+            visible: true,
         });
         self.selected_model = Some(0);
         self.rebuild_mesh();
@@ -451,6 +453,7 @@ impl MyCadApp {
                     .map(|(i, solid)| ModelItem {
                         name: format!("实体 {:03}", i + 1),
                         solid,
+                        visible: true,
                     })
                     .collect();
                 self.selected_model = Some(0);
@@ -524,7 +527,7 @@ impl MyCadApp {
     fn model_bounds(&self) -> Option<(DVec3, DVec3)> {
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = DVec3::splat(f64::NEG_INFINITY);
-        for model in &self.models {
+        for model in self.models.iter().filter(|model| model.visible) {
             let [a, b] = model.solid.bounding_box();
             min = min.min(a);
             max = max.max(b);
@@ -616,6 +619,9 @@ impl MyCadApp {
         let mut lines = Vec::<GpuVertex>::new();
 
         for (model_index, mesh) in self.meshes.iter().enumerate() {
+            if !self.models.get(model_index).is_some_and(|model| model.visible) {
+                continue;
+            }
             let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
             for triangle in 0..(mesh.indices.len() / 3) {
                 let i0 = mesh.indices[triangle * 3];
@@ -744,7 +750,9 @@ impl MyCadApp {
     }
 
     fn pick_face(&self, rect: Rect, screen_pos: Pos2) -> Option<u64> {
-        let mesh = self.meshes.get(self.selected_model?)?;
+        let model_index = self.selected_model?;
+        if !self.models.get(model_index)?.visible { return None; }
+        let mesh = self.meshes.get(model_index)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self
             .model_bounds()
@@ -1089,14 +1097,26 @@ impl eframe::App for MyCadApp {
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.collapsing("📦 文档", |ui| {
-                        for (index, item) in self.models.iter().enumerate() {
-                            let selected = self.selected_model == Some(index);
-                            if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
-                                self.selected_model = Some(index);
-                                self.selected_face = None;
-                                self.selected_edge = None;
-                                self.render_dirty = true;
-                            }
+                        for (index, item) in self.models.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                let mut visible = item.visible;
+                                if ui.checkbox(&mut visible, "").changed() {
+                                    item.visible = visible;
+                                    if !visible && self.selected_model == Some(index) {
+                                        self.selected_model = None;
+                                        self.selected_face = None;
+                                        self.selected_edge = None;
+                                    }
+                                    self.render_dirty = true;
+                                }
+                                let selected = self.selected_model == Some(index);
+                                if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
+                                    self.selected_model = Some(index);
+                                    self.selected_face = None;
+                                    self.selected_edge = None;
+                                    self.render_dirty = true;
+                                }
+                            });
                         }
                     });
                 });
