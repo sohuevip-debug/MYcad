@@ -17,6 +17,7 @@ use rvm_rs::{
 struct ImportVisitor {
     models: Vec<ImportedModel>,
     names: Vec<String>,
+    file_name: String,
     next_face_id: u64,
     error: Option<String>,
 }
@@ -26,6 +27,7 @@ impl Default for ImportVisitor {
         Self {
             models: Vec::new(),
             names: Vec::new(),
+            file_name: "RVM 文档".to_string(),
             next_face_id: 0,
             error: None,
         }
@@ -38,7 +40,9 @@ impl Visitor for ImportVisitor {
         // but primitive placement is already encoded in each PRIM transform.
         // Applying Group translations here double-translates nested geometry.
         let name = match &node.kind {
-            NodeKind::File(file) => store.get_string(file.info).to_owned(),
+            // File.info is descriptive metadata, not a display name. It may
+            // contain a long header string; use the source filename instead.
+            NodeKind::File(_) => self.file_name.clone(),
             NodeKind::Model(model) => store.get_string(model.name).to_owned(),
             NodeKind::Group(group) => store.get_string(group.name).to_owned(),
         };
@@ -208,7 +212,14 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
 
     apply_attribute_sidecars(path, &mut store)?;
 
-    let mut visitor = ImportVisitor::default();
+    let mut visitor = ImportVisitor {
+        file_name: path.file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("RVM 文档")
+            .to_string(),
+        ..ImportVisitor::default()
+    };
     traverse(&mut store, &mut visitor);
 
     if let Some(error) = visitor.error {
