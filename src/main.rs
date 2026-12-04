@@ -35,6 +35,7 @@ struct ModelItem {
 struct BackgroundStep {
     brep: Vec<u8>,
     meshes: Vec<Mesh>,
+    face_ids_by_model: Vec<Vec<u64>>,
     elapsed: Duration,
 }
 
@@ -579,12 +580,15 @@ impl MyCadApp {
                     Solid::write_brep(solids.iter(), &mut brep)
                         .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
                     let mut meshes = Vec::with_capacity(solids.len());
+                    let face_ids_by_model = solids.iter()
+                        .map(|solid| solid.iter_face().map(|face| face.id()).collect())
+                        .collect();
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), Default::default())
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
                         meshes.push(mesh);
                     }
-                    Ok(BackgroundStep { brep, meshes, elapsed: started.elapsed() })
+                    Ok(BackgroundStep { brep, meshes, face_ids_by_model, elapsed: started.elapsed() })
                 })();
                 let _ = sender.send(result);
             })
@@ -609,12 +613,26 @@ impl MyCadApp {
                         let mut cursor = Cursor::new(loaded.brep);
                         match Solid::read_brep(&mut cursor) {
                             Ok(solids) if solids.len() == loaded.meshes.len() => {
+                                let mut remapped_meshes = loaded.meshes;
+                                for (index, solid) in solids.iter().enumerate() {
+                                    let old_ids = loaded.face_ids_by_model.get(index).cloned().unwrap_or_default();
+                                    let new_ids: Vec<u64> = solid.iter_face().map(|face| face.id()).collect();
+                                    let id_map: std::collections::HashMap<u64, u64> = old_ids.into_iter().zip(new_ids).collect();
+                                    if let Some(mesh) = remapped_meshes.get_mut(index) {
+                                        for face_id in &mut mesh.face_ids {
+                                            if let Some(new_id) = id_map.get(face_id) { *face_id = *new_id; }
+                                        }
+                                        mesh.colormap = mesh.colormap.iter()
+                                            .filter_map(|(old_id, color)| id_map.get(old_id).map(|new_id| (*new_id, *color)))
+                                            .collect();
+                                    }
+                                }
                                 self.models = solids.into_iter().enumerate().map(|(i, solid)| ModelItem {
                                     name: format!("实体 {:03}", i + 1),
                                     solid,
                                     visible: true,
                                 }).collect();
-                                self.meshes = loaded.meshes;
+                                self.meshes = remapped_meshes;
                                 self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
                                 self.dirty_models = vec![true; self.meshes.len()];
                                 self.grid_dirty = true;
