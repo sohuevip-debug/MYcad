@@ -181,14 +181,11 @@ impl Visitor for ImportVisitor {
             edges: Vec::new(),
         };
 
-        let hierarchy = self.names.iter().filter(|name| !name.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
-        let name = if hierarchy.is_empty() {
-            format!("RVM Geometry {}", face_id + 1)
-        } else {
-            format!("{hierarchy} / Geometry {}", face_id + 1)
-        };
+        let hierarchy = self.names.iter().filter(|name| !name.is_empty()).cloned().collect::<Vec<_>>();
+        let name = format!("Geometry {}", face_id + 1);
 
         self.models.push(ImportedModel {
+            hierarchy,
             name,
             bounds: [min, max],
             mesh,
