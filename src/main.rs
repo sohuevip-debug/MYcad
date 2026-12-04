@@ -1,5 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-use cadrum::{DVec3, Mesh, Solid, Step};
+use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -902,7 +902,7 @@ impl MyCadApp {
                     let mut file = File::open(&worker_path)
                         .map_err(|e| format!("文件打开失败：{e}"))?;
                     let phase_started = Instant::now();
-                    let solids = Solid::read_step(&mut file, Step::default())
+                    let solids = Solid::read_step(&mut file)
                         .map_err(|e| format!("STEP 解析失败：{e:?}"))?;
                     let step_parse = phase_started.elapsed();
                     if solids.is_empty() {
@@ -1246,7 +1246,7 @@ impl MyCadApp {
                 } else {
                     fallback_solids
                 };
-                Solid::write_step(restored.iter(), &mut file, Step::default())
+                Solid::write_step(restored.iter(), &mut file)
                     .map_err(|e| format!("STEP 写入失败：{e:?}"))
             });
         match result {
