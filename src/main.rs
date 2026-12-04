@@ -87,6 +87,7 @@ fn main() -> eframe::Result<()> {
 
 struct ModelItem {
     hierarchy: Vec<String>,
+    hierarchy_keys: Vec<String>,
     name: String,
     solid: Option<Solid>,
     visible: bool,
@@ -114,8 +115,9 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
     let mut root = ModelTreeNode { name: "文档".into(), ..Default::default() };
     for (model_index, model) in models.iter().enumerate() {
         let mut node = &mut root;
-        for part in model.hierarchy.iter().filter(|part| !part.is_empty()) {
-            let index = if let Some(&index) = node.child_lookup.get(part) {
+        for (segment_index, part) in model.hierarchy.iter().enumerate().filter(|(_, part)| !part.is_empty()) {
+            let key = model.hierarchy_keys.get(segment_index).map(String::as_str).unwrap_or(part);
+            let index = if let Some(&index) = node.child_lookup.get(key) {
                 index
             } else {
                 let mut path = node.path.clone();
@@ -126,7 +128,7 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
                     ..Default::default()
                 });
                 let index = node.children.len() - 1;
-                node.child_lookup.insert(part.clone(), index);
+                node.child_lookup.insert(key.to_string(), index);
                 index
             };
             node = &mut node.children[index];
@@ -824,6 +826,7 @@ impl MyCadApp {
         })).collect()];
         self.models.push(ModelItem {
             hierarchy: vec!["示例文档".into()],
+            hierarchy_keys: vec!["demo-document".into()],
             name: "示例零件（长方体）".into(),
             solid: Some(solid),
             visible: true,
@@ -1046,6 +1049,7 @@ impl MyCadApp {
                             .to_string();
                         self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
                             hierarchy: vec![document_name.clone()],
+                            hierarchy_keys: vec!["step-document".into()],
                             name: format!("实体 {:03}", i + 1),
                             solid: None,
                             visible: true,
@@ -1131,6 +1135,7 @@ impl MyCadApp {
                             vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None));
                             imported_models.push(ModelItem {
                                 hierarchy: imported.hierarchy,
+                                hierarchy_keys: imported.hierarchy_keys,
                                 name: imported.name,
                                 solid: None,
                                 visible: true,
@@ -2094,6 +2099,7 @@ mod model_tree_tests {
     fn model(hierarchy: &[&str], name: &str) -> ModelItem {
         ModelItem {
             hierarchy: hierarchy.iter().map(|part| (*part).to_string()).collect(),
+            hierarchy_keys: hierarchy.iter().map(|part| (*part).to_string()).collect(),
             name: name.to_string(),
             solid: None,
             visible: true,
