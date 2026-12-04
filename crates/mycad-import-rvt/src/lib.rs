@@ -14,7 +14,7 @@ pub fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
     let mut primitive_id = 0u64;
     let document_name = document.scenes().next().and_then(|scene| scene.name()).unwrap_or("Scene").to_string();
     for node in roots {
-        append_gltf_node(&node, DMat4::IDENTITY, &buffers, &mut output, &mut primitive_id, vec![document_name.clone()])?;
+        append_gltf_node(&node, DMat4::IDENTITY, &buffers, &mut output, &mut primitive_id, vec![document_name.clone()], vec!["gltf-scene:0".into()])?;
     }
     Ok(output)
 }
@@ -26,12 +26,14 @@ fn append_gltf_node(
     output: &mut Vec<ImportedModel>,
     primitive_id: &mut u64,
     mut hierarchy: Vec<String>,
+    mut hierarchy_keys: Vec<String>,
 ) -> Result<(), String> {
     let local = node.transform().matrix();
     let local_columns: [f64; 16] = std::array::from_fn(|index| local[index / 4][index % 4] as f64);
     let world = parent_transform * DMat4::from_cols_array(&local_columns);
     let node_name = node.name().unwrap_or("Node").to_string();
     hierarchy.push(node_name);
+    hierarchy_keys.push(format!("gltf-node:{}", node.index()));
     if let Some(mesh) = node.mesh() {
         for (primitive_index, primitive) in mesh.primitives().enumerate() {
             if primitive.mode() != gltf::mesh::Mode::Triangles {
@@ -100,8 +102,11 @@ fn append_gltf_node(
             });
             let mut model_hierarchy = hierarchy.clone();
             model_hierarchy.push(mesh_name);
+            let mut model_hierarchy_keys = hierarchy_keys.clone();
+            model_hierarchy_keys.push(format!("gltf-mesh:{}", mesh.index()));
             output.push(ImportedModel {
                 hierarchy: model_hierarchy,
+                hierarchy_keys: model_hierarchy_keys,
                 name: format!("Primitive {}", primitive_index + 1),
                 bounds: [min, max],
                 mesh: imported,
@@ -109,7 +114,7 @@ fn append_gltf_node(
         }
     }
     for child in node.children() {
-        append_gltf_node(&child, world, buffers, output, primitive_id, hierarchy.clone())?;
+        append_gltf_node(&child, world, buffers, output, primitive_id, hierarchy.clone(), hierarchy_keys.clone())?;
     }
     Ok(())
 }
