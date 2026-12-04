@@ -29,6 +29,8 @@ jobs:
           key: windows-release
       - name: Check
         run: cargo check
+      - name: Run tests
+        run: cargo test
       - name: Build release executable
         run: cargo build --release
       - name: Stage build in mycad directory
