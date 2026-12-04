@@ -23,6 +23,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build RVM parser worker
+        run: dotnet publish workers/rvm/RvmWorker.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o workers/rvm/publish
       - name: Cache Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
@@ -36,6 +42,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path mycad | Out-Null
           Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
+          New-Item -ItemType Directory -Force -Path mycad\workers\rvm | Out-Null
+          Copy-Item workers\rvm\publish\RvmWorker.exe mycad\workers\rvm\RvmWorker.exe -Force
           @(
             "Source commit: $env:GITHUB_SHA"
             "Workflow run: $env:GITHUB_RUN_ID"
@@ -49,7 +57,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mycad/mycad.exe mycad/BUILD_INFO.txt Cargo.lock
+          git add mycad/mycad.exe mycad/BUILD_INFO.txt mycad/workers/rvm/RvmWorker.exe Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Publish MYcad Windows build"
