@@ -185,6 +185,7 @@ struct RenderBuffers {
     camera_bind_group: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
     model_buffers: Vec<ModelRenderBuffer>,
+    upload_cursor: usize,
     grid_buffer: wgpu::Buffer,
     grid_capacity: u64,
     grid_count: u32,
@@ -344,6 +345,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             camera_bind_group,
             camera_buffer,
             model_buffers: Vec::new(),
+            upload_cursor: 0,
             grid_buffer,
             grid_capacity: 4,
             grid_count: 0,
@@ -383,28 +385,46 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         dirty_models: &mut [bool],
         grid: Option<&[GpuVertex]>,
     ) -> bool {
-        const UPLOAD_BUDGET_BYTES: usize = 8 * 1024 * 1024;
+        const UPLOAD_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_MODELS_PER_FRAME: usize = 256;
         self.model_buffers.truncate(models.len());
         while self.model_buffers.len() < models.len() {
             self.model_buffers.push(ModelRenderBuffer::new(device));
         }
 
-        // Spread large assemblies over multiple UI frames. Always allow one model
-        // through so a single solid larger than the budget cannot starve forever.
-        let mut uploaded_bytes = 0usize;
-        for (index, (buffer, (triangles, lines))) in self.model_buffers.iter_mut().zip(models).enumerate() {
-            if !dirty_models.get(index).copied().unwrap_or(true) {
-                continue;
+        // Bound both transfer volume and queue-write count per UI frame. A rotating
+        // cursor prevents repeatedly scanning from model zero when a large assembly
+        // needs many frames to upload.
+        let model_count = models.len();
+        if model_count == 0 {
+            self.upload_cursor = 0;
+        } else {
+            let start = self.upload_cursor % model_count;
+            let mut uploaded_bytes = 0usize;
+            let mut uploaded_models = 0usize;
+            for offset in 0..model_count {
+                let index = (start + offset) % model_count;
+                if !dirty_models.get(index).copied().unwrap_or(true) {
+                    continue;
+                }
+                let (triangles, lines) = &models[index];
+                let bytes = (triangles.len() + lines.len())
+                    .saturating_mul(std::mem::size_of::<GpuVertex>());
+                if uploaded_models > 0
+                    && (uploaded_models >= MAX_MODELS_PER_FRAME
+                        || uploaded_bytes.saturating_add(bytes) > UPLOAD_BUDGET_BYTES)
+                {
+                    self.upload_cursor = index;
+                    break;
+                }
+                self.model_buffers[index].update(device, queue, triangles, lines);
+                if let Some(dirty) = dirty_models.get_mut(index) {
+                    *dirty = false;
+                }
+                uploaded_bytes = uploaded_bytes.saturating_add(bytes);
+                uploaded_models += 1;
+                self.upload_cursor = (index + 1) % model_count;
             }
-            let bytes = (triangles.len() + lines.len()) * std::mem::size_of::<GpuVertex>();
-            if uploaded_bytes > 0 && uploaded_bytes.saturating_add(bytes) > UPLOAD_BUDGET_BYTES {
-                break;
-            }
-            buffer.update(device, queue, triangles, lines);
-            if let Some(dirty) = dirty_models.get_mut(index) {
-                *dirty = false;
-            }
-            uploaded_bytes = uploaded_bytes.saturating_add(bytes);
         }
         if let Some(grid) = grid {
             Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
