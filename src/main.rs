@@ -160,7 +160,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                 ..Default::default()
             },
             depth_stencil: depth,
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState { count: 4, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
@@ -598,7 +598,7 @@ impl MyCadApp {
                 let shade = 0.28 + diffuse * 0.72;
                 let base = mesh.colormap.get(&face_id);
                 let mut color = base
-                    .map(|c| [c.r, c.g, c.b])
+                    .map(|c| c.to_linear())
                     .unwrap_or([0.72, 0.76, 0.81]);
                 if self.selected_face == Some(face_id) {
                     color = [1.0, 0.58, 0.12];
