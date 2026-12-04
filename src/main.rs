@@ -79,7 +79,7 @@ impl Camera {
         let near = (model_radius * 0.0005).max(0.001);
         let far = (self.distance + model_radius * 20.0).max(near * 100.0);
         let f = 1.0 / (45.0_f64.to_radians() * 0.5).tan();
-        let projection = if self.orthographic {
+        let projection = if self.camera.orthographic {
             // CAD-friendly orthographic projection: zoom is controlled by camera distance.
             let half_height = (self.distance * 0.38).max(model_radius * 0.015).max(0.001);
             cadrum::DMat4::from_cols_array(&[
@@ -837,12 +837,12 @@ impl MyCadApp {
                 self.fit_all();
             }
             ui.separator();
-            if ui.selectable_label(self.orthographic, "正交").clicked() {
-                self.orthographic = true;
+            if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
+                self.camera.orthographic = true;
                 self.render_dirty = true;
             }
-            if ui.selectable_label(!self.orthographic, "透视").clicked() {
-                self.orthographic = false;
+            if ui.selectable_label(!self.camera.orthographic, "透视").clicked() {
+                self.camera.orthographic = false;
                 self.render_dirty = true;
             }
             ui.checkbox(&mut self.show_grid, "网格");
