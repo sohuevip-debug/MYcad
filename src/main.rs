@@ -2109,6 +2109,27 @@ mod model_tree_tests {
         }
     }
 
+    fn model_with_keys(hierarchy: &[&str], keys: &[&str], name: &str) -> ModelItem {
+        let mut item = model(hierarchy, name);
+        item.hierarchy_keys = keys.iter().map(|key| (*key).to_string()).collect();
+        item
+    }
+
+    #[test]
+    fn same_parent_duplicate_names_keep_distinct_source_nodes() {
+        let models = vec![
+            model_with_keys(&["plant.rvm", "Equipment"], &["file:0", "node:17"], "Geometry 1"),
+            model_with_keys(&["plant.rvm", "Equipment"], &["file:0", "node:42"], "Geometry 2"),
+        ];
+        let tree = build_model_tree(&models);
+        let document = &tree.children[0];
+        assert_eq!(document.children.len(), 2);
+        assert_eq!(document.children[0].name, "Equipment");
+        assert_eq!(document.children[1].name, "Equipment");
+        assert_eq!(document.children[0].model_indices, vec![0]);
+        assert_eq!(document.children[1].model_indices, vec![1]);
+    }
+
     #[test]
     fn group_nodes_collect_all_descendant_models_for_visibility() {
         let models = vec![
