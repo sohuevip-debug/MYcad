@@ -1167,6 +1167,25 @@ impl eframe::App for MyCadApp {
             .resizable(true)
             .show(ui, |ui| {
                 ui.heading("模型结构");
+                ui.horizontal(|ui| {
+                    if ui.small_button("全部显示").clicked() {
+                        for model in &mut self.models {
+                            model.visible = true;
+                        }
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
+                    if ui.small_button("全部隐藏").clicked() {
+                        for model in &mut self.models {
+                            model.visible = false;
+                        }
+                        self.selected_model = None;
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
+                });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.collapsing("📦 文档", |ui| {
