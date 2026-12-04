@@ -1,0 +1,8 @@
+[package]
+name = "mycad-import-rvm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cadrum = "0.9.2"
+mycad-import-types = { path = "../mycad-import-types" }
