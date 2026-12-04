@@ -946,8 +946,13 @@ impl MyCadApp {
                 match message {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
+                        let document_name = self.loading_path.as_ref()
+                            .and_then(|path| path.file_name())
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("STEP 文档")
+                            .to_string();
                         self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
-                            hierarchy: vec![self.loading_path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("STEP 文档").to_string()],
+                            hierarchy: vec![document_name.clone()],
                             name: format!("实体 {:03}", i + 1),
                             solid: None,
                             visible: true,
@@ -1864,6 +1869,12 @@ impl eframe::App for MyCadApp {
                         |ui, visible_rows| {
                             for index in visible_rows {
                                 let name = self.models[index].name.clone();
+                                let hierarchy = self.models[index].hierarchy.clone();
+                                let display_name = if hierarchy.is_empty() {
+                                    name.clone()
+                                } else {
+                                    format!("{} / {}", hierarchy.join(" / "), name)
+                                };
                                 let mut visible = self.models[index].visible;
                                 let mut visibility_changed = false;
                                 let mut select_clicked = false;
@@ -1872,9 +1883,9 @@ impl eframe::App for MyCadApp {
                                     let label_width = ui.available_width().max(40.0);
                                     let response = ui.add_sized(
                                         [label_width, 20.0],
-                                        egui::Label::new(format!("◇ {}", name)).truncate(),
+                                        egui::Label::new(format!("◇ {}", display_name)).truncate(),
                                     );
-                                    select_clicked = response.on_hover_text(&name).clicked();
+                                    select_clicked = response.on_hover_text(&display_name).clicked();
                                 });
                                 if visibility_changed {
                                     self.models[index].visible = visible;
