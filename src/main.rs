@@ -337,7 +337,7 @@ impl CallbackTrait for ViewportCallback {
 
 struct MyCadApp {
     models: Vec<ModelItem>,
-    mesh: Option<Mesh>,
+    meshes: Vec<Mesh>,
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
@@ -368,7 +368,7 @@ impl MyCadApp {
 
         let mut app = Self {
             models: Vec::new(),
-            mesh: None,
+            meshes: Vec::new(),
             selected_model: None,
             selected_face: None,
             selected_edge: None,
@@ -412,22 +412,21 @@ impl MyCadApp {
     }
 
     fn rebuild_mesh(&mut self) {
-        if self.models.is_empty() {
-            self.mesh = None;
-        } else {
-            let solids: Vec<Solid> = self.models.iter().map(|item| item.solid.clone()).collect();
-            match Solid::mesh(solids.iter(), Default::default()) {
-                Ok(mesh) => {
-                    self.mesh = Some(mesh);
-                    self.status = format!("网格更新完成：{} 个实体", self.models.len());
-                }
+        let mut meshes = Vec::with_capacity(self.models.len());
+        for (index, item) in self.models.iter().enumerate() {
+            match Solid::mesh(std::iter::once(&item.solid), Default::default()) {
+                Ok(mesh) => meshes.push(mesh),
                 Err(error) => {
-                    self.mesh = None;
-                    self.status = format!("三角网格生成失败：{error:?}");
+                    self.meshes.clear();
+                    self.status = format!("实体 {} 三角网格生成失败：{error:?}", index + 1);
                     self.log(self.status.clone());
+                    self.render_dirty = true;
+                    return;
                 }
             }
         }
+        self.meshes = meshes;
+        self.status = format!("网格更新完成：{} 个独立实体网格", self.meshes.len());
         self.render_dirty = true;
     }
 
@@ -631,8 +630,10 @@ impl MyCadApp {
                 let mut color = base
                     .map(|c| c.to_linear())
                     .unwrap_or([0.72, 0.76, 0.81]);
-                if self.selected_face == Some(face_id) {
+                if self.selected_model == Some(model_index) && self.selected_face == Some(face_id) {
                     color = [1.0, 0.58, 0.12];
+                } else if self.selected_model.is_some() && self.selected_model != Some(model_index) {
+                    color = [color[0] * 0.42, color[1] * 0.42, color[2] * 0.42];
                 }
                 let color = [
                     (color[0] * shade).clamp(0.0, 1.0),
@@ -657,7 +658,7 @@ impl MyCadApp {
                     continue;
                 }
                 if let Some(last) = previous {
-                    let edge_color = if self.selected_edge == Some(edge_index) {
+                    let edge_color = if self.selected_model == Some(model_index) && self.selected_edge == Some(edge_index) {
                         [1.0, 0.48, 0.08, 1.0]
                     } else {
                         [0.055, 0.065, 0.08, 1.0]
@@ -743,7 +744,7 @@ impl MyCadApp {
     }
 
     fn pick_face(&self, rect: Rect, screen_pos: Pos2) -> Option<u64> {
-        let mesh = self.mesh.as_ref()?;
+        let mesh = self.meshes.get(self.selected_model?)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self
             .model_bounds()
@@ -775,7 +776,7 @@ impl MyCadApp {
     }
 
     fn pick_edge(&self, rect: Rect, screen_pos: Pos2) -> Option<usize> {
-        let mesh = self.mesh.as_ref()?;
+        let mesh = self.meshes.get(self.selected_model?)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self.model_bounds()
             .map(|(min, max)| (max - min).length() * 0.5)
@@ -1093,6 +1094,8 @@ impl eframe::App for MyCadApp {
                             if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
                                 self.selected_model = Some(index);
                                 self.selected_face = None;
+                                self.selected_edge = None;
+                                self.render_dirty = true;
                             }
                         }
                     });
