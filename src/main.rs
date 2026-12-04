@@ -58,6 +58,7 @@ enum StepLoadMessage {
     },
     FaceDetails {
         details: Vec<std::collections::HashMap<u64, FaceInfo>>,
+        volume_area: Vec<(f64, f64)>,
     },
     Completed {
         brep: Vec<u8>,
@@ -691,10 +692,12 @@ impl MyCadApp {
 
                     // Send lightweight assembly metadata first so the model tree,
                     // bounds and camera can be initialized before tessellation ends.
+                    // Bounds are the only metadata needed for the first camera fit.
+                    // Defer OCCT volume/area traversals until geometry is already visible.
                     let metrics = solids.iter().map(|solid| ModelMetrics {
                         bounds: solid.bounding_box(),
-                        volume: solid.volume(),
-                        area: solid.area(),
+                        volume: 0.0,
+                        area: 0.0,
                     }).collect();
                     sender.send(StepLoadMessage::Metadata {
                         metrics,
@@ -733,14 +736,18 @@ impl MyCadApp {
                     // Face area/center queries are deferred until after the first
                     // geometry batches have been sent, so expensive topology detail
                     // extraction no longer blocks the first visible model.
-                    let face_details_by_model = solids.iter().map(|solid| {
-                        solid.iter_face().map(|face| (face.id(), FaceInfo {
+                    let mut face_details_by_model = Vec::with_capacity(solids.len());
+                    let mut volume_area = Vec::with_capacity(solids.len());
+                    for solid in &solids {
+                        face_details_by_model.push(solid.iter_face().map(|face| (face.id(), FaceInfo {
                             area: face.area(),
                             center: face.center(),
-                        })).collect()
-                    }).collect();
+                        })).collect());
+                        volume_area.push((solid.volume(), solid.area()));
+                    }
                     sender.send(StepLoadMessage::FaceDetails {
                         details: face_details_by_model,
+                        volume_area,
                     }).map_err(|_| "模型窗口已关闭，停止加载".to_string())?;
 
                     // BREP serialization is intentionally after the first visible
@@ -831,8 +838,12 @@ impl MyCadApp {
                         }
                         ctx.request_repaint();
                     }
-                    StepLoadMessage::FaceDetails { details } => {
+                    StepLoadMessage::FaceDetails { details, volume_area } => {
                         self.face_details_by_model = details;
+                        for (model, (volume, area)) in self.models.iter_mut().zip(volume_area) {
+                            model.volume = volume;
+                            model.area = area;
+                        }
                     }
                     StepLoadMessage::Completed { brep, brep_serialize, mesh_and_staging, elapsed } => {
                         self.source_brep = Some(Arc::new(brep));
