@@ -359,17 +359,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         models: &[(Vec<GpuVertex>, Vec<GpuVertex>)],
-        grid: &[GpuVertex],
+        dirty_models: &[bool],
+        grid: Option<&[GpuVertex]>,
     ) {
         self.model_buffers.truncate(models.len());
         while self.model_buffers.len() < models.len() {
             self.model_buffers.push(ModelRenderBuffer::new(device));
         }
-        for (buffer, (triangles, lines)) in self.model_buffers.iter_mut().zip(models) {
-            buffer.update(device, queue, triangles, lines);
+        for (index, (buffer, (triangles, lines))) in self.model_buffers.iter_mut().zip(models).enumerate() {
+            if dirty_models.get(index).copied().unwrap_or(true) {
+                buffer.update(device, queue, triangles, lines);
+            }
         }
-        Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
-        self.grid_count = grid.len() as u32;
+        if let Some(grid) = grid {
+            Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
+            self.grid_count = grid.len() as u32;
+        }
     }
 }
 
@@ -410,6 +415,9 @@ impl CallbackTrait for ViewportCallback {
 struct MyCadApp {
     models: Vec<ModelItem>,
     meshes: Vec<Mesh>,
+    model_vertex_cache: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
+    dirty_models: Vec<bool>,
+    grid_dirty: bool,
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
@@ -442,6 +450,9 @@ impl MyCadApp {
         let mut app = Self {
             models: Vec::new(),
             meshes: Vec::new(),
+            model_vertex_cache: Vec::new(),
+            dirty_models: Vec::new(),
+            grid_dirty: true,
             selected_model: None,
             selected_face: None,
             selected_edge: None,
@@ -460,6 +471,17 @@ impl MyCadApp {
         };
         app.add_demo_model();
         app
+    }
+
+    fn mark_model_dirty(&mut self, index: usize) {
+        if index < self.dirty_models.len() {
+            self.dirty_models[index] = true;
+        }
+    }
+
+    fn mark_all_models_dirty(&mut self) {
+        self.dirty_models.resize(self.meshes.len(), true);
+        self.dirty_models.fill(true);
     }
 
     fn log(&mut self, message: impl Into<String>) {
@@ -501,6 +523,9 @@ impl MyCadApp {
             }
         }
         self.meshes = meshes;
+        self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
+        self.dirty_models = vec![true; self.meshes.len()];
+        self.grid_dirty = true;
         self.geometry_dirty = true;
         self.status = format!("网格更新完成：{} 个独立实体网格", self.meshes.len());
         self.render_dirty = true;
@@ -702,13 +727,24 @@ impl MyCadApp {
             return;
         }
 
-        let mut model_vertices = Vec::<(Vec<GpuVertex>, Vec<GpuVertex>)>::with_capacity(self.meshes.len());
+        if self.model_vertex_cache.len() != self.meshes.len() {
+            self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
+            self.dirty_models = vec![true; self.meshes.len()];
+        }
+        if self.dirty_models.len() != self.meshes.len() {
+            self.dirty_models = vec![true; self.meshes.len()];
+        }
 
-        for (model_index, mesh) in self.meshes.iter().enumerate() {
+        for model_index in 0..self.meshes.len() {
+            if !self.dirty_models[model_index] {
+                continue;
+            }
+            let mesh = &self.meshes[model_index];
             let mut triangles = Vec::<GpuVertex>::new();
             let mut lines = Vec::<GpuVertex>::new();
             if !self.models.get(model_index).is_some_and(|model| model.visible) {
-                model_vertices.push((triangles, lines));
+                self.model_vertex_cache[model_index] = (triangles, lines);
+                self.dirty_models[model_index] = false;
                 continue;
             }
             let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
@@ -727,8 +763,6 @@ impl MyCadApp {
                     .unwrap_or([0.72, 0.76, 0.81]);
                 if self.selected_model == Some(model_index) && self.selected_face == Some(face_id) {
                     color = [1.0, 0.58, 0.12];
-                } else if self.selected_model.is_some() && self.selected_model != Some(model_index) {
-                    color = [color[0] * 0.42, color[1] * 0.42, color[2] * 0.42];
                 }
                 let color = [
                     (color[0] * shade).clamp(0.0, 1.0),
@@ -769,11 +803,12 @@ impl MyCadApp {
                 }
                 previous = Some(*point);
             }
-            model_vertices.push((triangles, lines));
+            self.model_vertex_cache[model_index] = (triangles, lines);
+            self.dirty_models[model_index] = false;
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
-        if self.show_grid {
+        if self.grid_dirty && self.show_grid {
             if let Some((min, max)) = self.model_bounds() {
                 let span = (max - min).length().max(10.0);
                 let step = nice_grid_step(span / 12.0);
@@ -833,8 +868,16 @@ impl MyCadApp {
         }
 
         if let Ok(mut buffers) = self.gpu_buffers.lock() {
-            buffers.update(&self.gpu_device, &self.gpu_queue, &model_vertices, &grid_lines);
+            let grid_update = self.grid_dirty.then_some(grid_lines.as_slice());
+            buffers.update(
+                &self.gpu_device,
+                &self.gpu_queue,
+                &self.model_vertex_cache,
+                &self.dirty_models,
+                grid_update,
+            );
         }
+        self.grid_dirty = false;
         self.geometry_dirty = false;
         self.render_dirty = false;
         self.last_aspect = aspect;
