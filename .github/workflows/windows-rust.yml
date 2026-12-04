@@ -16,3 +16,23 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Check
         run: cargo check
+      - name: Build release executable
+        run: cargo build --release
+      - name: Stage build in mycad directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path mycad | Out-Null
+          Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
+          @(
+            "Commit: $env:GITHUB_SHA"
+            "Workflow run: $env:GITHUB_RUN_ID"
+            "Configuration: release"
+            "Target: x86_64-pc-windows-msvc"
+          ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
+      - name: Upload MYcad Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: mycad-windows-x64
+          path: mycad/
+          if-no-files-found: error
+          retention-days: 14
