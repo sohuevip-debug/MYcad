@@ -549,6 +549,15 @@ impl MyCadApp {
         self.render_dirty = true;
     }
 
+    fn fit_selected(&mut self) {
+        let Some(index) = self.selected_model else { return; };
+        let Some(item) = self.models.get(index).filter(|item| item.visible) else { return; };
+        let [min, max] = item.solid.bounding_box();
+        self.camera.target = (min + max) * 0.5;
+        self.camera.distance = (max - min).length().max(1.0) * 2.6;
+        self.render_dirty = true;
+    }
+
     fn set_standard_view(&mut self, view: &str) {
         match view {
             "Top" => {
@@ -846,6 +855,9 @@ impl MyCadApp {
             }
             if ui.small_button("适合窗口").clicked() {
                 self.fit_all();
+            }
+            if ui.small_button("定位所选").clicked() {
+                self.fit_selected();
             }
             ui.separator();
             if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
