@@ -590,6 +590,10 @@ impl MyCadApp {
             volume: solid.volume(),
             area: solid.area(),
         };
+        self.face_details_by_model = vec![solid.iter_face().map(|face| (face.id(), FaceInfo {
+            area: face.area(),
+            center: face.center(),
+        })).collect()];
         self.models.push(ModelItem {
             name: "示例零件（长方体）".into(),
             solid: Some(solid),
