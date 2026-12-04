@@ -86,6 +86,7 @@ fn main() -> eframe::Result<()> {
 }
 
 struct ModelItem {
+    hierarchy: Vec<String>,
     name: String,
     solid: Option<Solid>,
     visible: bool,
@@ -730,6 +731,7 @@ impl MyCadApp {
             center: face.center(),
         })).collect()];
         self.models.push(ModelItem {
+            hierarchy: vec!["示例文档".into()],
             name: "示例零件（长方体）".into(),
             solid: Some(solid),
             visible: true,
@@ -945,6 +947,7 @@ impl MyCadApp {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
                         self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
+                            hierarchy: vec![self.loading_path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("STEP 文档").to_string()],
                             name: format!("实体 {:03}", i + 1),
                             solid: None,
                             visible: true,
@@ -1028,6 +1031,7 @@ impl MyCadApp {
                             total_triangles += imported.mesh.indices.len() / 3;
                             vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None));
                             imported_models.push(ModelItem {
+                                hierarchy: imported.hierarchy,
                                 name: imported.name,
                                 solid: None,
                                 visible: true,
