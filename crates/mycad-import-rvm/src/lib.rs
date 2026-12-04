@@ -33,6 +33,7 @@ pub fn import(path: &std::path::Path) -> Result<Vec<ImportedModel>, String> {
             .arg("--output-gltf-merge-geos=false")
             .arg("--tolerance=0.1")
             .arg(path)
+            .args(rvm_attribute_sidecars(path))
             .output()
             .map_err(|error| format!("启动原生 RVM 解析器失败：{error}"))?;
         if !output.status.success() {
@@ -46,4 +47,11 @@ pub fn import(path: &std::path::Path) -> Result<Vec<ImportedModel>, String> {
     })();
     let _ = std::fs::remove_dir_all(&directory);
     result
+}
+
+fn rvm_attribute_sidecars(path: &std::path::Path) -> Vec<PathBuf> {
+    ["att", "txt"].into_iter()
+        .map(|extension| path.with_extension(extension))
+        .filter(|candidate| candidate.is_file())
+        .collect()
 }
