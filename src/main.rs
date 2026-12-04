@@ -340,6 +340,8 @@ struct MyCadApp {
     mesh: Option<Mesh>,
     selected_model: Option<usize>,
     selected_face: Option<u64>,
+    selected_edge: Option<usize>,
+    edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
     status: String,
@@ -369,6 +371,8 @@ impl MyCadApp {
             mesh: None,
             selected_model: None,
             selected_face: None,
+            selected_edge: None,
+            edge_selection_mode: false,
             current_file: None,
             log: vec!["MYcad Rust CAD application started.".into()],
             status: "就绪".into(),
@@ -452,6 +456,7 @@ impl MyCadApp {
                     .collect();
                 self.selected_model = Some(0);
                 self.selected_face = None;
+                self.selected_edge = None;
                 self.current_file = Some(path.clone());
                 self.rebuild_mesh();
                 self.fit_all();
@@ -645,13 +650,18 @@ impl MyCadApp {
             }
 
             let mut previous: Option<DVec3> = None;
+            let mut edge_index = 0usize;
             for point in &mesh.edges {
                 if point.x.is_nan() || point.y.is_nan() || point.z.is_nan() {
                     previous = None;
                     continue;
                 }
                 if let Some(last) = previous {
-                    let edge_color = [0.055, 0.065, 0.08, 1.0];
+                    let edge_color = if self.selected_edge == Some(edge_index) {
+                        [1.0, 0.48, 0.08, 1.0]
+                    } else {
+                        [0.055, 0.065, 0.08, 1.0]
+                    };
                     if let (Some(a), Some(b)) = (
                         Self::make_vertex(view_projection, last, edge_color),
                         Self::make_vertex(view_projection, *point, edge_color),
@@ -659,6 +669,7 @@ impl MyCadApp {
                         lines.push(a);
                         lines.push(b);
                     }
+                    edge_index += 1;
                 }
                 previous = Some(*point);
             }
@@ -763,6 +774,49 @@ impl MyCadApp {
         selected
     }
 
+    fn pick_edge(&self, rect: Rect, screen_pos: Pos2) -> Option<usize> {
+        let mesh = self.mesh.as_ref()?;
+        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let radius = self.model_bounds()
+            .map(|(min, max)| (max - min).length() * 0.5)
+            .unwrap_or(100.0).max(1.0);
+        let (matrix, _) = self.camera.matrices(aspect as f64, radius);
+        let project = |p: DVec3| -> Option<Pos2> {
+            let clip = matrix * p.extend(1.0);
+            if clip.w <= 1.0e-6 { return None; }
+            let ndc = clip / clip.w;
+            if ndc.z < 0.0 || ndc.z > 1.0 { return None; }
+            Some(Pos2::new(
+                rect.left() + ((ndc.x as f32 + 1.0) * 0.5) * rect.width(),
+                rect.top() + ((1.0 - ndc.y as f32) * 0.5) * rect.height(),
+            ))
+        };
+        let mut previous: Option<DVec3> = None;
+        let mut edge_index = 0usize;
+        let mut nearest = 9.0f32;
+        let mut selected = None;
+        for point in &mesh.edges {
+            if !point.is_finite() { previous = None; continue; }
+            if let Some(last) = previous {
+                if let (Some(a), Some(b)) = (project(last), project(*point)) {
+                    let segment = b - a;
+                    let length_sq = segment.length_sq();
+                    let t = if length_sq > 1.0e-6 {
+                        ((screen_pos - a).dot(segment) / length_sq).clamp(0.0, 1.0)
+                    } else { 0.0 };
+                    let distance = screen_pos.distance(a + segment * t);
+                    if distance < nearest {
+                        nearest = distance;
+                        selected = Some(edge_index);
+                    }
+                }
+                edge_index += 1;
+            }
+            previous = Some(*point);
+        }
+        selected
+    }
+
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("三维视口");
@@ -792,8 +846,15 @@ impl MyCadApp {
                 self.render_dirty = true;
             }
             ui.checkbox(&mut self.show_grid, "网格");
+            if ui.selectable_label(self.edge_selection_mode, "边选择").clicked() {
+                self.edge_selection_mode = !self.edge_selection_mode;
+                self.selected_face = None;
+                self.selected_edge = None;
+                self.render_dirty = true;
+            }
             if ui.button("清除选择").clicked() {
                 self.selected_face = None;
+                self.selected_edge = None;
                 self.render_dirty = true;
             }
         });
@@ -852,11 +913,18 @@ impl MyCadApp {
 
         if response.clicked_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
-                self.selected_face = self.pick_face(rect, pos);
-                if let Some(face) = self.selected_face {
-                    self.status = format!("已选择 Face #{face}");
+                if self.edge_selection_mode {
+                    self.selected_edge = self.pick_edge(rect, pos);
+                    self.selected_face = None;
+                    self.status = self.selected_edge
+                        .map(|edge| format!("已选择 Edge #{edge}"))
+                        .unwrap_or_else(|| "未选中拓扑边".into());
                 } else {
-                    self.status = "未选中拓扑面".into();
+                    self.selected_face = self.pick_face(rect, pos);
+                    self.selected_edge = None;
+                    self.status = self.selected_face
+                        .map(|face| format!("已选择 Face #{face}"))
+                        .unwrap_or_else(|| "未选中拓扑面".into());
                 }
                 self.render_dirty = true;
             }
@@ -889,6 +957,12 @@ impl MyCadApp {
                     ui.label("包围盒 Y"); ui.label(format!("{:.3} ～ {:.3}", min.y, max.y)); ui.end_row();
                     ui.label("包围盒 Z"); ui.label(format!("{:.3} ～ {:.3}", min.z, max.z)); ui.end_row();
                 });
+            if let Some(edge_id) = self.selected_edge {
+                ui.separator();
+                ui.strong("拓扑边选择");
+                ui.label(format!("Edge segment: #{edge_id}"));
+                ui.label("已高亮所选网格边段");
+            }
             if let Some(face_id) = self.selected_face {
                 ui.separator();
                 ui.strong("拓扑面选择");
