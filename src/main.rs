@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
@@ -9,7 +10,6 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn startup_log(message: &str) {
     use std::io::Write;
