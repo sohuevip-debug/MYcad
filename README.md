@@ -1,22 +1,22 @@
 # MYcad
 
-MYcad is transitioning to a Rust desktop CAD application built around **egui 0.38** and **cadrum 0.9** (headless, statically linked OpenCASCADE).
+MYcad is a native Rust desktop CAD application built on **egui 0.38**, **wgpu 30**, and **cadrum 0.9.2** (headless OpenCASCADE geometry kernel).
 
-## Current Rust application
+## Current application
 
-- Native desktop shell using eframe / egui
-- File menu and toolbar
-- Resizable model tree and properties panels
-- Output log and status bar
-- STEP import and export through cadrum
-- CAD-style isometric model preview generated from cadrum tessellation
-- Mouse-wheel zoom and drag pan
+- Native desktop UI: menu, toolbar, resizable model tree, properties, console, and status bar
+- STEP import/export through cadrum
+- Native 3D GPU viewport rendered through eframe's WGPU paint-callback path
+- 3D perspective camera with orbit, pan, zoom, fit-all, and standard orthographic-like views
+- GPU depth testing for shaded solids and topology edges
+- Face picking using a 3D ray/triangle intersection test
+- Model properties: volume, surface area, and bounding box
 
-The viewport currently uses cadrum's projected mesh scene rendered by egui's painter. This is an initial functional viewport, not yet a full interactive 3D camera or face/edge selection system. A dedicated wgpu 3D renderer is a later milestone.
+The viewport consumes cadrum's 3D mesh positions, normals, indices, face IDs, and topological edge polylines directly. It does not use cadrum's 2D projected `Scene2D` pipeline.
 
 ## Build (Windows x64 MSVC)
 
-Install Rust 1.95 or newer and the Visual Studio 2022 C++ build tools. cadrum downloads its matching prebuilt OCCT package for supported Windows targets.
+Install Rust 1.95 or newer. cadrum downloads its matching prebuilt OpenCASCADE package for supported Windows targets.
 
 ```powershell
 cargo check
@@ -25,12 +25,8 @@ cargo run --release
 
 ## Current scope
 
-The first Rust milestone focuses on the desktop shell, STEP document flow, model tree, basic properties, and a visible CAD model. DWG/DXF import/export, sketching, parametric feature history, exact topological picking, and the dedicated wgpu viewport are not implemented yet.
-
-## Legacy source
-
-The previous MFC + OCCT implementation remains in the repository for reference but is no longer the primary application entry point. The Rust binary is built from `src/main.rs`.
+DWG/DXF import/export, sketching, feature history editing, advanced B-rep edge/face highlighting, snapping, and production-grade selection filters are future work.
 
 ## Licensing
 
-MYcad's Rust application code is MIT licensed. cadrum is MIT licensed and statically links OpenCASCADE; applications distributing binaries must also comply with the included OCCT LGPL 2.1 licensing obligations.
+MYcad application code is MIT licensed. cadrum is MIT licensed and statically links OpenCASCADE; binary distribution must also comply with the OCCT LGPL 2.1 licensing obligations.
