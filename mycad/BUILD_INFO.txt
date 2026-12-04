@@ -1,5 +1,5 @@
-Source commit: 89411587f80fdba7dc3488f139c828b05363d434
-Workflow run: 47289031611
+Source commit: d604a87863b4d95c4149a24d0205293247587855
+Workflow run: 47290708167
 Configuration: release
 Target: x86_64-pc-windows-msvc
-Built at (UTC): 2026-12-04T07:30:05.7406585Z
+Built at (UTC): 2026-12-04T07:45:05.4837141Z
