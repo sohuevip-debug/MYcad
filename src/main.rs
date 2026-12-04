@@ -9,21 +9,80 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+fn startup_log(message: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("MYcad-startup.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "[{}] {}", chrono_free_timestamp(), message);
+    }
+}
+
+fn chrono_free_timestamp() -> String {
+    // A monotonic timestamp is sufficient to order startup diagnostics without
+    // adding a date/time dependency to the executable.
+    format!("{:?}", std::time::SystemTime::now())
+}
+
+#[cfg(target_os = "windows")]
+fn show_startup_error(message: &str) {
+    let title: Vec<u16> = "MYcad 启动失败".encode_utf16().chain(std::iter::once(0)).collect();
+    let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), 0x10);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    std::panic::set_hook(Box::new(|panic| {
+        let details = format!("程序发生 panic：{panic}");
+        startup_log(&details);
+        #[cfg(target_os = "windows")]
+        show_startup_error(&details);
+    }));
+    startup_log("MYcad process started; initializing eframe/wgpu window.");
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("MYcad")
             .with_inner_size([1500.0, 920.0])
-            .with_min_inner_size([1100.0, 700.0]),
+            .with_min_inner_size([1100.0, 700.0])
+            .with_visible(true),
         depth_buffer: 32,
         multisampling: 4,
         ..Default::default()
     };
-    eframe::run_native(
+
+    match eframe::run_native(
         "MYcad",
         options,
-        Box::new(|cc| Ok(Box::new(MyCadApp::new(cc)))),
-    )
+        Box::new(|cc| {
+            startup_log("Native window created; initializing MYcad application and GPU resources.");
+            Ok(Box::new(MyCadApp::new(cc)))
+        }),
+    ) {
+        Ok(()) => {
+            startup_log("MYcad closed normally.");
+            Ok(())
+        }
+        Err(error) => {
+            let details = format!("eframe/wgpu 启动失败：{error}");
+            startup_log(&details);
+            #[cfg(target_os = "windows")]
+            show_startup_error(&details);
+            Err(error)
+        }
+    }
 }
 
 struct ModelItem {
