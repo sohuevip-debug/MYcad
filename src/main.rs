@@ -874,9 +874,9 @@ impl MyCadApp {
                 &self.dirty_models,
                 grid_update,
             );
+            self.dirty_models.fill(false);
+            self.grid_dirty = false;
         }
-        self.dirty_models.fill(false);
-        self.grid_dirty = false;
         self.geometry_dirty = false;
         self.render_dirty = false;
         self.last_aspect = aspect;
@@ -964,7 +964,13 @@ impl MyCadApp {
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("三维视口");
+            let visible_triangles: usize = self.meshes.iter().enumerate()
+                .filter(|(i, _)| self.models.get(*i).is_some_and(|m| m.visible))
+                .map(|(_, mesh)| mesh.indices.len() / 3)
+                .sum();
+            let total_triangles: usize = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
             ui.separator();
+            ui.label(format!("三角面 {visible_triangles} / {total_triangles}"));
             for (label, view) in [
                 ("等轴测", "Iso"),
                 ("顶视", "Top"),
