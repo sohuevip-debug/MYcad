@@ -100,6 +100,7 @@ struct ModelTreeNode {
     name: String,
     path: Vec<String>,
     children: Vec<ModelTreeNode>,
+    child_lookup: std::collections::HashMap<String, usize>,
     direct_model_indices: Vec<usize>,
     model_indices: Vec<usize>,
 }
@@ -114,8 +115,9 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
     for (model_index, model) in models.iter().enumerate() {
         let mut node = &mut root;
         for part in model.hierarchy.iter().filter(|part| !part.is_empty()) {
-            let child_index = node.children.iter().position(|child| child.name == *part);
-            let index = child_index.unwrap_or_else(|| {
+            let index = if let Some(&index) = node.child_lookup.get(part) {
+                index
+            } else {
                 let mut path = node.path.clone();
                 path.push(part.clone());
                 node.children.push(ModelTreeNode {
@@ -123,8 +125,10 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
                     path,
                     ..Default::default()
                 });
-                node.children.len() - 1
-            });
+                let index = node.children.len() - 1;
+                node.child_lookup.insert(part.clone(), index);
+                index
+            };
             node = &mut node.children[index];
         }
         node.direct_model_indices.push(model_index);
@@ -695,6 +699,7 @@ impl CallbackTrait for ViewportCallback {
 
 struct MyCadApp {
     models: Vec<ModelItem>,
+    model_tree_cache: Option<ModelTreeNode>,
     meshes: Vec<Mesh>,
     total_triangles: usize,
     visible_triangles: usize,
@@ -741,6 +746,7 @@ impl MyCadApp {
 
         let mut app = Self {
             models: Vec::new(),
+            model_tree_cache: None,
             meshes: Vec::new(),
             total_triangles: 0,
             visible_triangles: 0,
@@ -825,6 +831,7 @@ impl MyCadApp {
             volume: metrics.volume,
             area: metrics.area,
         });
+        self.model_tree_cache = None;
         self.selected_model = Some(0);
         startup_log("Demo OCCT solid created; tessellating initial viewport mesh.");
         self.rebuild_mesh();
@@ -1046,6 +1053,7 @@ impl MyCadApp {
                             volume: metrics.volume,
                             area: metrics.area,
                         }).collect();
+                        self.model_tree_cache = None;
                         self.meshes.clear();
                         self.model_vertex_cache.clear();
                         self.face_details_by_model = Vec::new();
@@ -1133,6 +1141,7 @@ impl MyCadApp {
                             meshes.push(imported.mesh);
                         }
                         self.models = imported_models;
+                        self.model_tree_cache = None;
                         self.meshes = meshes;
                         self.model_vertex_cache = vertex_cache;
                         self.face_details_by_model.clear();
@@ -1945,11 +1954,16 @@ impl eframe::App for MyCadApp {
                     }
                 });
                 ui.separator();
-                let tree = build_model_tree(&self.models);
                 let mut tree_actions = Vec::new();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    draw_model_tree_node(ui, &tree, &self.models, &mut tree_actions);
-                });
+                {
+                    if self.model_tree_cache.is_none() {
+                        self.model_tree_cache = Some(build_model_tree(&self.models));
+                    }
+                    let tree = self.model_tree_cache.as_ref().expect("model tree cache initialized");
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        draw_model_tree_node(ui, tree, &self.models, &mut tree_actions);
+                    });
+                }
                 for action in tree_actions {
                     match action {
                         ModelTreeAction::SetVisibility(indices, visible) => {
