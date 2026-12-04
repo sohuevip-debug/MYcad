@@ -17,7 +17,6 @@ use rvm_rs::{
 struct ImportVisitor {
     models: Vec<ImportedModel>,
     names: Vec<String>,
-    transforms: Vec<Affine3A>,
     next_face_id: u64,
     error: Option<String>,
 }
@@ -27,7 +26,6 @@ impl Default for ImportVisitor {
         Self {
             models: Vec::new(),
             names: Vec::new(),
-            transforms: Vec::new(),
             next_face_id: 0,
             error: None,
         }
@@ -36,23 +34,15 @@ impl Default for ImportVisitor {
 
 impl Visitor for ImportVisitor {
     fn visit_node(&mut self, _node_id: NodeId, node: &Node, store: &mut Store) {
-        let (name, local_transform) = match &node.kind {
-            NodeKind::File(file) => (
-                store.get_string(file.info).to_owned(),
-                Affine3A::IDENTITY,
-            ),
-            NodeKind::Model(model) => (
-                store.get_string(model.name).to_owned(),
-                Affine3A::IDENTITY,
-            ),
-            NodeKind::Group(group) => (
-                store.get_string(group.name).to_owned(),
-                Affine3A::from_translation(group.translation),
-            ),
+        // CNTB Group translations are retained as hierarchy metadata by RVM,
+        // but primitive placement is already encoded in each PRIM transform.
+        // Applying Group translations here double-translates nested geometry.
+        let name = match &node.kind {
+            NodeKind::File(file) => store.get_string(file.info).to_owned(),
+            NodeKind::Model(model) => store.get_string(model.name).to_owned(),
+            NodeKind::Group(group) => store.get_string(group.name).to_owned(),
         };
 
-        let parent = self.transforms.last().copied().unwrap_or(Affine3A::IDENTITY);
-        self.transforms.push(parent * local_transform);
         self.names.push(name);
     }
 
@@ -88,8 +78,9 @@ impl Visitor for ImportVisitor {
             return;
         }
 
-        let parent = self.transforms.last().copied().unwrap_or(Affine3A::IDENTITY);
-        let world = parent * geometry.transform;
+        // PRIM transform contains the geometry's placement and scale.
+        // Do not compose CNTB Group translations into it.
+        let world = geometry.transform;
         let positions: Vec<Vec3> = triangulation
             .vertices
             .chunks_exact(3)
@@ -201,7 +192,6 @@ impl Visitor for ImportVisitor {
     }
 
     fn leave_node(&mut self, _node_id: NodeId, _node: &Node, _store: &mut Store) {
-        self.transforms.pop();
         self.names.pop();
     }
 }
