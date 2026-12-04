@@ -59,9 +59,6 @@ enum StepLoadMessage {
     FaceDetails {
         details: Vec<std::collections::HashMap<u64, FaceInfo>>,
     },
-        meshes: Vec<Mesh>,
-        model_vertices: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
-    },
     Completed {
         brep: Vec<u8>,
         brep_serialize: Duration,
