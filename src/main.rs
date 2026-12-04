@@ -370,22 +370,37 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         models: &[(Vec<GpuVertex>, Vec<GpuVertex>)],
-        dirty_models: &[bool],
+        dirty_models: &mut [bool],
         grid: Option<&[GpuVertex]>,
-    ) {
+    ) -> bool {
+        const UPLOAD_BUDGET_BYTES: usize = 8 * 1024 * 1024;
         self.model_buffers.truncate(models.len());
         while self.model_buffers.len() < models.len() {
             self.model_buffers.push(ModelRenderBuffer::new(device));
         }
+
+        // Spread large assemblies over multiple UI frames. Always allow one model
+        // through so a single solid larger than the budget cannot starve forever.
+        let mut uploaded_bytes = 0usize;
         for (index, (buffer, (triangles, lines))) in self.model_buffers.iter_mut().zip(models).enumerate() {
-            if dirty_models.get(index).copied().unwrap_or(true) {
-                buffer.update(device, queue, triangles, lines);
+            if !dirty_models.get(index).copied().unwrap_or(true) {
+                continue;
             }
+            let bytes = (triangles.len() + lines.len()) * std::mem::size_of::<GpuVertex>();
+            if uploaded_bytes > 0 && uploaded_bytes.saturating_add(bytes) > UPLOAD_BUDGET_BYTES {
+                break;
+            }
+            buffer.update(device, queue, triangles, lines);
+            if let Some(dirty) = dirty_models.get_mut(index) {
+                *dirty = false;
+            }
+            uploaded_bytes = uploaded_bytes.saturating_add(bytes);
         }
         if let Some(grid) = grid {
             Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
             self.grid_count = grid.len() as u32;
         }
+        dirty_models.iter().any(|dirty| *dirty)
     }
 }
 
@@ -990,18 +1005,17 @@ impl MyCadApp {
             return;
         };
         let grid_update = self.grid_dirty.then_some(grid_lines.as_slice());
-        buffers.update(
+        let uploads_remaining = buffers.update(
             &self.gpu_device,
             &self.gpu_queue,
             &self.model_vertex_cache,
-            &self.gpu_dirty_models,
+            &mut self.gpu_dirty_models,
             grid_update,
         );
         self.dirty_models.fill(false);
-        self.gpu_dirty_models.fill(false);
         self.grid_dirty = false;
-        self.geometry_dirty = false;
-        self.render_dirty = false;
+        self.geometry_dirty = uploads_remaining;
+        self.render_dirty = uploads_remaining;
         self.last_aspect = aspect;
     }
 
@@ -1152,6 +1166,9 @@ impl MyCadApp {
         let aspect = rect.width() / rect.height().max(1.0);
         if self.render_dirty || (aspect - self.last_aspect).abs() > 0.002 {
             self.rebuild_gpu_scene(rect);
+            if self.render_dirty {
+                ui.ctx().request_repaint();
+            }
         }
 
         painter.add(egui::Shape::Callback(Callback::new_paint_callback(
