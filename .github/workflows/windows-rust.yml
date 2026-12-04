@@ -21,19 +21,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: Set up MSBuild
-        uses: microsoft/setup-msbuild@v2
-      - name: Build native RVM parser
-        shell: pwsh
-        run: |
-          git clone --recurse-submodules --depth 1 https://github.com/cdyk/rvmparser.git native-rvmparser
-          msbuild native-rvmparser\msvc15\rvmparser.sln /m /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=10.0 /p:RuntimeLibrary=MultiThreaded
-          New-Item -ItemType Directory -Force -Path workers\rvm\publish | Out-Null
-          $parser = Get-ChildItem native-rvmparser -Recurse -Filter rvmparser.exe | Where-Object { $_.FullName -match 'x64\\Release' } | Select-Object -First 1
-          if (-not $parser) { throw 'Native rvmparser.exe was not produced' }
-          Copy-Item $parser.FullName workers\rvm\publish\rvmparser.exe -Force
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Rust dependencies and build outputs
@@ -49,14 +36,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path mycad | Out-Null
           Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
-          New-Item -ItemType Directory -Force -Path mycad\workers\rvm | Out-Null
-          Copy-Item workers\rvm\publish\rvmparser.exe mycad\workers\rvm\rvmparser.exe -Force
-          Copy-Item licenses\rvmparser-MIT.txt mycad\workers\rvm\LICENSE.txt -Force
           @(
             "Source commit: $env:GITHUB_SHA"
             "Workflow run: $env:GITHUB_RUN_ID"
             "Configuration: release"
             "Target: x86_64-pc-windows-msvc"
+            "RVM parser: happyrust/rvm-rs (in-process Rust)"
             "Built at (UTC): $(Get-Date -AsUTC -Format o)"
           ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
       - name: Commit executable into mycad directory
@@ -65,7 +50,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mycad/mycad.exe mycad/BUILD_INFO.txt mycad/workers/rvm/rvmparser.exe mycad/workers/rvm/LICENSE.txt Cargo.lock
+          git add -A mycad Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Publish MYcad Windows build"
