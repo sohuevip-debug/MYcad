@@ -3,8 +3,11 @@ use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fs::File;
+use std::io::Cursor;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -27,6 +30,12 @@ struct ModelItem {
     name: String,
     solid: Solid,
     visible: bool,
+}
+
+struct BackgroundStep {
+    brep: Vec<u8>,
+    meshes: Vec<Mesh>,
+    elapsed: Duration,
 }
 
 #[derive(Clone, Copy)]
@@ -433,6 +442,9 @@ struct MyCadApp {
     gpu_device: wgpu::Device,
     gpu_queue: wgpu::Queue,
     gpu_buffers: Arc<Mutex<RenderBuffers>>,
+    pending_load: Option<mpsc::Receiver<Result<BackgroundStep, String>>>,
+    loading_path: Option<PathBuf>,
+    loading_started: Option<Instant>,
 }
 
 impl MyCadApp {
@@ -468,6 +480,9 @@ impl MyCadApp {
             gpu_device: render_state.device.clone(),
             gpu_queue: render_state.queue.clone(),
             gpu_buffers,
+            pending_load: None,
+            loading_path: None,
+            loading_started: None,
         };
         app.add_demo_model();
         app
@@ -532,6 +547,10 @@ impl MyCadApp {
     }
 
     fn open_step(&mut self) {
+        if self.pending_load.is_some() {
+            self.status = "正在加载模型，请稍候".into();
+            return;
+        }
         let Some(path) = rfd::FileDialog::new()
             .add_filter("STEP 模型", &["step", "stp"])
             .pick_file()
@@ -539,42 +558,106 @@ impl MyCadApp {
             return;
         };
 
-        match File::open(&path)
-            .map_err(|e| format!("文件打开失败：{e}"))
-            .and_then(|mut file| {
-                Solid::read_step(&mut file).map_err(|e| format!("STEP 解析失败：{e:?}"))
+        let worker_path = path.clone();
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("mycad-step-loader".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let result = (|| {
+                    let mut file = File::open(&worker_path)
+                        .map_err(|e| format!("文件打开失败：{e}"))?;
+                    let solids = Solid::read_step(&mut file)
+                        .map_err(|e| format!("STEP 解析失败：{e:?}"))?;
+                    if solids.is_empty() {
+                        return Err("STEP 文件中没有可用实体".to_string());
+                    }
+
+                    // Keep OCCT-owned Solid objects on the worker thread. Only plain
+                    // BREP bytes and Rust mesh data cross back to the UI thread.
+                    let mut brep = Vec::new();
+                    Solid::write_brep(solids.iter(), &mut brep)
+                        .map_err(|e| format!("中间 BREP 生成失败：{e:?}"))?;
+                    let mut meshes = Vec::with_capacity(solids.len());
+                    for (index, solid) in solids.iter().enumerate() {
+                        let mesh = Solid::mesh(std::iter::once(solid), Default::default())
+                            .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
+                        meshes.push(mesh);
+                    }
+                    Ok(BackgroundStep { brep, meshes, elapsed: started.elapsed() })
+                })();
+                let _ = sender.send(result);
             })
-        {
-            Ok(solids) if !solids.is_empty() => {
-                self.models = solids
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, solid)| ModelItem {
-                        name: format!("实体 {:03}", i + 1),
-                        solid,
-                        visible: true,
-                    })
-                    .collect();
-                self.selected_model = Some(0);
-                self.selected_face = None;
-                self.selected_edge = None;
-                self.current_file = Some(path.clone());
-                self.rebuild_mesh();
-                self.fit_all();
-                self.log(format!(
-                    "STEP 导入成功：{} 个实体，{}",
-                    self.models.len(),
-                    path.display()
-                ));
-                self.status = format!("已打开：{}", path.display());
+            .expect("failed to start STEP loading thread");
+
+        self.pending_load = Some(receiver);
+        self.loading_path = Some(path.clone());
+        self.loading_started = Some(Instant::now());
+        self.status = format!("正在后台读取 STEP 并生成网格：{}", path.display());
+        self.log(self.status.clone());
+    }
+
+    fn poll_step_load(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.pending_load.as_ref() else { return };
+        match receiver.try_recv() {
+            Ok(result) => {
+                self.pending_load = None;
+                let path = self.loading_path.take();
+                self.loading_started = None;
+                match result {
+                    Ok(loaded) => {
+                        let mut cursor = Cursor::new(loaded.brep);
+                        match Solid::read_brep(&mut cursor) {
+                            Ok(solids) if solids.len() == loaded.meshes.len() => {
+                                self.models = solids.into_iter().enumerate().map(|(i, solid)| ModelItem {
+                                    name: format!("实体 {:03}", i + 1),
+                                    solid,
+                                    visible: true,
+                                }).collect();
+                                self.meshes = loaded.meshes;
+                                self.model_vertex_cache = vec![(Vec::new(), Vec::new()); self.meshes.len()];
+                                self.dirty_models = vec![true; self.meshes.len()];
+                                self.grid_dirty = true;
+                                self.geometry_dirty = true;
+                                self.render_dirty = true;
+                                self.selected_model = Some(0);
+                                self.selected_face = None;
+                                self.selected_edge = None;
+                                self.current_file = path.clone();
+                                self.fit_all();
+                                let elapsed = loaded.elapsed.as_secs_f32();
+                                self.status = format!("模型已载入：{} 个实体，后台解析/网格 {:.2}s", self.models.len(), elapsed);
+                                self.log(format!("STEP 导入完成：{} 个实体，耗时 {:.2}s，{}", self.models.len(), elapsed, path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())));
+                            }
+                            Ok(solids) => {
+                                self.status = format!("模型恢复失败：BREP 实体数 {} 与网格数 {} 不一致", solids.len(), loaded.meshes.len());
+                                self.log(self.status.clone());
+                            }
+                            Err(error) => {
+                                self.status = format!("模型恢复失败：{error:?}");
+                                self.log(self.status.clone());
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.status = error.clone();
+                        self.log(error);
+                    }
+                }
             }
-            Ok(_) => {
-                self.status = "STEP 文件中没有可用实体".into();
+            Err(mpsc::TryRecvError::Empty) => {
+                if let Some(started) = self.loading_started {
+                    let elapsed = started.elapsed().as_secs_f32();
+                    self.status = format!("后台加载模型中… {:.1}s", elapsed);
+                }
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending_load = None;
+                self.loading_path = None;
+                self.loading_started = None;
+                self.status = "模型加载线程异常退出".into();
                 self.log(self.status.clone());
-            }
-            Err(error) => {
-                self.status = error.clone();
-                self.log(error);
             }
         }
     }
@@ -1152,6 +1235,7 @@ impl MyCadApp {
 
 impl eframe::App for MyCadApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_step_load(ui.ctx());
         egui::Panel::top("menu").resizable(false).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("文件", |ui| {
