@@ -17,6 +17,7 @@ use rvm_rs::{
 struct ImportVisitor {
     models: Vec<ImportedModel>,
     names: Vec<String>,
+    keys: Vec<String>,
     file_name: String,
     next_face_id: u64,
     error: Option<String>,
@@ -27,6 +28,7 @@ impl Default for ImportVisitor {
         Self {
             models: Vec::new(),
             names: Vec::new(),
+            keys: Vec::new(),
             file_name: "RVM 文档".to_string(),
             next_face_id: 0,
             error: None,
@@ -35,7 +37,7 @@ impl Default for ImportVisitor {
 }
 
 impl Visitor for ImportVisitor {
-    fn visit_node(&mut self, _node_id: NodeId, node: &Node, store: &mut Store) {
+    fn visit_node(&mut self, node_id: NodeId, node: &Node, store: &mut Store) {
         // CNTB Group translations are retained as hierarchy metadata by RVM,
         // but primitive placement is already encoded in each PRIM transform.
         // Applying Group translations here double-translates nested geometry.
@@ -48,6 +50,7 @@ impl Visitor for ImportVisitor {
         };
 
         self.names.push(name);
+        self.keys.push(format!("rvm-node:{node_id:?}"));
     }
 
     fn visit_geometry(
@@ -181,11 +184,15 @@ impl Visitor for ImportVisitor {
             edges: Vec::new(),
         };
 
-        let hierarchy = self.names.iter().filter(|name| !name.is_empty()).cloned().collect::<Vec<_>>();
+        let (hierarchy, hierarchy_keys): (Vec<_>, Vec<_>) = self.names.iter().zip(&self.keys)
+            .filter(|(name, _)| !name.is_empty())
+            .map(|(name, key)| (name.clone(), key.clone()))
+            .unzip();
         let name = format!("Geometry {}", face_id + 1);
 
         self.models.push(ImportedModel {
             hierarchy,
+            hierarchy_keys,
             name,
             bounds: [min, max],
             mesh,
@@ -194,6 +201,7 @@ impl Visitor for ImportVisitor {
 
     fn leave_node(&mut self, _node_id: NodeId, _node: &Node, _store: &mut Store) {
         self.names.pop();
+        self.keys.pop();
     }
 }
 
