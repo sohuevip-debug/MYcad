@@ -2085,3 +2085,51 @@ fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -
     let distance = edge2.dot(q) * inverse;
     (distance > 0.0).then_some(distance)
 }
+
+
+#[cfg(test)]
+mod model_tree_tests {
+    use super::*;
+
+    fn model(hierarchy: &[&str], name: &str) -> ModelItem {
+        ModelItem {
+            hierarchy: hierarchy.iter().map(|part| (*part).to_string()).collect(),
+            name: name.to_string(),
+            solid: None,
+            visible: true,
+            bounds: [DVec3::ZERO; 2],
+            volume: 0.0,
+            area: 0.0,
+        }
+    }
+
+    #[test]
+    fn group_nodes_collect_all_descendant_models_for_visibility() {
+        let models = vec![
+            model(&["plant.rvm", "Unit A", "Pump"], "Geometry 1"),
+            model(&["plant.rvm", "Unit A", "Pump"], "Geometry 2"),
+            model(&["plant.rvm", "Unit A", "Valve"], "Geometry 3"),
+            model(&["plant.rvm", "Unit B"], "Geometry 4"),
+        ];
+        let tree = build_model_tree(&models);
+        let plant = &tree.children[0];
+        let unit_a = &plant.children[0];
+        assert_eq!(unit_a.model_indices, vec![0, 1, 2]);
+        assert_eq!(unit_a.children[0].model_indices, vec![0, 1]);
+        assert_eq!(unit_a.children[1].model_indices, vec![2]);
+        assert_eq!(plant.children[1].model_indices, vec![3]);
+    }
+
+    #[test]
+    fn identical_group_names_under_different_parents_remain_separate() {
+        let models = vec![
+            model(&["plant.rvm", "Unit A", "Pumps"], "Geometry 1"),
+            model(&["plant.rvm", "Unit B", "Pumps"], "Geometry 2"),
+        ];
+        let tree = build_model_tree(&models);
+        let plant = &tree.children[0];
+        assert_eq!(plant.children.len(), 2);
+        assert_eq!(plant.children[0].children[0].model_indices, vec![0]);
+        assert_eq!(plant.children[1].children[0].model_indices, vec![1]);
+    }
+}
