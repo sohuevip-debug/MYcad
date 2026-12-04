@@ -865,18 +865,21 @@ impl MyCadApp {
             }
         }
 
-        if let Ok(mut buffers) = self.gpu_buffers.lock() {
-            let grid_update = self.grid_dirty.then_some(grid_lines.as_slice());
-            buffers.update(
-                &self.gpu_device,
-                &self.gpu_queue,
-                &self.model_vertex_cache,
-                &self.dirty_models,
-                grid_update,
-            );
-            self.dirty_models.fill(false);
-            self.grid_dirty = false;
-        }
+        let Ok(mut buffers) = self.gpu_buffers.lock() else {
+            self.status = "GPU 缓冲区锁定失败，等待下一帧重试".into();
+            self.render_dirty = true;
+            return;
+        };
+        let grid_update = self.grid_dirty.then_some(grid_lines.as_slice());
+        buffers.update(
+            &self.gpu_device,
+            &self.gpu_queue,
+            &self.model_vertex_cache,
+            &self.dirty_models,
+            grid_update,
+        );
+        self.dirty_models.fill(false);
+        self.grid_dirty = false;
         self.geometry_dirty = false;
         self.render_dirty = false;
         self.last_aspect = aspect;
