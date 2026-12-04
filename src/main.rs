@@ -834,7 +834,7 @@ impl MyCadApp {
                 self.status = format!("实体 {} 尚未恢复内核几何", index + 1);
                 return;
             };
-            match Solid::mesh(std::iter::once(solid), Default::default()) {
+            match Solid::mesh(std::iter::once(solid), cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true }) {
                 Ok(mesh) => meshes.push(mesh),
                 Err(error) => {
                     self.meshes.clear();
@@ -914,7 +914,7 @@ impl MyCadApp {
                     let mut batch_meshes = Vec::with_capacity(BATCH_SIZE);
                     let mut batch_vertices = Vec::with_capacity(BATCH_SIZE);
                     for (index, solid) in solids.iter().enumerate() {
-                        let mesh = Solid::mesh(std::iter::once(solid), Default::default())
+                        let mesh = Solid::mesh(std::iter::once(solid), cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true })
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
                         let vertices = Self::build_model_vertices(&mesh, index, Some(0), None, None);
                         batch_meshes.push(mesh);
