@@ -1,0 +1,6 @@
+#pragma once
+#define ID_VIEWPORT 1001
+#define ID_MODEL_TREE 1002
+#define ID_PROPERTIES 1003
+#define ID_LOG_OUTPUT 1004
+#define ID_STATUS_TEXT 1005
