@@ -8,4 +8,4 @@ cadrum = "0.9.2"
 glam = "0.30"
 memmap2 = "0.9"
 mycad-import-types = { path = "../mycad-import-types" }
-rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "5c01b4f7d8a458b93262423a2d98b6f287f22f82" }
+rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "fc1aedd0e569de1871c9ef70aba401623717db78" }
