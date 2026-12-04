@@ -784,7 +784,9 @@ impl MyCadApp {
     }
 
     fn pick_edge(&self, rect: Rect, screen_pos: Pos2) -> Option<usize> {
-        let mesh = self.meshes.get(self.selected_model?)?;
+        let model_index = self.selected_model?;
+        if !self.models.get(model_index)?.visible { return None; }
+        let mesh = self.meshes.get(model_index)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self.model_bounds()
             .map(|(min, max)| (max - min).length() * 0.5)
@@ -1056,7 +1058,7 @@ impl eframe::App for MyCadApp {
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(format!("{} 个实体", self.models.len()));
+                    ui.label(format!("{} / {} 个实体可见", self.models.iter().filter(|m| m.visible).count(), self.models.len()));
                     ui.separator();
                     ui.label("单位：mm");
                 });
@@ -1097,32 +1099,39 @@ impl eframe::App for MyCadApp {
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.collapsing("📦 文档", |ui| {
-                        for (index, item) in self.models.iter_mut().enumerate() {
+                        for index in 0..self.models.len() {
+                            let name = self.models[index].name.clone();
+                            let mut visible = self.models[index].visible;
+                            let mut visibility_changed = false;
+                            let mut select_clicked = false;
                             ui.horizontal(|ui| {
-                                let mut visible = item.visible;
-                                if ui.checkbox(&mut visible, "").changed() {
-                                    item.visible = visible;
-                                    if !visible && self.selected_model == Some(index) {
-                                        self.selected_model = None;
-                                        self.selected_face = None;
-                                        self.selected_edge = None;
-                                    }
-                                    self.render_dirty = true;
-                                }
-                                let selected = self.selected_model == Some(index);
-                                if ui.selectable_label(selected, format!("◇ {}", item.name)).clicked() {
-                                    self.selected_model = Some(index);
+                                visibility_changed = ui.checkbox(&mut visible, "").changed();
+                                select_clicked = ui.selectable_label(
+                                    self.selected_model == Some(index),
+                                    format!("◇ {}", name),
+                                ).clicked();
+                            });
+                            if visibility_changed {
+                                self.models[index].visible = visible;
+                                if !visible && self.selected_model == Some(index) {
+                                    self.selected_model = None;
                                     self.selected_face = None;
                                     self.selected_edge = None;
-                                    self.render_dirty = true;
                                 }
-                            });
+                                self.render_dirty = true;
+                            }
+                            if select_clicked && visible {
+                                self.selected_model = Some(index);
+                                self.selected_face = None;
+                                self.selected_edge = None;
+                                self.render_dirty = true;
+                            }
                         }
                     });
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
-                    ui.label(format!("实体数量：{}", self.models.len()));
+                    ui.label(format!("可见实体：{} / {}", self.models.iter().filter(|m| m.visible).count(), self.models.len()));
                 });
             });
 
