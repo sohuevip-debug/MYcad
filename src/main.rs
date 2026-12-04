@@ -880,6 +880,10 @@ impl MyCadApp {
     }
 
     fn write_step(&mut self, path: PathBuf) {
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载，请等待加载完成后再保存".into();
+            return;
+        }
         let source_brep = self.source_brep.clone();
         let fallback_solids: Vec<Solid> = self.models.iter()
             .filter_map(|item| item.solid.as_ref().cloned())
