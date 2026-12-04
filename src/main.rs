@@ -195,7 +195,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                     clamp: 0.0,
                 },
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState { count: 4, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
