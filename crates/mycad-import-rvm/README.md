@@ -1,6 +1,6 @@
 # MYcad RVM importer
 
-MYcad uses the Rust implementation [sohuevip-debug/rvm-rs](https://github.com/happyrust/rvm-rs), pinned to commit `63ec975c0d065b5036f4aea14a1bae40471c1507`.
+MYcad uses the Rust implementation [sohuevip-debug/rvm-rs](https://github.com/happyrust/rvm-rs), pinned to commit `c3a389dc56117bb7961fb48de7627c6301209799`.
 
 - RVM binary parsing runs in-process through the `rvm-rs` library; there is no .NET worker or external `rvmparser.exe`.
 - The importer traverses the parser's `Store` and tessellates each geometry directly into MYcad's `cadrum::Mesh`.
