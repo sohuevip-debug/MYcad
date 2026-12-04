@@ -3,7 +3,7 @@ use cadrum::{DMat4, DVec3, Mesh};
 use mycad_import_types::ImportedModel;
 use rvt::ifc::{Exporter, RvtDocExporter};
 
-fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
+pub fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
     let (document, buffers, _images) = gltf::import_slice(bytes)
         .map_err(|error| format!("glTF/GLB 解析失败：{error}"))?;
     let mut output = Vec::new();
