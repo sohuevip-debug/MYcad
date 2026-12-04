@@ -1,6 +1,6 @@
 # MYcad RVM importer
 
-MYcad uses the Rust implementation [happyrust/rvm-rs](https://github.com/happyrust/rvm-rs), pinned to commit `0dcc1c47df8816045e155adaf408f9f1153d3158`.
+MYcad uses the Rust implementation [sohuevip-debug/rvm-rs](https://github.com/happyrust/rvm-rs), pinned to commit `63ec975c0d065b5036f4aea14a1bae40471c1507`.
 
 - RVM binary parsing runs in-process through the `rvm-rs` library; there is no .NET worker or external `rvmparser.exe`.
 - The importer traverses the parser's `Store` and tessellates each geometry directly into MYcad's `cadrum::Mesh`.
@@ -12,6 +12,6 @@ MYcad uses the Rust implementation [happyrust/rvm-rs](https://github.com/happyru
 
 The upstream project documents an MIT license, but its GitHub repository currently has no detectable `LICENSE` file. Confirm the licensing terms with the upstream author before redistributing builds that include this dependency.
 
-An upstream pull request is still open for parser/export correctness fixes. This importer avoids the upstream GLTF exporter, including its known multi-geometry-per-node export path, by converting the parsed Store directly. The parser's fallback behavior for unsupported geometry kinds remains an upstream limitation and must be validated against production RVM files.
+The Rust fork now contains corrected chunk-header and record parsing based on the reference C++ parser, with regression coverage for the bundled RVM fixtures. The parser is still being validated against production plant models; connection/alignment processing is not yet enabled in this importer.
 
 The Windows build no longer bundles a separate RVM parser executable.
