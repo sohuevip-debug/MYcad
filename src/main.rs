@@ -744,7 +744,6 @@ impl MyCadApp {
             let mut lines = Vec::<GpuVertex>::new();
             if !self.models.get(model_index).is_some_and(|model| model.visible) {
                 self.model_vertex_cache[model_index] = (triangles, lines);
-                self.dirty_models[model_index] = false;
                 continue;
             }
             let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
@@ -804,7 +803,6 @@ impl MyCadApp {
                 previous = Some(*point);
             }
             self.model_vertex_cache[model_index] = (triangles, lines);
-            self.dirty_models[model_index] = false;
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
@@ -877,6 +875,7 @@ impl MyCadApp {
                 grid_update,
             );
         }
+        self.dirty_models.fill(false);
         self.grid_dirty = false;
         self.geometry_dirty = false;
         self.render_dirty = false;
@@ -994,6 +993,7 @@ impl MyCadApp {
                 self.render_dirty = true;
             }
             if ui.checkbox(&mut self.show_grid, "网格").changed() {
+                self.grid_dirty = true;
                 self.geometry_dirty = true;
                 self.render_dirty = true;
             }
@@ -1001,12 +1001,14 @@ impl MyCadApp {
                 self.edge_selection_mode = !self.edge_selection_mode;
                 self.selected_face = None;
                 self.selected_edge = None;
+                if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                 self.geometry_dirty = true;
                 self.render_dirty = true;
             }
             if ui.button("清除选择").clicked() {
                 self.selected_face = None;
                 self.selected_edge = None;
+                if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                 self.geometry_dirty = true;
                 self.render_dirty = true;
             }
@@ -1079,6 +1081,7 @@ impl MyCadApp {
                         .map(|face| format!("已选择 Face #{face}"))
                         .unwrap_or_else(|| "未选中拓扑面".into());
                 }
+                if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                 self.geometry_dirty = true;
                 self.render_dirty = true;
             }
@@ -1160,6 +1163,7 @@ impl eframe::App for MyCadApp {
                         ui.close();
                     }
                     if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
+                        self.grid_dirty = true;
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
@@ -1247,6 +1251,7 @@ impl eframe::App for MyCadApp {
                         for model in &mut self.models {
                             model.visible = true;
                         }
+                        self.mark_all_models_dirty();
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
@@ -1257,6 +1262,7 @@ impl eframe::App for MyCadApp {
                         self.selected_model = None;
                         self.selected_face = None;
                         self.selected_edge = None;
+                        self.mark_all_models_dirty();
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
@@ -1278,6 +1284,7 @@ impl eframe::App for MyCadApp {
                             });
                             if visibility_changed {
                                 self.models[index].visible = visible;
+                                self.mark_model_dirty(index);
                                 if !visible && self.selected_model == Some(index) {
                                     self.selected_model = None;
                                     self.selected_face = None;
@@ -1287,7 +1294,9 @@ impl eframe::App for MyCadApp {
                                 self.render_dirty = true;
                             }
                             if select_clicked && visible {
+                                if let Some(previous) = self.selected_model { self.mark_model_dirty(previous); }
                                 self.selected_model = Some(index);
+                                self.mark_model_dirty(index);
                                 self.selected_face = None;
                                 self.selected_edge = None;
                                 self.geometry_dirty = true;
