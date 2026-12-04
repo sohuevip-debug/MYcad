@@ -15,5 +15,4 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Check
-        run: cargo check --locked
-        continue-on-error: true
+        run: cargo check
