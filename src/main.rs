@@ -123,17 +123,50 @@ struct CameraUniform {
     view_projection: [[f32; 4]; 4],
 }
 
-struct RenderBuffers {
-    triangle_pipeline: wgpu::RenderPipeline,
-    line_pipeline: wgpu::RenderPipeline,
-    camera_bind_group: wgpu::BindGroup,
-    camera_buffer: wgpu::Buffer,
+struct ModelRenderBuffer {
     triangle_buffer: wgpu::Buffer,
     line_buffer: wgpu::Buffer,
     triangle_capacity: u64,
     line_capacity: u64,
     triangle_count: u32,
     line_count: u32,
+}
+
+impl ModelRenderBuffer {
+    fn new(device: &wgpu::Device) -> Self {
+        let empty_buffer = || device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("MYcad per-solid vertex buffer"),
+            size: 4,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            triangle_buffer: empty_buffer(),
+            line_buffer: empty_buffer(),
+            triangle_capacity: 4,
+            line_capacity: 4,
+            triangle_count: 0,
+            line_count: 0,
+        }
+    }
+
+    fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, triangles: &[GpuVertex], lines: &[GpuVertex]) {
+        RenderBuffers::upload(device, queue, &mut self.triangle_buffer, &mut self.triangle_capacity, triangles, "MYcad solid vertices");
+        RenderBuffers::upload(device, queue, &mut self.line_buffer, &mut self.line_capacity, lines, "MYcad solid edge vertices");
+        self.triangle_count = triangles.len() as u32;
+        self.line_count = lines.len() as u32;
+    }
+}
+
+struct RenderBuffers {
+    triangle_pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    camera_bind_group: wgpu::BindGroup,
+    camera_buffer: wgpu::Buffer,
+    model_buffers: Vec<ModelRenderBuffer>,
+    grid_buffer: wgpu::Buffer,
+    grid_capacity: u64,
+    grid_count: u32,
 }
 
 impl RenderBuffers {
@@ -277,26 +310,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             cache: None,
         });
 
-        let empty_buffer = || {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("MYcad empty dynamic vertex buffer"),
-                size: 4,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+        let grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("MYcad grid and axis vertices"),
+            size: 4,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Self {
             triangle_pipeline,
             line_pipeline,
             camera_bind_group,
             camera_buffer,
-            triangle_buffer: empty_buffer(),
-            line_buffer: empty_buffer(),
-            triangle_capacity: 4,
-            line_capacity: 4,
-            triangle_count: 0,
-            line_count: 0,
+            model_buffers: Vec::new(),
+            grid_buffer,
+            grid_capacity: 4,
+            grid_count: 0,
         }
     }
 
@@ -329,27 +358,18 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        triangles: &[GpuVertex],
-        lines: &[GpuVertex],
+        models: &[(Vec<GpuVertex>, Vec<GpuVertex>)],
+        grid: &[GpuVertex],
     ) {
-        Self::upload(
-            device,
-            queue,
-            &mut self.triangle_buffer,
-            &mut self.triangle_capacity,
-            triangles,
-            "MYcad solid vertices",
-        );
-        Self::upload(
-            device,
-            queue,
-            &mut self.line_buffer,
-            &mut self.line_capacity,
-            lines,
-            "MYcad edge and grid vertices",
-        );
-        self.triangle_count = triangles.len() as u32;
-        self.line_count = lines.len() as u32;
+        self.model_buffers.truncate(models.len());
+        while self.model_buffers.len() < models.len() {
+            self.model_buffers.push(ModelRenderBuffer::new(device));
+        }
+        for (buffer, (triangles, lines)) in self.model_buffers.iter_mut().zip(models) {
+            buffer.update(device, queue, triangles, lines);
+        }
+        Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
+        self.grid_count = grid.len() as u32;
     }
 }
 
@@ -366,15 +386,23 @@ impl CallbackTrait for ViewportCallback {
     ) {
         let Ok(buffers) = self.buffers.lock() else { return };
         render_pass.set_bind_group(0, &buffers.camera_bind_group, &[]);
-        if buffers.triangle_count > 0 {
-            render_pass.set_pipeline(&buffers.triangle_pipeline);
-            render_pass.set_vertex_buffer(0, buffers.triangle_buffer.slice(..));
-            render_pass.draw(0..buffers.triangle_count, 0..1);
+        render_pass.set_pipeline(&buffers.triangle_pipeline);
+        for model in &buffers.model_buffers {
+            if model.triangle_count > 0 {
+                render_pass.set_vertex_buffer(0, model.triangle_buffer.slice(..));
+                render_pass.draw(0..model.triangle_count, 0..1);
+            }
         }
-        if buffers.line_count > 0 {
-            render_pass.set_pipeline(&buffers.line_pipeline);
-            render_pass.set_vertex_buffer(0, buffers.line_buffer.slice(..));
-            render_pass.draw(0..buffers.line_count, 0..1);
+        render_pass.set_pipeline(&buffers.line_pipeline);
+        for model in &buffers.model_buffers {
+            if model.line_count > 0 {
+                render_pass.set_vertex_buffer(0, model.line_buffer.slice(..));
+                render_pass.draw(0..model.line_count, 0..1);
+            }
+        }
+        if buffers.grid_count > 0 {
+            render_pass.set_vertex_buffer(0, buffers.grid_buffer.slice(..));
+            render_pass.draw(0..buffers.grid_count, 0..1);
         }
     }
 }
@@ -674,11 +702,13 @@ impl MyCadApp {
             return;
         }
 
-        let mut triangles = Vec::<GpuVertex>::new();
-        let mut lines = Vec::<GpuVertex>::new();
+        let mut model_vertices = Vec::<(Vec<GpuVertex>, Vec<GpuVertex>)>::with_capacity(self.meshes.len());
 
         for (model_index, mesh) in self.meshes.iter().enumerate() {
+            let mut triangles = Vec::<GpuVertex>::new();
+            let mut lines = Vec::<GpuVertex>::new();
             if !self.models.get(model_index).is_some_and(|model| model.visible) {
+                model_vertices.push((triangles, lines));
                 continue;
             }
             let light = DVec3::new(-0.35, -0.45, 0.82).normalize();
@@ -739,8 +769,10 @@ impl MyCadApp {
                 }
                 previous = Some(*point);
             }
+            model_vertices.push((triangles, lines));
         }
 
+        let mut grid_lines = Vec::<GpuVertex>::new();
         if self.show_grid {
             if let Some((min, max)) = self.model_bounds() {
                 let span = (max - min).length().max(10.0);
@@ -765,8 +797,8 @@ impl MyCadApp {
                             Some(Self::make_vertex(a, grid_color)),
                             Some(Self::make_vertex(b, grid_color)),
                         ) {
-                            lines.push(a);
-                            lines.push(b);
+                            grid_lines.push(a);
+                            grid_lines.push(b);
                         }
                     }
                 }
@@ -801,7 +833,7 @@ impl MyCadApp {
         }
 
         if let Ok(mut buffers) = self.gpu_buffers.lock() {
-            buffers.update(&self.gpu_device, &self.gpu_queue, &triangles, &lines);
+            buffers.update(&self.gpu_device, &self.gpu_queue, &model_vertices, &grid_lines);
         }
         self.geometry_dirty = false;
         self.render_dirty = false;
