@@ -4,5 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cadrum = "0.9.2"
+glam = "0.30"
+memmap2 = "0.9"
 mycad-import-types = { path = "../mycad-import-types" }
-mycad-import-rvt = { path = "../mycad-import-rvt" }
+rvm-rs = { git = "https://github.com/happyrust/rvm-rs", rev = "0dcc1c47df8816045e155adaf408f9f1153d3158" }
