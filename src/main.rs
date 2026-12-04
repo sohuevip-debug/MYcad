@@ -663,13 +663,7 @@ impl MyCadApp {
 
     fn rebuild_gpu_scene(&mut self, rect: Rect) {
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
-        let radius = self
-            .model_bounds()
-            .map(|(min, max)| (max - min).length() * 0.5)
-            .unwrap_or(100.0)
-            .max(1.0);
         self.update_camera_uniform(aspect);
-        let _radius = radius;
 
         let mut triangles = Vec::<GpuVertex>::new();
         let mut lines = Vec::<GpuVertex>::new();
@@ -772,8 +766,8 @@ impl MyCadApp {
                     let a = DVec3::new(self.camera.target.x - half, y, z);
                     let b = DVec3::new(self.camera.target.x + half, y, z);
                     if let (Some(a), Some(b)) = (
-                        Self::make_vertex(view_projection, a, grid_color),
-                        Self::make_vertex(view_projection, b, grid_color),
+                        Some(Self::make_vertex(a, grid_color)),
+                        Some(Self::make_vertex(b, grid_color)),
                     ) {
                         lines.push(a);
                         lines.push(b);
