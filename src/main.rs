@@ -797,8 +797,8 @@ impl MyCadApp {
                             Some(Self::make_vertex(a, grid_color)),
                             Some(Self::make_vertex(b, grid_color)),
                         ) {
-                            grid_lines.push(a);
-                            grid_lines.push(b);
+                            grid_grid_lines.push(a);
+                            grid_grid_lines.push(b);
                         }
                     }
                 }
@@ -810,8 +810,8 @@ impl MyCadApp {
                         Some(Self::make_vertex(a, grid_color)),
                         Some(Self::make_vertex(b, grid_color)),
                     ) {
-                        lines.push(a);
-                        lines.push(b);
+                        grid_lines.push(a);
+                        grid_lines.push(b);
                     }
                 }
                 let axis_len = half;
@@ -825,8 +825,8 @@ impl MyCadApp {
                         Some(Self::make_vertex(a, color)),
                         Some(Self::make_vertex(b, color)),
                     ) {
-                        lines.push(a);
-                        lines.push(b);
+                        grid_lines.push(a);
+                        grid_lines.push(b);
                     }
                 }
             }
