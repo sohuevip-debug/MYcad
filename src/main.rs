@@ -20,6 +20,35 @@ fn source_document_for_model(model: &ImportedModel, current_file: Option<&PathBu
         .unwrap_or_else(|| "unspecified-document".into())
 }
 
+
+/// Infer only broad member categories from source component names.
+/// Ambiguous names remain Other; this is a hint for review, not authoritative metadata.
+fn member_kind_from_name(name: &str) -> MemberKind {
+    let n = name.to_lowercase();
+    if ["stiffener", "longitudinal", "stringer", "rib", "加强筋", "纵骨", "骨材"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Stiffener;
+    }
+    if ["girder", "longitudinal girder", "纵桁", "桁材"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Girder;
+    }
+    if ["frame", "肋骨", "肋框", "横框"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Frame;
+    }
+    if ["bracket", "kneepad", "肘板", "支架"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Bracket;
+    }
+    if ["profile", "t-bar", "angle bar", "bulb", "型材", "球扁钢"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Profile;
+    }
+    if ["pipe", "管"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Pipe;
+    }
+    if ["plate", "deck", "bulkhead", "shell", "hull", "甲板", "舱壁", "外板", "底板", "板"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Plate;
+    }
+    MemberKind::Other("Unclassified".into())
+}
+
 fn startup_log(message: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("MYcad-startup.log");
@@ -926,7 +955,7 @@ impl MyCadApp {
     }
 
     fn detect_weld_candidates(&mut self) {
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeMap;
 
         // STEP solids and imported mesh primitives may contain several geometry
         // fragments for one source component. Aggregate by stable hierarchy keys
@@ -962,7 +991,7 @@ impl MyCadApp {
                 source_document: document,
                 source_node_key: node_key,
                 display_name: model.hierarchy.last().cloned().unwrap_or_else(|| model.name.clone()),
-                kind: MemberKind::Other("Unclassified".into()),
+                kind: member_kind_from_name(model.hierarchy.last().map(String::as_str).unwrap_or(&model.name)),
                 thickness_mm: None,
                 material: None,
                 bounds_min_mm,
@@ -980,8 +1009,9 @@ impl MyCadApp {
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
                 let mut weld_records = Vec::new();
-                let mut seen_weld_paths = BTreeSet::new();
                 for candidate in &self.weld_candidates {
+                    let Some(member_a) = members.iter().find(|m| m.id == candidate.member_a) else { continue; };
+                    let Some(member_b) = members.iter().find(|m| m.id == candidate.member_b) else { continue; };
                     let find_solids = |id: &MemberId| self.models.iter().enumerate().filter_map(|(index, model)| {
                         let document = source_document_for_model(model, self.current_file.as_ref());
                         let key = if model.hierarchy_keys.is_empty() {
@@ -991,44 +1021,29 @@ impl MyCadApp {
                         for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
                         (format!("member-{hash:016x}") == id.0).then_some(model)
                     }).filter_map(|model| model.solid.as_ref()).collect::<Vec<_>>();
+
                     let solids_a = find_solids(&candidate.member_a);
                     let solids_b = find_solids(&candidate.member_b);
-                    for a in &solids_a {
-                        for b in &solids_b {
+                    let mut classified = Vec::new();
+                    for solid_a in &solids_a {
+                        for solid_b in &solids_b {
                             let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
-                                a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
-                            for evidence in report.paths {
-                                if evidence.path_points_mm.len() < 2 { continue; }
-                                let mut signature = format!("{}:{}:", candidate.member_a.0, candidate.member_b.0);
-                                for p in &evidence.path_points_mm {
-                                    signature.push_str(&format!("{:.1},{:.1},{:.1};", p[0], p[1], p[2]));
-                                }
-                                if !seen_weld_paths.insert(signature.clone()) { continue; }
-                                let mut hash = 0xcbf29ce484222325_u64;
-                                for byte in signature.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
-                                let id = format!("weld-{hash:016x}");
-                                let number = format!("W-{:04}", weld_records.len() + 1);
-                                weld_records.push(mycad_ship_weld::WeldRecord {
-                                    id: mycad_ship_weld::WeldId(id),
-                                    weld_number: number,
-                                    member_a: candidate.member_a.clone(),
-                                    member_b: Some(candidate.member_b.clone()),
-                                    joint_type: mycad_ship_weld::JointType::Unknown,
-                                    path: mycad_ship_weld::WeldPath {
-                                        points_mm: evidence.path_points_mm.clone(),
-                                        closed: false,
-                                    },
-                                    size: mycad_ship_weld::WeldSize::Unspecified,
-                                    side: mycad_ship_weld::WeldSide::NotSpecified,
-                                    continuity: mycad_ship_weld::WeldContinuity::Continuous,
-                                    confidence: 0.0,
-                                    detection_method: mycad_ship_weld::DetectionMethod::EdgeIntersection,
-                                    review_status: mycad_ship_weld::ReviewStatus::NeedsReview,
-                                    process: None, position: None, quality_level: None, wps_id: None,
-                                });
-                                geometric_paths.push(evidence);
-                            }
+                                solid_a, solid_b,
+                                mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default(),
+                            );
+                            geometric_paths.extend(report.paths.iter().cloned());
+                            classified.extend(mycad_ship_weld::classify_edge_face_candidates(
+                                member_a, member_b, &report,
+                            ));
                         }
+                    }
+
+                    match mycad_ship_weld::records_from_classified_candidates(member_a, member_b, &classified) {
+                        Ok(records) => weld_records.extend(records),
+                        Err(error) => self.log(format!(
+                            "焊缝候选路径转换失败（{} ↔ {}）：{error:?}",
+                            member_a.display_name, member_b.display_name,
+                        )),
                     }
                 }
                 self.weld_path_evidence = geometric_paths;
