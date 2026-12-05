@@ -7,7 +7,8 @@ pub enum ProjectValidationCode {
     UnsupportedSchemaVersion, UnsupportedUnits, EmptyMemberId, DuplicateMemberId,
     EmptyMemberSource, DuplicateMemberSource, InvalidMemberBounds, InvalidMemberThickness,
     EmptyWeldId, DuplicateWeldId, DuplicateWeldNumber, MissingMemberReference,
-    SelfReferencingWeld, InvalidWeldRecord,
+    SelfReferencingWeld, InvalidWeldRecord, AcceptedWeldHasUnknownJointType,
+    AcceptedWeldHasUnspecifiedSize,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectValidationIssue {
@@ -75,6 +76,18 @@ pub fn validate_project(project: &WeldProject) -> Vec<ProjectValidationIssue> {
         if let Err(e) = w.validate() {
             push(&mut issues, ProjectValidationCode::InvalidWeldRecord, &loc, format!("invalid weld record: {e}"));
         }
+        // Pending candidates may legitimately remain unclassified. Once a weld is
+        // accepted for production, its joint type and weld size must be explicit.
+        if w.review_status == ReviewStatus::Accepted {
+            if w.joint_type == crate::JointType::Unknown {
+                push(&mut issues, ProjectValidationCode::AcceptedWeldHasUnknownJointType, &loc,
+                    "accepted production weld must have a classified joint type");
+            }
+            if matches!(w.size, crate::WeldSize::Unspecified) {
+                push(&mut issues, ProjectValidationCode::AcceptedWeldHasUnspecifiedSize, &loc,
+                    "accepted production weld must have an explicit weld size");
+            }
+        }
     }
     issues
 }
@@ -125,6 +138,21 @@ mod tests {
         assert!(codes.contains(&ProjectValidationCode::DuplicateMemberSource));
         assert!(codes.contains(&ProjectValidationCode::DuplicateWeldId));
         assert!(codes.contains(&ProjectValidationCode::DuplicateWeldNumber));
+    }
+    #[test] fn accepted_weld_requires_classified_joint_and_explicit_size() {
+        let mut p = project();
+        p.welds[0].joint_type = crate::JointType::Unknown;
+        p.welds[0].size = crate::WeldSize::Unspecified;
+        let codes: BTreeSet<_> = validate_project(&p).into_iter().map(|i| i.code).collect();
+        assert!(codes.contains(&ProjectValidationCode::AcceptedWeldHasUnknownJointType));
+        assert!(codes.contains(&ProjectValidationCode::AcceptedWeldHasUnspecifiedSize));
+        assert!(accepted_production_welds(&p).is_err());
+
+        // An unreviewed candidate may remain unknown while recognition evidence
+        // is still being collected; it must not block project persistence.
+        p.welds[0].review_status = ReviewStatus::Pending;
+        assert!(validate_project(&p).is_empty());
+        assert!(accepted_production_welds(&p).unwrap().is_empty());
     }
     #[test] fn missing_refs_self_refs_bounds_and_thickness_are_rejected() {
         let mut p=project(); p.welds[0].member_b=Some(MemberId("missing".into()));
