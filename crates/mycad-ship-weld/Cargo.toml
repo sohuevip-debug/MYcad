@@ -1,0 +1,8 @@
+[package]
+name = "mycad-ship-weld"
+version = "0.1.0"
+edition = "2024"
+description = "Ship production weld data model and validation for MYcad"
+license = "MIT"
+
+[dependencies]
