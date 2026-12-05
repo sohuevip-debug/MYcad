@@ -1091,7 +1091,7 @@ impl MyCadApp {
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
                         ui.label(format!("路径点：{} · 焊脚尺寸：待指定", weld.path.points_mm.len()));
                         ui.horizontal(|ui| {
-                            let review_open = matches!(weld.review_status,
+                            let review_open = matches!(&weld.review_status,
                                 mycad_ship_weld::ReviewStatus::Pending | mycad_ship_weld::ReviewStatus::NeedsReview);
                             if ui.add_enabled(review_open, egui::Button::new("接受")).clicked() {
                                 changed |= weld.transition_review_status(mycad_ship_weld::ReviewStatus::Accepted).is_ok();
