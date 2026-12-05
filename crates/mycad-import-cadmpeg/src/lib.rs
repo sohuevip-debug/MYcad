@@ -122,6 +122,10 @@ fn resolve_external_occurrences(
     let occurrence_by_id: HashMap<&str, &Occurrence> =
         occurrences.iter().map(|occurrence| (occurrence.id.as_str(), occurrence)).collect();
 
+    hierarchy.push(
+        source_path.file_name().and_then(|name| name.to_str()).unwrap_or("CAD 文档").to_string()
+    );
+    hierarchy_keys.push("cadmpeg-document".into());
     for root in definitions.iter().filter(|definition| definition.is_root()) {
         walk_external_occurrences(
             ir, source_path, root, Transform::identity(),
@@ -129,6 +133,8 @@ fn resolve_external_occurrences(
             &definition_by_id, &occurrence_by_id, active_paths, cache, output,
         )?;
     }
+    hierarchy.pop();
+    hierarchy_keys.pop();
     Ok(())
 }
 
