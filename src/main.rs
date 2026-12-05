@@ -157,13 +157,23 @@ fn draw_model_tree_node(
             && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
         let mut visible = all_visible;
         ui.horizontal(|ui| {
+            // Never let an imported source name determine the side-panel's minimum width.
+            ui.set_max_width(340.0);
+            ui.set_min_width(0.0);
             if ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
                 actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
             }
-            egui::CollapsingHeader::new(child.name.clone())
+            let display_name: String = child.name.chars().take(28).collect();
+            let display_name = if child.name.chars().count() > 28 {
+                format!("{display_name}…")
+            } else {
+                display_name
+            };
+            let header = egui::CollapsingHeader::new(display_name)
                 .id_salt(child.identity_path.clone())
                 .default_open(child.identity_path.len() <= 2)
                 .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
+            header.header_response.on_hover_text(&child.name);
         });
     }
     for &index in &node.direct_model_indices {
@@ -1959,6 +1969,9 @@ impl eframe::App for MyCadApp {
             .max_size(340.0)
             .resizable(true)
             .show(ui, |ui| {
+                // Keep the content region bounded even when imported CAD names are enormous.
+                ui.set_max_width(340.0);
+                ui.set_min_width(0.0);
                 ui.heading("模型结构");
                 ui.horizontal(|ui| {
                     if ui.small_button("全部显示").clicked() {
