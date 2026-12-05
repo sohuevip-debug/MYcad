@@ -1,0 +1,67 @@
+//! OCCT B-Rep weld bead generation.
+//! The first production solid builder supports swept fillet beads. The caller
+//! supplies the two joint-leg directions because the correct orientation comes
+//! from the reviewed member contact frame, not from an arbitrary world axis.
+use cadrum::{DVec3, Edge, ProfileOrient, Solid};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, EdgeConstructionFailed, SweepFailed }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FilletFrame {
+    pub leg_a_direction: [f64; 3],
+    pub leg_b_direction: [f64; 3],
+}
+impl FilletFrame {
+    fn directions(self, tangent: DVec3) -> Result<(DVec3,DVec3), WeldSolidError> {
+        let a = DVec3::from_array(self.leg_a_direction);
+        let b = DVec3::from_array(self.leg_b_direction);
+        if !a.is_finite() || !b.is_finite() || a.length_squared() < 1e-12 || b.length_squared() < 1e-12 {
+            return Err(WeldSolidError::InvalidJointFrame);
+        }
+        let a = a.normalize(); let b = b.normalize(); let t = tangent.normalize_or_zero();
+        if t.length_squared() < 1e-12 || a.dot(t).abs() > 1e-5 || b.dot(t).abs() > 1e-5 || a.dot(b).abs() > 1e-5 {
+            return Err(WeldSolidError::InvalidJointFrame);
+        }
+        Ok((a,b))
+    }
+}
+
+/// Build a true OCCT swept triangular-prism B-Rep for a fillet weld path.
+/// Path points are world-space root/centreline points in millimetres.
+/// The bead remains a separate solid and is not fused into either parent member.
+pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: FilletFrame) -> Result<Solid, WeldSolidError> {
+    if !leg_mm.is_finite() || leg_mm <= 0.0 { return Err(WeldSolidError::InvalidLegSize); }
+    if path_points_mm.len() < 2 || path_points_mm.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(WeldSolidError::InvalidPath);
+    }
+    let points: Vec<DVec3> = path_points_mm.iter().map(|p| DVec3::from_array(*p)).collect();
+    let tangent = (points[1]-points[0]).normalize_or_zero();
+    let (a,b) = frame.directions(tangent)?;
+    let root = points[0];
+    let profile_points = [root, root + a*leg_mm, root + b*leg_mm, root];
+    let profile = Edge::polygon(profile_points.iter()).map_err(|_| WeldSolidError::EdgeConstructionFailed)?;
+    let mut spine = Vec::with_capacity(points.len()-1);
+    for pair in points.windows(2) {
+        if pair[0].distance(pair[1]) <= 1e-9 { return Err(WeldSolidError::InvalidPath); }
+        spine.push(Edge::line(pair[0],pair[1]).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
+    }
+    Solid::sweep(profile.iter(), spine.iter(), ProfileOrient::Up(b)).map_err(|_| WeldSolidError::SweepFailed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn rejects_invalid_leg_size() {
+        assert_eq!(build_fillet_weld_solid(&[[0.0,0.0,0.0],[10.0,0.0,0.0]],0.0,
+            FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}).err(),Some(WeldSolidError::InvalidLegSize));
+    }
+    #[test] fn rejects_non_orthogonal_joint_frame() {
+        assert_eq!(build_fillet_weld_solid(&[[0.0,0.0,0.0],[10.0,0.0,0.0]],5.0,
+            FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,1.0,0.0]}).err(),Some(WeldSolidError::InvalidJointFrame));
+    }
+    #[test] fn rejects_degenerate_path() {
+        assert_eq!(build_fillet_weld_solid(&[[0.0,0.0,0.0]],5.0,
+            FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}).err(),Some(WeldSolidError::InvalidPath));
+    }
+}
