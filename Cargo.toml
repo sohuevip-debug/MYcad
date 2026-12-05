@@ -30,6 +30,9 @@ mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
 
+[patch.crates-io]
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "6053c689ac15caf503f8d6e61e1c0abbc90d1f2a" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"
