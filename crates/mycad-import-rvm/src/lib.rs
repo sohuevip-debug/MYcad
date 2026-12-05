@@ -162,7 +162,7 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
     // cycle. Edge incidence alone misses two shells that touch at one vertex.
     let mut vertex_links: std::collections::HashMap<
         VertexKey,
-        std::collections::HashMap<VertexKey, usize>,
+        std::collections::HashMap<VertexKey, HashSet<VertexKey>>,
     > = std::collections::HashMap::new();
     let mut faces = Vec::with_capacity(contours_by_polygon.len());
 
@@ -267,8 +267,10 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
                 if previous == next || previous == ka || next == ka {
                     return Err(format!("RVM FacetGroup 第 {} 个多边形存在退化顶点扇区", polygon_index + 1));
                 }
-                *vertex_links.entry(ka).or_default().entry(previous).or_default() += 1;
-                *vertex_links.entry(ka).or_default().entry(next).or_default() += 1;
+                vertex_links.entry(ka).or_default()
+                    .entry(previous).or_default().insert(next);
+                vertex_links.entry(ka).or_default()
+                    .entry(next).or_default().insert(previous);
             }
             let loop_edges = Edge::polygon(contour.iter())
                 .map_err(|error| format!("RVM FacetGroup 第 {} 个多边形轮廓构造失败：{error}", polygon_index + 1))?;
@@ -288,28 +290,23 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
         }
     }
 
-    for (vertex, neighbors) in &vertex_links {
-        let degree: usize = neighbors.values().sum();
-        if degree != 2 {
+    for (vertex, link) in &vertex_links {
+        if link.values().any(|adjacent| adjacent.len() != 2) {
             return Err(format!(
-                "RVM FacetGroup 顶点 {:?} 的局部邻接度为 {}，不是二流形顶点（要求为 2）",
-                vertex, degree
+                "RVM FacetGroup 顶点 {:?} 的邻接环存在度数不是 2 的节点，不是二流形顶点",
+                vertex
             ));
         }
-        let Some(start) = neighbors.keys().next().copied() else { continue };
+        let Some(start) = link.keys().next().copied() else { continue };
         let mut visited = HashSet::new();
         let mut stack = vec![start];
         while let Some(current) = stack.pop() {
             if !visited.insert(current) { continue; }
-            if let Some(adjacent) = vertex_links.get(vertex) {
-                for neighbor in adjacent.keys() {
-                    if *neighbor != current && !visited.contains(neighbor) {
-                        stack.push(*neighbor);
-                    }
-                }
+            if let Some(adjacent) = link.get(&current) {
+                stack.extend(adjacent.iter().filter(|neighbor| !visited.contains(neighbor)).copied());
             }
         }
-        if visited.len() != neighbors.len() {
+        if visited.len() != link.len() {
             return Err(format!(
                 "RVM FacetGroup 顶点 {:?} 的邻接环分裂为多个分量，存在顶点接触或非流形拓扑",
                 vertex
