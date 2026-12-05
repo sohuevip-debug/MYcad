@@ -192,12 +192,22 @@ fn walk_external_occurrences(
 
     for occurrence_id in &definition.occurrences {
         let Some(occurrence) = occurrence_by_id.get(occurrence_id.as_str()).copied() else {
+            diagnostics.push(format!(
+                "装配定义 {} 引用了不存在的 occurrence {}；该节点未能导入",
+                definition.id.as_str(),
+                occurrence_id.as_str(),
+            ));
             continue;
         };
         if occurrence.suppressed == Some(true) || occurrence.visible == Some(false) {
             continue;
         }
         let Some(child) = definition_by_id.get(occurrence.prototype.as_str()).copied() else {
+            diagnostics.push(format!(
+                "装配实例 {} 的 prototype {} 不存在；该实例几何未能导入",
+                occurrence.id.as_str(),
+                occurrence.prototype.as_str(),
+            ));
             continue;
         };
         let occurrence_transform = occurrence.transform.unwrap_or_else(Transform::identity);
