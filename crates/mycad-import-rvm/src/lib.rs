@@ -412,7 +412,7 @@ mod native_brep_transform_tests {
     }
 
     #[test]
-    fn sheared_snout_and_elliptical_dish_are_not_misrepresented_as_exact() {
+    fn sheared_snout_is_not_misrepresented_as_exact() {
         let sheared = geometry(
             GeometryKind::Snout(rvm_rs::store::geometry::Snout {
                 radius_bottom: 8.0, radius_top: 5.0, height: 25.0,
