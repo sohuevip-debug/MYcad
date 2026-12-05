@@ -183,8 +183,33 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
                 .map_err(|error| format!("RVM SphericalDish OCCT 旋转失败：{error}"))?;
             (solid, std::f64::consts::PI * height * (3.0 * base * base + height * height) / 6.0)
         }
-        GeometryKind::EllipticalDish(_) => {
-            return Err("RVM EllipticalDish 是椭圆母线旋转面；当前 cadrum 路径尚无精确椭圆弧构造器，保留网格，不以球面近似冒充精确 B-Rep".into());
+        GeometryKind::EllipticalDish(value) => {
+            let base = value.base_radius as f64;
+            let height = value.height as f64;
+            if !base.is_finite() || !height.is_finite() || base <= 0.0 || height <= 0.0 {
+                return Err("RVM EllipticalDish 底半径或高度无效，不能构造 B-Rep".into());
+            }
+            // RVM defines the meridian as x=a*sin(theta), z=h*cos(theta).
+            // Choose the ellipse major axis by the larger semi-axis so the
+            // OCCT curve remains an exact trimmed ellipse, never a spline fit.
+            let (normal, major_axis, major, minor, start, end) = if base >= height {
+                (-DVec3::Y, DVec3::X, base, height,
+                    std::f64::consts::FRAC_PI_2, 0.0)
+            } else {
+                (DVec3::Y, DVec3::Z, height, base,
+                    0.0, std::f64::consts::FRAC_PI_2)
+            };
+            let arc_edge = Edge::ellipse_arc(
+                DVec3::ZERO, normal, major_axis, major, minor, start, end,
+            ).map_err(|error| format!("RVM EllipticalDish 精确椭圆弧构造失败：{error}"))?;
+            let pole = DVec3::new(0.0, 0.0, height);
+            let rim = DVec3::new(base, 0.0, 0.0);
+            let base_edge = Edge::line(rim, pole)
+                .map_err(|error| format!("RVM EllipticalDish 底边构造失败：{error}"))?;
+            let profile = [arc_edge, base_edge];
+            let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, std::f64::consts::TAU)
+                .map_err(|error| format!("RVM EllipticalDish OCCT 旋转失败：{error}"))?;
+            (solid, 2.0 * std::f64::consts::PI * base * base * height / 3.0)
         }
         GeometryKind::FacetGroup(_) => {
             return Err("RVM FacetGroup 是多边形片组；尚未完成闭合流形检查和 OCCT Sewing，保留网格，不冒充精确 B-Rep".into());
