@@ -970,15 +970,15 @@ impl MyCadApp {
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
                 for candidate in &self.weld_candidates {
-                    let find_solid = |id: &MemberId| self.models.iter().find(|model| {
+                    let find_solid = |id: &MemberId| self.models.iter().enumerate().find(|(index, model)| {
                         let document = model.hierarchy.first().cloned().unwrap_or_default();
                         let key = if model.hierarchy_keys.is_empty() {
-                            format!("{document}/unkeyed-primitive:{}:{}", model.name, model.name)
+                            format!("{document}/unkeyed-primitive:{index}:{}", model.name)
                         } else { format!("{document}/{}", model.hierarchy_keys.join("/")) };
                         let mut hash = 0xcbf29ce484222325_u64;
                         for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
                         format!("member-{hash:016x}") == id.0
-                    }).and_then(|model| model.solid.as_ref());
+                    }).and_then(|(_, model)| model.solid.as_ref());
                     if let (Some(a), Some(b)) = (find_solid(&candidate.member_a), find_solid(&candidate.member_b)) {
                         let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
                             a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
@@ -987,8 +987,8 @@ impl MyCadApp {
                 }
                 self.weld_path_evidence = geometric_paths;
                 let message = format!(
-                    "焊接接头初筛完成：{} 个构件，{} 组空间候选；全部候选仍需面/边几何复核",
-                    members.len(), count
+                    "焊接接头初筛完成：{} 个构件，{} 组空间候选，{} 条 OCCT 边-面路径；路径仍需人工审核",
+                    members.len(), count, self.weld_path_evidence.len()
                 );
                 self.status = message.clone();
                 self.log(message);
