@@ -28,7 +28,7 @@ on:
 
 concurrency:
   group: ship-weld-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   check:
