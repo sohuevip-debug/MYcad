@@ -5,7 +5,7 @@ use cadmpeg_ir::{
     codec::{Codec, DecodeOptions},
     document::CadIr,
     math::Vector3,
-    products::{Occurrence, ProductDefinition},
+    products::{Occurrence, ProductDefinition, Storage},
     topology::{Body, Color as IrColor},
     transform::Transform,
 };
@@ -16,7 +16,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     io::Cursor,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const TESSELLATION_OPTIONS: Options = Options {
@@ -27,6 +27,24 @@ const TESSELLATION_OPTIONS: Options = Options {
 };
 
 pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
+    import_recursive(path, &mut HashSet::new(), &mut HashMap::new())
+}
+
+fn import_recursive(
+    path: &Path,
+    active_paths: &mut HashSet<PathBuf>,
+    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
+) -> Result<Vec<ImportedModel>, String> {
+    let canonical_path = fs::canonicalize(path)
+        .map_err(|error| format!("CAD 文件路径无法解析：{}：{error}", path.display()))?;
+    if let Some(cached) = cache.get(&canonical_path) {
+        return Ok(cached.clone());
+    }
+    if !active_paths.insert(canonical_path.clone()) {
+        return Err(format!("CAD 装配外部引用存在循环：{}", canonical_path.display()));
+    }
+    let result = (|| {
+    let path = canonical_path.as_path();
     let extension = path.extension().and_then(|value| value.to_str())
         .unwrap_or_default().to_ascii_lowercase();
     let bytes = fs::read(path).map_err(|error| format!("读取 CAD 文件失败：{error}"))?;
@@ -40,7 +58,20 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
         _ => return Err(format!("不支持的 cadmpeg 文件扩展名：.{extension}")),
     };
     let (ir, report, _fidelity) = decoded.into_parts();
-    if ir.geometry.bodies.is_empty() || ir.geometry.faces.is_empty() {
+    let document_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("CAD 文档");
+    let mut models = convert_document(&ir, document_name)?;
+    let local_mesh_count = models.len();
+    resolve_external_occurrences(
+        &ir,
+        path,
+        &mut HashSet::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+        active_paths,
+        cache,
+        &mut models,
+    )?;
+    if models.is_empty() {
         let details = report.losses.iter()
             .take(8)
             .map(|loss| loss.message.as_str())
@@ -49,32 +80,167 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
         let assembly = ir.model.occurrences.len();
         let base = if extension == "iam" || extension == "sldasm" {
             format!(
-                "已识别装配文档：{} 个产品定义、{} 个装配实例，但当前文件没有可直接显示的本地 B-rep 几何。cadmpeg 对外部零件引用只保留引用关系，MYcad 尚未实现按引用路径解析并装配外部零件。",
+                "已识别装配文档：{} 个产品定义、{} 个装配实例，但没有解析出可显示的本地或外部零件几何。",
                 ir.model.product_definitions.len(),
                 assembly,
             )
         } else {
             "cadmpeg 已识别文件，但没有输出可三角化的 B-rep 面。".into()
         };
-        return Err(if details.is_empty() {
-            base
-        } else {
-            format!("{base} 解码诊断：{details}")
-        });
-    }
-
-    let models = convert_document(&ir, path.file_name().and_then(|name| name.to_str()).unwrap_or("CAD 文档"))?;
-    if models.is_empty() {
-        return Err("cadmpeg 已完成解码，但没有生成可显示的实体网格。".into());
+        return Err(if details.is_empty() { base } else { format!("{base} 解码诊断：{details}") });
     }
     eprintln!(
-        "MYcad cadmpeg import: .{extension}, {} bodies, {} faces, {} display meshes, {:.2}s",
+        "MYcad cadmpeg import: .{extension}, {} bodies, {} faces, {} local meshes, {} total meshes, {:.2}s",
         ir.geometry.bodies.len(),
         ir.geometry.faces.len(),
+        local_mesh_count,
         models.len(),
         started.elapsed().as_secs_f32(),
     );
     Ok(models)
+    })();
+    active_paths.remove(&canonical_path);
+    let models = result?;
+    cache.insert(canonical_path, models.clone());
+    Ok(models)
+}
+
+fn resolve_external_occurrences(
+    ir: &CadIr,
+    source_path: &Path,
+    visited_definitions: &mut HashSet<String>,
+    hierarchy: &mut Vec<String>,
+    hierarchy_keys: &mut Vec<String>,
+    active_paths: &mut HashSet<PathBuf>,
+    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
+    output: &mut Vec<ImportedModel>,
+) -> Result<(), String> {
+    let definitions = &ir.model.product_definitions;
+    let occurrences = &ir.model.occurrences;
+    let definition_by_id: HashMap<&str, &ProductDefinition> =
+        definitions.iter().map(|definition| (definition.id.as_str(), definition)).collect();
+    let occurrence_by_id: HashMap<&str, &Occurrence> =
+        occurrences.iter().map(|occurrence| (occurrence.id.as_str(), occurrence)).collect();
+
+    for root in definitions.iter().filter(|definition| definition.is_root()) {
+        walk_external_occurrences(
+            ir, source_path, root, Transform::identity(),
+            visited_definitions, hierarchy, hierarchy_keys,
+            &definition_by_id, &occurrence_by_id, active_paths, cache, output,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_external_occurrences(
+    ir: &CadIr,
+    source_path: &Path,
+    definition: &ProductDefinition,
+    parent_transform: Transform,
+    visited_definitions: &mut HashSet<String>,
+    hierarchy: &mut Vec<String>,
+    hierarchy_keys: &mut Vec<String>,
+    definition_by_id: &HashMap<&str, &ProductDefinition>,
+    occurrence_by_id: &HashMap<&str, &Occurrence>,
+    active_paths: &mut HashSet<PathBuf>,
+    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
+    output: &mut Vec<ImportedModel>,
+) -> Result<(), String> {
+    let definition_key = definition.id.as_str().to_string();
+    if !visited_definitions.insert(definition_key.clone()) {
+        return Err(format!("CAD 装配定义存在循环引用：{definition_key}"));
+    }
+
+    for occurrence_id in &definition.occurrences {
+        let Some(occurrence) = occurrence_by_id.get(occurrence_id.as_str()).copied() else {
+            continue;
+        };
+        if occurrence.suppressed == Some(true) || occurrence.visible == Some(false) {
+            continue;
+        }
+        let Some(child) = definition_by_id.get(occurrence.prototype.as_str()).copied() else {
+            continue;
+        };
+        let occurrence_transform = occurrence.transform.unwrap_or_else(Transform::identity);
+        let composed = parent_transform.compose(occurrence_transform)
+            .map_err(|error| format!("外部零件实例变换合成失败：{error}"))?;
+        let name = occurrence.name.clone()
+            .or_else(|| child.label.clone())
+            .or_else(|| child.source_name.clone())
+            .or_else(|| child.title.clone())
+            .unwrap_or_else(|| child.id.as_str().to_string());
+        hierarchy.push(name);
+        hierarchy_keys.push(format!("occurrence:{}", occurrence.id.as_str()));
+
+        match &child.storage {
+            Storage::External(document) => {
+                let reference = document.path.as_ref().ok_or_else(|| {
+                    format!("外部 CAD 零件 {} 没有可用路径", child.id.as_str())
+                })?;
+                let referenced_path = PathBuf::from(reference.as_str());
+                let resolved_path = if referenced_path.is_absolute() {
+                    referenced_path
+                } else {
+                    source_path.parent().unwrap_or_else(|| Path::new(".")).join(referenced_path)
+                };
+                let mut child_models = import_recursive(&resolved_path, active_paths, cache)
+                    .map_err(|error| format!("解析外部组件 {} 失败：{error}", resolved_path.display()))?;
+                for model in &mut child_models {
+                    place_imported_model(model, composed)?;
+                    let mut full_hierarchy = hierarchy.clone();
+                    full_hierarchy.extend(model.hierarchy.iter().skip(1).cloned());
+                    model.hierarchy = full_hierarchy;
+                    let mut full_keys = hierarchy_keys.clone();
+                    full_keys.extend(model.hierarchy_keys.iter().skip(1).cloned());
+                    model.hierarchy_keys = full_keys;
+                }
+                output.extend(child_models);
+            }
+            _ => {
+                walk_external_occurrences(
+                    ir, source_path, child, composed, visited_definitions,
+                    hierarchy, hierarchy_keys, definition_by_id, occurrence_by_id,
+                    active_paths, cache, output,
+                )?;
+            }
+        }
+
+        hierarchy.pop();
+        hierarchy_keys.pop();
+    }
+    visited_definitions.remove(&definition_key);
+    Ok(())
+}
+
+fn place_imported_model(model: &mut ImportedModel, transform: Transform) -> Result<(), String> {
+    let rows = transform.affine_rows();
+    let orientation = transform.orientation().unwrap_or(1.0);
+    for point in &mut model.mesh.vertices {
+        let placed = transform_point(rows, [point.x, point.y, point.z]);
+        *point = DVec3::new(placed[0], placed[1], placed[2]);
+    }
+    for normal in &mut model.mesh.normals {
+        let placed = transform_normal(transform, [normal.x, normal.y, normal.z]);
+        *normal = DVec3::new(placed[0], placed[1], placed[2]);
+    }
+    for point in &mut model.mesh.edges {
+        if !point.is_nan() {
+            let placed = transform_point(rows, [point.x, point.y, point.z]);
+            *point = DVec3::new(placed[0], placed[1], placed[2]);
+        }
+    }
+    if orientation < 0.0 {
+        for triangle in model.mesh.indices.chunks_exact_mut(3) {
+            triangle.swap(0, 2);
+        }
+    }
+    let (min, max) = model.mesh.vertices.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(min, max), point| (min.min(*point), max.max(*point)),
+    );
+    model.bounds = [min, max];
+    Ok(())
 }
 
 fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel>, String> {
