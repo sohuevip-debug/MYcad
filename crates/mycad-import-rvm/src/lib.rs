@@ -155,7 +155,15 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
     // representational precision while remaining scale-relative.
     let tolerance = (diagonal * 1.0e-7).max(1.0e-6);
 
-    let mut edge_uses: std::collections::HashMap<((i64, i64, i64), (i64, i64, i64)), (usize, i32)> = std::collections::HashMap::new();
+    type VertexKey = (i64, i64, i64);
+    type EdgeKey = (VertexKey, VertexKey);
+    let mut edge_uses: std::collections::HashMap<EdgeKey, (usize, i32)> = std::collections::HashMap::new();
+    // The link of every vertex in a closed 2-manifold must be one connected
+    // cycle. Edge incidence alone misses two shells that touch at one vertex.
+    let mut vertex_links: std::collections::HashMap<
+        VertexKey,
+        std::collections::HashMap<VertexKey, usize>,
+    > = std::collections::HashMap::new();
     let mut faces = Vec::with_capacity(contours_by_polygon.len());
 
     for (polygon_index, contours) in contours_by_polygon.iter().enumerate() {
@@ -253,6 +261,14 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
                 let entry = edge_uses.entry(key).or_insert((0, 0));
                 entry.0 += 1;
                 entry.1 += direction;
+
+                let previous = facet_point_key(contour[(i + contour.len() - 1) % contour.len()], minimum, tolerance);
+                let next = facet_point_key(contour[(i + 1) % contour.len()], minimum, tolerance);
+                if previous == next || previous == ka || next == ka {
+                    return Err(format!("RVM FacetGroup 第 {} 个多边形存在退化顶点扇区", polygon_index + 1));
+                }
+                *vertex_links.entry(ka).or_default().entry(previous).or_default() += 1;
+                *vertex_links.entry(ka).or_default().entry(next).or_default() += 1;
             }
             let loop_edges = Edge::polygon(contour.iter())
                 .map_err(|error| format!("RVM FacetGroup 第 {} 个多边形轮廓构造失败：{error}", polygon_index + 1))?;
@@ -268,6 +284,35 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
             return Err(format!(
                 "RVM FacetGroup 不是闭合且定向一致的二流形：边 {:?} 出现 {} 次，方向和为 {}（要求恰好两次且方向相反）",
                 edge, count, direction
+            ));
+        }
+    }
+
+    for (vertex, neighbors) in &vertex_links {
+        let degree: usize = neighbors.values().sum();
+        if degree != 2 {
+            return Err(format!(
+                "RVM FacetGroup 顶点 {:?} 的局部邻接度为 {}，不是二流形顶点（要求为 2）",
+                vertex, degree
+            ));
+        }
+        let Some(start) = neighbors.keys().next().copied() else { continue };
+        let mut visited = HashSet::new();
+        let mut stack = vec![start];
+        while let Some(current) = stack.pop() {
+            if !visited.insert(current) { continue; }
+            if let Some(adjacent) = vertex_links.get(vertex) {
+                for neighbor in adjacent.keys() {
+                    if *neighbor != current && !visited.contains(neighbor) {
+                        stack.push(*neighbor);
+                    }
+                }
+            }
+        }
+        if visited.len() != neighbors.len() {
+            return Err(format!(
+                "RVM FacetGroup 顶点 {:?} 的邻接环分裂为多个分量，存在顶点接触或非流形拓扑",
+                vertex
             ));
         }
     }
@@ -788,6 +833,76 @@ mod native_brep_transform_tests {
         let error = build_native_brep(&model)
             .expect_err("hole winding must match the face-normal convention");
         assert!(error.contains("孔洞轮廓") && error.contains("顺时针"), "{error}");
+    }
+
+    fn append_translated_facets(
+        target: &mut rvm_rs::store::geometry::FacetGroup,
+        source: &rvm_rs::store::geometry::FacetGroup,
+        offset: [f32; 3],
+    ) {
+        for polygon in &source.polygons {
+            let mut polygon = polygon.clone();
+            for contour in &mut polygon.contours {
+                for vertex in &mut contour.vertices {
+                    vertex.x += offset[0];
+                    vertex.y += offset[1];
+                    vertex.z += offset[2];
+                }
+            }
+            target.polygons.push(polygon);
+        }
+    }
+
+    #[test]
+    fn disconnected_facet_group_shells_are_rejected() {
+        let mut group = cube_facet_group();
+        append_translated_facets(&mut group, &cube_facet_group(), [10.0, 0.0, 0.0]);
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("disconnected shells must not be collapsed into one solid");
+        assert!(
+            error.contains("不是闭合且定向一致") || error.contains("多个 shell") || error.contains("more than one shell"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn vertex_touching_shells_are_rejected_as_non_manifold() {
+        let mut group = cube_facet_group();
+        // The second cube touches the first at exactly one corner, without
+        // sharing an edge. Every edge still has two uses; the vertex link
+        // check must detect the two disconnected local fans.
+        append_translated_facets(&mut group, &cube_facet_group(), [2.0, 3.0, 4.0]);
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("two shells touching at a vertex are not a 2-manifold");
+        assert!(
+            error.contains("邻接环分裂") || error.contains("多个 shell") || error.contains("二流形顶点"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn duplicate_facet_is_rejected_by_edge_incidence() {
+        let mut group = cube_facet_group();
+        group.polygons.push(group.polygons[0].clone());
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("duplicate faces must not be sewn into a solid");
+        assert!(error.contains("边") && error.contains("出现"), "{error}");
+    }
+
+    #[test]
+    fn t_junction_facet_group_is_rejected() {
+        let mut group = cube_facet_group();
+        group.polygons[0].contours[0].vertices.insert(
+            1,
+            Vec3::new(0.0, 1.5, 0.0),
+        );
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("unsplit adjacent edge must reveal a T-junction");
+        assert!(error.contains("边") && error.contains("出现"), "{error}");
     }
 
     #[test]
