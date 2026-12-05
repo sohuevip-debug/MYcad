@@ -27,10 +27,6 @@ concurrency:
 jobs:
   check:
     runs-on: windows-latest
-    # Force a clean OCCT source build. The shared target cache may contain
-    # an incomplete/prebuilt OCCT tree; cadrum otherwise accepts it as a hit.
-    env:
-      OCCT_ROOT: ${{ runner.temp }}\\mycad-ship-weld-occt
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -40,8 +36,14 @@ jobs:
         with:
           key: ship-weld-windows
       - name: Check weld crate
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo check -p mycad-ship-weld
       - name: Test weld crate
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo test -p mycad-ship-weld
       - name: Check MYcad integration
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo check -p mycad
