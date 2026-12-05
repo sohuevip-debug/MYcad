@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use cadrum::{Color, DVec3, Mesh, Solid};
+use cadrum::{Color, DVec3, Edge, Mesh, Solid};
 use glam::{Affine3A, Vec3};
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
@@ -47,16 +47,150 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
             (Solid::sphere(value.radius as f64),
              (4.0 / 3.0) * std::f64::consts::PI * (value.radius as f64).powi(3))
         }
+        GeometryKind::Pyramid(value) => {
+            let [bx, by] = value.bottom;
+            let [tx, ty] = value.top;
+            let [ox, oy] = value.offset;
+            let h = value.height;
+            if ![bx, by, tx, ty, ox, oy, h].iter().all(|v| v.is_finite())
+                || bx <= 0.0 || by <= 0.0 || tx <= 0.0 || ty <= 0.0 || h <= 0.0 {
+                return Err("RVM Pyramid 截面尺寸或高度无效，不能构造 B-Rep".into());
+            }
+            // rvm-rs converts the builder's Y axis into the RVM Z axis:
+            // both rectangular sections therefore lie in XY, at +/- height/2.
+            let bottom_points = [
+                DVec3::new(-(bx as f64) * 0.5, -(by as f64) * 0.5, -(h as f64) * 0.5),
+                DVec3::new((bx as f64) * 0.5, -(by as f64) * 0.5, -(h as f64) * 0.5),
+                DVec3::new((bx as f64) * 0.5, (by as f64) * 0.5, -(h as f64) * 0.5),
+                DVec3::new(-(bx as f64) * 0.5, (by as f64) * 0.5, -(h as f64) * 0.5),
+            ];
+            let top_points = [
+                DVec3::new(ox as f64 - (tx as f64) * 0.5, oy as f64 - (ty as f64) * 0.5, (h as f64) * 0.5),
+                DVec3::new(ox as f64 + (tx as f64) * 0.5, oy as f64 - (ty as f64) * 0.5, (h as f64) * 0.5),
+                DVec3::new(ox as f64 + (tx as f64) * 0.5, oy as f64 + (ty as f64) * 0.5, (h as f64) * 0.5),
+                DVec3::new(ox as f64 - (tx as f64) * 0.5, oy as f64 + (ty as f64) * 0.5, (h as f64) * 0.5),
+            ];
+            let bottom = Edge::polygon(&bottom_points)
+                .map_err(|error| format!("RVM Pyramid 底截面构造失败：{error}"))?;
+            let top = Edge::polygon(&top_points)
+                .map_err(|error| format!("RVM Pyramid 顶截面构造失败：{error}"))?;
+            let solid = Solid::loft(&[bottom, top], true)
+                .map_err(|error| format!("RVM Pyramid OCCT 放样失败：{error}"))?;
+            let a0 = (bx as f64) * (by as f64);
+            let a1 = (tx as f64) * (ty as f64);
+            (solid, (h as f64) / 3.0 * (a0 + a1 + (a0 * a1).sqrt()))
+        }
+        GeometryKind::Snout(value) => {
+            let values = [
+                value.radius_bottom, value.radius_top, value.height,
+                value.offset_x, value.offset_y,
+                value.bottom_shear_x, value.bottom_shear_y,
+                value.top_shear_x, value.top_shear_y,
+            ];
+            if !values.iter().all(|v| v.is_finite())
+                || value.radius_bottom <= 0.0 || value.radius_top <= 0.0 || value.height <= 0.0 {
+                return Err("RVM Snout 半径、高度或偏移参数无效，不能构造 B-Rep".into());
+            }
+            // Only parallel end planes are supported by this circular-section loft.
+            // A sheared cap needs a phase-locked oblique section and is kept mesh-only.
+            let shear_eps = 1.0e-6;
+            if value.bottom_shear_x.abs() > shear_eps || value.bottom_shear_y.abs() > shear_eps
+                || value.top_shear_x.abs() > shear_eps || value.top_shear_y.abs() > shear_eps {
+                return Err("RVM Snout 含端面剪切角；当前放样路径尚不能保证截面相位与剪切平面精确对应，保留网格".into());
+            }
+            let bottom = [Edge::circle(value.radius_bottom as f64, DVec3::Z)
+                .map_err(|error| format!("RVM Snout 底圆构造失败：{error}"))?
+                .translate(DVec3::new(
+                    -(value.offset_x as f64) * 0.5,
+                    -(value.offset_y as f64) * 0.5,
+                    -(value.height as f64) * 0.5,
+                ))];
+            let top = [Edge::circle(value.radius_top as f64, DVec3::Z)
+                .map_err(|error| format!("RVM Snout 顶圆构造失败：{error}"))?
+                .translate(DVec3::new(
+                    (value.offset_x as f64) * 0.5,
+                    (value.offset_y as f64) * 0.5,
+                    (value.height as f64) * 0.5,
+                ))];
+            let solid = Solid::loft(&[bottom, top], true)
+                .map_err(|error| format!("RVM Snout OCCT 放样失败：{error}"))?;
+            let rb = value.radius_bottom as f64;
+            let rt = value.radius_top as f64;
+            let h = value.height as f64;
+            (solid, std::f64::consts::PI * h / 3.0 * (rb * rb + rb * rt + rt * rt))
+        }
+        GeometryKind::CircularTorus(value) => {
+            let major = value.offset as f64;
+            let minor = value.radius as f64;
+            let angle = value.angle as f64;
+            if ![major, minor, angle].iter().all(|v| v.is_finite())
+                || major <= minor || minor <= 0.0 || angle <= 0.0
+                || angle > std::f64::consts::TAU + 1.0e-6 {
+                return Err("RVM CircularTorus 半径关系或扫掠角无效/自交，不能构造精确 B-Rep".into());
+            }
+            let profile = [Edge::circle(minor, DVec3::Y)
+                .map_err(|error| format!("RVM CircularTorus 截面构造失败：{error}"))?
+                .translate(DVec3::X * major)];
+            let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, angle)
+                .map_err(|error| format!("RVM CircularTorus OCCT 旋转失败：{error}"))?;
+            (solid, std::f64::consts::PI * minor * minor * major * angle)
+        }
+        GeometryKind::RectangularTorus(value) => {
+            let inner = value.inner_radius as f64;
+            let outer = value.outer_radius as f64;
+            let height = value.height as f64;
+            let angle = value.angle as f64;
+            if ![inner, outer, height, angle].iter().all(|v| v.is_finite())
+                || inner <= 0.0 || outer <= inner || height <= 0.0 || angle <= 0.0
+                || angle > std::f64::consts::TAU + 1.0e-6 {
+                return Err("RVM RectangularTorus 截面尺寸或扫掠角无效，不能构造 B-Rep".into());
+            }
+            let points = [
+                DVec3::new(inner, 0.0, -height * 0.5),
+                DVec3::new(outer, 0.0, -height * 0.5),
+                DVec3::new(outer, 0.0, height * 0.5),
+                DVec3::new(inner, 0.0, height * 0.5),
+            ];
+            let profile = Edge::polygon(&points)
+                .map_err(|error| format!("RVM RectangularTorus 截面构造失败：{error}"))?;
+            let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, angle)
+                .map_err(|error| format!("RVM RectangularTorus OCCT 旋转失败：{error}"))?;
+            (solid, (outer * outer - inner * inner) * height * angle * 0.5)
+        }
+        GeometryKind::SphericalDish(value) => {
+            let base = value.base_radius as f64;
+            let height = value.height as f64;
+            if !base.is_finite() || !height.is_finite() || base <= 0.0 || height <= 0.0 {
+                return Err("RVM SphericalDish 底半径或高度无效，不能构造 B-Rep".into());
+            }
+            let radius = (base * base + height * height) / (2.0 * height);
+            let ratio = (base / radius).clamp(-1.0, 1.0);
+            let mut arc = ratio.asin();
+            if base < height { arc = std::f64::consts::PI - arc; }
+            let start = DVec3::new(0.0, 0.0, height);
+            let mid_angle = arc * 0.5;
+            let mid = DVec3::new(
+                radius * mid_angle.sin(), 0.0,
+                height - radius + radius * mid_angle.cos(),
+            );
+            let end = DVec3::new(base, 0.0, 0.0);
+            let arc_edge = Edge::arc_3pts(start, mid, end)
+                .map_err(|error| format!("RVM SphericalDish 球面弧构造失败：{error}"))?;
+            let base_edge = Edge::line(end, start)
+                .map_err(|error| format!("RVM SphericalDish 底边构造失败：{error}"))?;
+            let profile = [arc_edge, base_edge];
+            let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, std::f64::consts::TAU)
+                .map_err(|error| format!("RVM SphericalDish OCCT 旋转失败：{error}"))?;
+            (solid, std::f64::consts::PI * height * (3.0 * base * base + height * height) / 6.0)
+        }
+        GeometryKind::EllipticalDish(_) => {
+            return Err("RVM EllipticalDish 是椭圆母线旋转面；当前 cadrum 路径尚无精确椭圆弧构造器，保留网格，不以球面近似冒充精确 B-Rep".into());
+        }
         GeometryKind::FacetGroup(_) => {
             return Err("RVM FacetGroup 是多边形片组；尚未完成闭合流形检查和 OCCT Sewing，保留网格，不冒充精确 B-Rep".into());
         }
         GeometryKind::Line(_) => {
             return Err("RVM Line 是线性/杆件几何，不作为封闭实体参与精确焊缝识别".into());
-        }
-        GeometryKind::Pyramid(_) | GeometryKind::RectangularTorus(_)
-        | GeometryKind::CircularTorus(_) | GeometryKind::EllipticalDish(_)
-        | GeometryKind::SphericalDish(_) | GeometryKind::Snout(_) => {
-            return Err("该 RVM 原生解析几何类型尚未接入 OCCT 构造器；当前保留原始网格并标记为非精确".into());
         }
     };
 
@@ -190,6 +324,76 @@ mod native_brep_transform_tests {
             assert_eq!(solids.len(), 1);
             assert!((solids[0].volume() - expected_volume).abs() <= expected_volume.max(1.0) * 1.0e-6);
         }
+    }
+
+    #[test]
+    fn pyramid_snout_tori_and_spherical_dish_roundtrip_as_exact_breps() {
+        let cases = [
+            (
+                GeometryKind::Pyramid(rvm_rs::store::geometry::Pyramid {
+                    bottom: [20.0, 30.0], top: [10.0, 15.0],
+                    offset: [2.0, -3.0], height: 40.0,
+                }),
+                40.0 / 3.0 * (600.0 + 150.0 + (600.0_f64 * 150.0).sqrt()),
+            ),
+            (
+                GeometryKind::Snout(rvm_rs::store::geometry::Snout {
+                    radius_bottom: 8.0, radius_top: 5.0, height: 25.0,
+                    offset_x: 4.0, offset_y: 2.0,
+                    bottom_shear_x: 0.0, bottom_shear_y: 0.0,
+                    top_shear_x: 0.0, top_shear_y: 0.0,
+                }),
+                std::f64::consts::PI * 25.0 / 3.0 * (64.0 + 40.0 + 25.0),
+            ),
+            (
+                GeometryKind::CircularTorus(rvm_rs::store::geometry::CircularTorus {
+                    offset: 20.0, radius: 4.0, angle: std::f32::consts::TAU,
+                }),
+                std::f64::consts::PI * 16.0 * 20.0 * std::f64::consts::TAU,
+            ),
+            (
+                GeometryKind::RectangularTorus(rvm_rs::store::geometry::RectangularTorus {
+                    inner_radius: 15.0, outer_radius: 25.0, height: 8.0,
+                    angle: std::f32::consts::TAU,
+                }),
+                (625.0 - 225.0) * 8.0 * std::f64::consts::TAU * 0.5,
+            ),
+            (
+                GeometryKind::SphericalDish(rvm_rs::store::geometry::SphericalDish {
+                    base_radius: 12.0, height: 5.0,
+                }),
+                std::f64::consts::PI * 5.0 * (3.0 * 144.0 + 25.0) / 6.0,
+            ),
+        ];
+        for (kind, expected_volume) in cases {
+            let model = geometry(kind, Affine3A::IDENTITY);
+            let bytes = build_native_brep(&model).expect("native B-Rep construction").expect("supported analytic geometry");
+            let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice())).expect("B-Rep roundtrip");
+            assert_eq!(solids.len(), 1);
+            assert!((solids[0].volume() - expected_volume).abs() <= expected_volume.max(1.0) * 1.0e-5);
+        }
+    }
+
+    #[test]
+    fn sheared_snout_and_elliptical_dish_are_not_misrepresented_as_exact() {
+        let sheared = geometry(
+            GeometryKind::Snout(rvm_rs::store::geometry::Snout {
+                radius_bottom: 8.0, radius_top: 5.0, height: 25.0,
+                offset_x: 0.0, offset_y: 0.0,
+                bottom_shear_x: 0.1, bottom_shear_y: 0.0,
+                top_shear_x: 0.0, top_shear_y: 0.0,
+            }),
+            Affine3A::IDENTITY,
+        );
+        assert!(build_native_brep(&sheared).expect_err("sheared cap must remain mesh-only").contains("剪切角"));
+
+        let elliptical = geometry(
+            GeometryKind::EllipticalDish(rvm_rs::store::geometry::EllipticalDish {
+                base_radius: 12.0, height: 5.0,
+            }),
+            Affine3A::IDENTITY,
+        );
+        assert!(build_native_brep(&elliptical).expect_err("ellipse must not be approximated").contains("椭圆母线"));
     }
 
     #[test]
