@@ -1,0 +1,12 @@
+[package]
+name = "mycad-import-cadmpeg"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "6053c689ac15caf503f8d6e61e1c0abbc90d1f2a" }
+cadmpeg-ir = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "76023ceeb78ebe7b3627f73db0fc9a766df5b6d3" }
+cadmpeg-codec-inventor = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "76023ceeb78ebe7b3627f73db0fc9a766df5b6d3" }
+cadmpeg-codec-sldprt = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "76023ceeb78ebe7b3627f73db0fc9a766df5b6d3" }
+cadmpeg-tessellate = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "76023ceeb78ebe7b3627f73db0fc9a766df5b6d3" }
+mycad-import-types = { path = "../mycad-import-types" }
