@@ -1005,6 +1005,18 @@ impl MyCadApp {
         ui.heading("焊接接头候选");
         ui.label(format!("候选数量：{}", self.weld_candidates.len()));
         ui.label(format!("OCCT 边-面焊缝路径：{} 条（全部待人工复核）", self.weld_path_evidence.len()));
+        if !self.weld_path_evidence.is_empty() {
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                for (index, path) in self.weld_path_evidence.iter().enumerate() {
+                    ui.collapsing(format!("路径 {} · {:.1} mm · {:.1}°", index + 1, path.path_length_mm, path.dihedral_angle_deg), |ui| {
+                        ui.label(format!("来源构件：{}", if path.source_is_solid_a { "候选 A" } else { "候选 B" }));
+                        ui.label(format!("匹配采样：{} · 平均间距：{:.3} mm", path.matched_samples, path.mean_separation_mm));
+                        ui.label(format!("路径点数：{}", path.path_points_mm.len()));
+                        ui.label("拓扑 ID 仅作本次诊断，不作为持久工程引用");
+                    });
+                }
+            });
+        }
         if self.weld_candidates.is_empty() {
             ui.label("尚无候选。请先打开包含多个构件的装配模型，再执行焊缝识别。");
             return;
