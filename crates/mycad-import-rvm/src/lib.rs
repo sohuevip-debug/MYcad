@@ -5,6 +5,7 @@ use std::{
 };
 
 use cadrum::{Color, DVec3, Edge, Face, Mesh, Solid, Surface, SurfaceKind};
+use glam::DVec2;
 use glam::{Affine3A, Quat, Vec3};
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
@@ -22,6 +23,63 @@ use rvm_rs::{
 fn facet_point_key(point: DVec3, origin: DVec3, tolerance: f64) -> (i64, i64, i64) {
     let relative = (point - origin) / tolerance;
     (relative.x.round() as i64, relative.y.round() as i64, relative.z.round() as i64)
+}
+
+fn cross2(a: DVec2, b: DVec2, c: DVec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn point_on_segment2(point: DVec2, a: DVec2, b: DVec2, eps: f64) -> bool {
+    cross2(a, b, point).abs() <= eps
+        && point.x >= a.x.min(b.x) - eps
+        && point.x <= a.x.max(b.x) + eps
+        && point.y >= a.y.min(b.y) - eps
+        && point.y <= a.y.max(b.y) + eps
+}
+
+fn segments_intersect2(a: DVec2, b: DVec2, c: DVec2, d: DVec2, eps: f64) -> bool {
+    let ab_c = cross2(a, b, c);
+    let ab_d = cross2(a, b, d);
+    let cd_a = cross2(c, d, a);
+    let cd_b = cross2(c, d, b);
+    if ((ab_c > eps && ab_d < -eps) || (ab_c < -eps && ab_d > eps))
+        && ((cd_a > eps && cd_b < -eps) || (cd_a < -eps && cd_b > eps)) {
+        return true;
+    }
+    (ab_c.abs() <= eps && point_on_segment2(c, a, b, eps))
+        || (ab_d.abs() <= eps && point_on_segment2(d, a, b, eps))
+        || (cd_a.abs() <= eps && point_on_segment2(a, c, d, eps))
+        || (cd_b.abs() <= eps && point_on_segment2(b, c, d, eps))
+}
+
+fn contour_self_intersects(points: &[DVec2], eps: f64) -> bool {
+    let n = points.len();
+    for i in 0..n {
+        let i_next = (i + 1) % n;
+        for j in (i + 1)..n {
+            let j_next = (j + 1) % n;
+            // Consecutive edges share an intended vertex; the first and last
+            // edges are consecutive as well.
+            if i == j || i_next == j || j_next == i {
+                continue;
+            }
+            if segments_intersect2(points[i], points[i_next], points[j], points[j_next], eps) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn contours_intersect(a: &[DVec2], b: &[DVec2], eps: f64) -> bool {
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            if segments_intersect2(a[i], a[(i + 1) % a.len()], b[j], b[(j + 1) % b.len()], eps) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Convert an RVM FacetGroup only when its polygon boundaries describe one
@@ -99,6 +157,30 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
             return Err(format!("RVM FacetGroup 第 {} 个多边形无法建立平面局部坐标系", polygon_index + 1));
         }
         axis_x = axis_x.normalize();
+        let axis_y = normal.cross(axis_x).normalize();
+        let projected: Vec<Vec<DVec2>> = contours.iter().map(|contour| {
+            contour.iter().map(|point| {
+                let delta = *point - origin;
+                DVec2::new(delta.dot(axis_x), delta.dot(axis_y))
+            }).collect()
+        }).collect();
+        let area_tolerance = tolerance * tolerance;
+        for (contour_index, contour) in projected.iter().enumerate() {
+            if contour_self_intersects(contour, area_tolerance) {
+                return Err(format!(
+                    "RVM FacetGroup 第 {} 个多边形第 {} 个轮廓存在自交或自接触，拒绝构造 B-Rep",
+                    polygon_index + 1, contour_index + 1
+                ));
+            }
+            for other_index in 0..contour_index {
+                if contours_intersect(contour, &projected[other_index], area_tolerance) {
+                    return Err(format!(
+                        "RVM FacetGroup 第 {} 个多边形的轮廓 {} 与轮廓 {} 相交或接触，拒绝构造 B-Rep",
+                        polygon_index + 1, other_index + 1, contour_index + 1
+                    ));
+                }
+            }
+        }
         let surface = Surface {
             origin,
             axis_z: normal,
@@ -608,6 +690,24 @@ mod native_brep_transform_tests {
         let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
         let error = build_native_brep(&model).expect_err("same-direction shared edges are invalid");
         assert!(error.contains("方向和为"), "{error}");
+    }
+
+    #[test]
+    fn self_intersecting_facet_group_contour_is_rejected() {
+        let bow_tie = [
+            [0., 0., 0.],
+            [4., 4., 0.],
+            [0., 4., 0.],
+            [3., 0., 0.],
+            [4., 0., 0.],
+        ];
+        let group = rvm_rs::store::geometry::FacetGroup {
+            polygons: vec![facet_polygon(&bow_tie)],
+        };
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("self-intersecting planar contour must remain mesh-only");
+        assert!(error.contains("自交或自接触"), "{error}");
     }
 
     #[test]
