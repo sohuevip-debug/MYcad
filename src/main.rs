@@ -163,8 +163,11 @@ fn draw_model_tree_node(
             if ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
                 actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
             }
-            let display_name: String = child.name.chars().take(28).collect();
-            let display_name = if child.name.chars().count() > 28 {
+            let max_chars = ((ui.available_width() - 24.0) / 14.0)
+                .floor()
+                .clamp(6.0, 20.0) as usize;
+            let display_name: String = child.name.chars().take(max_chars).collect();
+            let display_name = if child.name.chars().count() > max_chars {
                 format!("{display_name}…")
             } else {
                 display_name
