@@ -36,7 +36,7 @@ pub struct ClassifiedJointCandidate {
 ///
 /// Current supported inference is deliberately narrow:
 /// - Plate + longitudinal stiffening/profile member at a near-right angle -> Tee.
-/// - Other substantial edge/face intersections -> Corner.
+/// - Other member combinations remain Unknown until edge-to-edge and face-boundary evidence is evaluated.
 /// - All remaining cases -> Unknown.
 ///
 /// Butt and lap joints are not inferred from edge/face evidence alone.
@@ -64,8 +64,6 @@ pub fn classify_edge_face_candidates(
             evidence.push("insufficient evidence for a supported joint family".into());
         } else if joint_type == JointType::Tee {
             evidence.push("plate-to-stiffening-member geometry supports a T-joint hypothesis".into());
-        } else {
-            evidence.push("edge/face intersection supports a corner-joint hypothesis".into());
         }
         ClassifiedJointCandidate {
             joint_type,
@@ -92,8 +90,6 @@ fn classify_joint_type(a: &MemberKind, b: &MemberKind, angle_deg: f64) -> JointT
         && ((is_plate(a) && is_stiffener_like(b)) || (is_plate(b) && is_stiffener_like(a)))
     {
         JointType::Tee
-    } else if angle_deg >= 35.0 {
-        JointType::Corner
     } else {
         JointType::Unknown
     }
@@ -169,7 +165,7 @@ mod tests {
     fn does_not_claim_butt_or_lap_from_edge_face_evidence() {
         let a = member("plate-a", MemberKind::Plate);
         let b = member("plate-b", MemberKind::Plate);
-        assert_eq!(classify_edge_face_candidates(&a, &b, &report(90.0))[0].joint_type, JointType::Corner);
+        assert_eq!(classify_edge_face_candidates(&a, &b, &report(90.0))[0].joint_type, JointType::Unknown);
         assert_eq!(classify_edge_face_candidates(&a, &b, &report(20.0))[0].joint_type, JointType::Unknown);
     }
 

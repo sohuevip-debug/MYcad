@@ -8,6 +8,7 @@ pub mod detection;
 pub mod detect_occt;
 pub mod detect_edge_face;
 pub mod classify;
+pub mod candidate_records;
 pub mod project_validation;
 pub mod path;
 pub mod iso2553;
@@ -22,6 +23,7 @@ pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2
 pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 pub use classify::{classify_edge_face_candidates, ClassifiedJointCandidate, EvidenceStrength};
+pub use candidate_records::{records_from_classified_candidates, CandidateConversionError};
 
 use std::fmt;
 
