@@ -4,7 +4,6 @@ use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_ir::{
     codec::{Codec, DecodeOptions},
     document::CadIr,
-    ids::{BodyId, ProductDefinitionId},
     products::{Occurrence, ProductDefinition},
     topology::{Body, Color as IrColor},
     transform::Transform,
