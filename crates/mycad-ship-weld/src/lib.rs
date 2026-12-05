@@ -125,6 +125,22 @@ impl WeldRecord {
         if self.path.points_mm.len() < 2 || self.path.points_mm.iter().flatten().any(|v| !v.is_finite()) {
             return Err(ValidationError::InvalidPath);
         }
+        if self.path.closed && self.path.points_mm.len() < 3 {
+            return Err(ValidationError::InvalidClosedPath);
+        }
+        let path_length = self.path.polyline_length_mm();
+        if !path_length.is_finite() || path_length <= 1.0e-9 {
+            return Err(ValidationError::InvalidPathLength);
+        }
+        match &self.size {
+            WeldSize::FilletLeg { leg_mm } if !leg_mm.is_finite() || *leg_mm <= 0.0 =>
+                return Err(ValidationError::InvalidWeldSize),
+            WeldSize::EffectiveThroat { throat_mm } if !throat_mm.is_finite() || *throat_mm <= 0.0 =>
+                return Err(ValidationError::InvalidWeldSize),
+            WeldSize::Groove { depth_mm: Some(depth) } if !depth.is_finite() || *depth <= 0.0 =>
+                return Err(ValidationError::InvalidWeldSize),
+            _ => {}
+        }
         match &self.continuity {
             WeldContinuity::Continuous => {}
             WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => {
@@ -171,7 +187,7 @@ impl Default for WeldProject {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
-    EmptyWeldNumber, InvalidConfidence, InvalidPath, InvalidIntermittentParameters,
+    EmptyWeldNumber, InvalidConfidence, InvalidPath, InvalidPathLength, InvalidClosedPath, InvalidWeldSize, InvalidIntermittentParameters,
 }
 
 impl fmt::Display for ValidationError {
@@ -225,6 +241,21 @@ mod tests {
         let mut weld = sample_weld();
         weld.continuity = WeldContinuity::Intermittent { segment_length_mm: 50.0, pitch_mm: 30.0 };
         assert_eq!(weld.validate(), Err(ValidationError::InvalidIntermittentParameters));
+    }
+    #[test]
+    fn rejects_non_positive_fillet_size() {
+        let mut weld = sample_weld();
+        weld.size = WeldSize::FilletLeg { leg_mm: 0.0 };
+        assert_eq!(weld.validate(), Err(ValidationError::InvalidWeldSize));
+    }
+
+    #[test]
+    fn rejects_zero_length_and_degenerate_closed_paths() {
+        let mut weld = sample_weld();
+        weld.path.points_mm = vec![[1.0;3], [1.0;3]];
+        assert_eq!(weld.validate(), Err(ValidationError::InvalidPathLength));
+        weld.path = WeldPath { points_mm: vec![[0.0;3], [1.0,0.0,0.0]], closed: true };
+        assert_eq!(weld.validate(), Err(ValidationError::InvalidClosedPath));
     }
     #[test]
     fn accepted_and_rejected_review_states_are_terminal() {
