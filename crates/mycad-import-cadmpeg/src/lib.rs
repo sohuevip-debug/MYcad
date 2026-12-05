@@ -4,6 +4,7 @@ use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
     codec::{Codec, DecodeOptions},
+    design::selection::StepRef,
     document::CadIr,
     math::Vector3,
     products::{Occurrence, ProductDefinition, Storage},
@@ -301,7 +302,7 @@ fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel
             walk_definition(
                 ir, &mut tessellator, root, Transform::identity(),
                 &mut hierarchy, &mut keys, &definition_by_id, &occurrence_by_id,
-                &mut stack, &mut output,
+                &mut stack, &mut Vec::new(), &mut output,
             )?;
         }
     } else {
@@ -340,6 +341,7 @@ fn walk_definition(
     definition_by_id: &HashMap<&str, &ProductDefinition>,
     occurrence_by_id: &HashMap<&str, &Occurrence>,
     stack: &mut HashSet<String>,
+    occurrence_path: &mut Vec<String>,
     output: &mut Vec<ImportedModel>,
 ) -> Result<(), String> {
     let definition_key = definition.id.as_str().to_string();
@@ -352,7 +354,7 @@ fn walk_definition(
             let name = body_display_name(body);
             hierarchy.push(name);
             hierarchy_keys.push(format!("body:{}", body.id.as_str()));
-            emit_body(ir, tessellator, body, parent_transform, hierarchy.clone(), hierarchy_keys.clone(), output)?;
+            emit_body(ir, tessellator, body, parent_transform, hierarchy.clone(), hierarchy_keys.clone(), occurrence_path, output)?;
             hierarchy.pop();
             hierarchy_keys.pop();
         }
@@ -378,10 +380,12 @@ fn walk_definition(
             .unwrap_or_else(|| child.id.as_str().to_string());
         hierarchy.push(name);
         hierarchy_keys.push(format!("occurrence:{}", occurrence.id.as_str()));
+        occurrence_path.push(occurrence.id.as_str().to_string());
         walk_definition(
             ir, tessellator, child, composed, hierarchy, hierarchy_keys,
-            definition_by_id, occurrence_by_id, stack, output,
+            definition_by_id, occurrence_by_id, stack, occurrence_path, output,
         )?;
+        occurrence_path.pop();
         hierarchy.pop();
         hierarchy_keys.pop();
     }
@@ -397,6 +401,7 @@ fn emit_body(
     parent_transform: Transform,
     hierarchy: Vec<String>,
     hierarchy_keys: Vec<String>,
+    occurrence_path: &[String],
     output: &mut Vec<ImportedModel>,
 ) -> Result<(), String> {
     if body.visible == Some(false) {
@@ -423,7 +428,7 @@ fn emit_body(
     // Explicit body/face appearance bindings override the fallback colors
     // carried directly by the topology records. Instance-scoped bindings are
     // handled separately once the complete occurrence path is available.
-    let body_color = appearance_color(ir, &AppearanceTarget::Body(body.id.clone()))
+    let body_color = appearance_color(ir, &AppearanceTarget::Body(body.id.clone()), occurrence_path)
         .or(body.color);
     for face in ir.geometry.faces.iter().filter(|face| shell_ids.contains(face.shell.as_str())) {
         let face_mesh = match tessellator.face(&face.id) {
@@ -440,7 +445,7 @@ fn emit_body(
         let face_id = stable_face_id(face.id.as_str());
         // Face appearance wins over body appearance, which in turn wins
         // over the topology's own body color.
-        let face_color = appearance_color(ir, &AppearanceTarget::Face(face.id.clone()))
+        let face_color = appearance_color(ir, &AppearanceTarget::Face(face.id.clone()), occurrence_path)
             .or(face.color)
             .or(body_color);
         if let Some(color) = face_color.map(ir_color_to_cadrum) {
@@ -493,9 +498,24 @@ fn emit_body(
 /// color. A binding with an occurrence path is intentionally not treated as
 /// definition-wide: doing so would leak one instance's material onto every
 /// placement of a repeated component.
-fn appearance_color(ir: &CadIr, target: &AppearanceTarget) -> Option<IrColor> {
+fn appearance_color(
+    ir: &CadIr,
+    target: &AppearanceTarget,
+    occurrence_path: &[String],
+) -> Option<IrColor> {
+    let path_matches = |binding: &cadmpeg_ir::appearance::AppearanceBinding| {
+        match &binding.target.path {
+            None => occurrence_path.is_empty(),
+            Some(path) => {
+                path.0.len() == occurrence_path.len()
+                    && path.0.iter().zip(occurrence_path).all(|(step, id)| {
+                        matches!(&step.occurrence, StepRef::Occurrence(occurrence) if occurrence.as_str() == id)
+                    })
+            }
+        }
+    };
     ir.model.appearance_bindings.iter()
-        .filter(|binding| binding.target.path.is_none() && &binding.target.entity == target)
+        .filter(|binding| &binding.target.entity == target && path_matches(binding))
         .filter_map(|binding| {
             ir.model.appearances.iter()
                 .find(|appearance| appearance.id == binding.appearance)
