@@ -163,7 +163,6 @@ mod tests {
                 path_points_mm: vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]],
                 path_length_mm: 100.0,
                 matched_samples: 12,
-            mean_separation_mm: 0.05,
                 mean_separation_mm: 0.05,
                 dihedral_angle_deg: angle,
             }],
