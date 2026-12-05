@@ -70,7 +70,7 @@ impl Iso2553WeldSymbol {
             ContourSymbol::Convex => "<path d=\"M 112 48 Q 122 38 132 48\" stroke=\"black\" fill=\"none\"/>".into(),
             ContourSymbol::Concave => "<path d=\"M 112 38 Q 122 48 132 38\" stroke=\"black\" fill=\"none\"/>".into(),
         };
-        let tail = self.tail_text.as_deref().unwrap_or("");
+        let tail = self.tail_text.as_deref().map(escape_xml).unwrap_or_default();
         let all_around = if self.all_around { "<circle cx=\"48\" cy=\"70\" r=\"5\" fill=\"none\" stroke=\"black\"/>" } else { "" };
         let field = if self.field_weld { "<path d=\"M 55 70 L 62 58 L 69 70 Z\" fill=\"none\" stroke=\"black\"/>" } else { "" };
         Ok(format!(
@@ -80,6 +80,10 @@ impl Iso2553WeldSymbol {
     }
 }
 fn format_number(v:f64)->String { format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string() }
+fn escape_xml(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&apos;")
+}
 
 #[cfg(test)]
 mod tests {
@@ -100,5 +104,11 @@ mod tests {
     #[test] fn rejects_non_positive_size() {
         let mut s=sample(); s.size_mm=Some(0.0);
         assert_eq!(s.validate(),Err(SymbolValidationError::InvalidSize));
+    }
+    #[test] fn escapes_user_tail_text_for_svg() {
+        let mut s=sample(); s.tail_text=Some("WPS <A&B>".into());
+        let svg=s.to_svg().unwrap();
+        assert!(svg.contains("WPS &lt;A&amp;B&gt;"));
+        assert!(!svg.contains("WPS <A&B>"));
     }
 }
