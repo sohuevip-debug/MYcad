@@ -8,6 +8,10 @@ pub mod detection;
 pub mod detect_occt;
 pub mod detect_edge_face;
 pub mod project_validation;
+pub mod path;
+pub mod iso2553;
+pub use path::WeldPathError;
+pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2553WeldSymbol, SymbolValidationError};
 pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 
