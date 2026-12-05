@@ -112,7 +112,7 @@ impl WeldRecord {
             WeldContinuity::Continuous => {}
             WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => {
                 if !segment_length_mm.is_finite() || !pitch_mm.is_finite()
-                    || segment_length_mm <= 0.0 || pitch_mm < segment_length_mm
+                    || *segment_length_mm <= 0.0 || *pitch_mm < *segment_length_mm
                 {
                     return Err(ValidationError::InvalidIntermittentParameters);
                 }
