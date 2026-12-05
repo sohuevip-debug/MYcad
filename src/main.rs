@@ -1139,38 +1139,29 @@ impl MyCadApp {
     }
 
     fn export_accepted_welds_csv(&mut self) {
-        let accepted = match mycad_ship_weld::accepted_production_welds(&self.weld_project) {
-            Ok(records) => records,
-            Err(issues) => {
+        let csv = match mycad_ship_weld::accepted_welds_csv(&self.weld_project) {
+            Ok(csv) => csv,
+            Err(mycad_ship_weld::ProductionExportError::NoAcceptedWelds) => {
+                self.status = "没有已审核通过的焊缝记录可导出".into();
+                self.log(self.status.clone());
+                return;
+            }
+            Err(mycad_ship_weld::ProductionExportError::InvalidProject(issues)) => {
                 self.status = format!("导出中止：工程校验发现 {} 个问题", issues.len());
                 self.log(self.status.clone());
                 return;
             }
         };
-        if accepted.is_empty() {
-            self.status = "没有已接受的焊缝记录可导出".into();
-            self.log(self.status.clone());
-            return;
-        }
         let Some(path) = rfd::FileDialog::new()
             .set_file_name("MYcad_accepted_welds.csv")
             .add_filter("CSV", &["csv"])
             .save_file()
         else { return; };
-        let mut csv = String::from("weld_number,weld_id,member_a,member_b,joint_type,length_mm,review_status,method,path_points_mm\n");
-        for weld in accepted {
-            let escape = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
-            let points = weld.path.points_mm.iter().map(|p| format!("{:.3} {:.3} {:.3}",p[0],p[1],p[2])).collect::<Vec<_>>().join(";");
-            csv.push_str(&format!("{},{},{},{},{},{:.3},{:?},{:?},{}\n",
-                escape(&weld.weld_number), escape(&weld.id.0), escape(&weld.member_a.0),
-                escape(weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("")),
-                escape(&format!("{:?}",weld.joint_type)), weld.path.polyline_length_mm(),
-                weld.review_status, weld.detection_method, escape(&points)));
-        }
         match std::fs::write(&path, csv) {
             Ok(()) => {
-                self.status = format!("已导出 {} 条已审核焊缝：{}", self.weld_project.welds.iter()
-                    .filter(|w| w.review_status == mycad_ship_weld::ReviewStatus::Accepted).count(), path.display());
+                let count = self.weld_project.welds.iter()
+                    .filter(|w| w.review_status == mycad_ship_weld::ReviewStatus::Accepted).count();
+                self.status = format!("已导出 {count} 条已审核焊缝：{}", path.display());
                 self.log(self.status.clone());
             }
             Err(error) => {
