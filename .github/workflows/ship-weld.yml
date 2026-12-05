@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ship-weld-${{ github.ref }}
+  group: ship-weld-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
