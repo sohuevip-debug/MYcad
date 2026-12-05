@@ -7,6 +7,8 @@
 pub mod detection;
 pub mod detect_occt;
 pub mod detect_edge_face;
+pub mod project_validation;
+pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 
 use std::fmt;
@@ -123,6 +125,22 @@ impl WeldRecord {
                 }
             }
         }
+        Ok(())
+    }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewTransitionError { TerminalStatusLocked }
+
+impl WeldRecord {
+    /// Accepted and Rejected are terminal in the ordinary review workflow.
+    pub fn transition_review_status(&mut self, next: ReviewStatus) -> Result<(), ReviewTransitionError> {
+        if matches!(self.review_status, ReviewStatus::Accepted | ReviewStatus::Rejected)
+            && self.review_status != next {
+            return Err(ReviewTransitionError::TerminalStatusLocked);
+        }
+        self.review_status = next;
         Ok(())
     }
 }

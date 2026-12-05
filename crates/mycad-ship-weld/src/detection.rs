@@ -102,15 +102,17 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
         initialized: bool,
     }
 
-    let mut grouped: BTreeMap<String, Aggregate> = BTreeMap::new();
+    let mut grouped: BTreeMap<(String, String), Aggregate> = BTreeMap::new();
     for (index, model) in models.iter().enumerate() {
         let source_node_key = if model.hierarchy_keys.is_empty() {
             format!("unkeyed-primitive:{index}:{}", model.name)
         } else {
             model.hierarchy_keys.join("/")
         };
-        let entry = grouped.entry(source_node_key.clone()).or_insert_with(|| Aggregate {
-            source_document: model.hierarchy.first().cloned().unwrap_or_default(),
+        // Include document identity so equal node keys from separate files never merge.
+        let source_document = model.hierarchy.first().cloned().unwrap_or_default();
+        let entry = grouped.entry((source_document.clone(), source_node_key.clone())).or_insert_with(|| Aggregate {
+            source_document,
             source_node_key: source_node_key.clone(),
             display_name: model.hierarchy.last().cloned().unwrap_or_else(|| model.name.clone()),
             min: [f64::INFINITY; 3],
@@ -298,4 +300,19 @@ mod tests {
             Err(DetectionError::InvalidTolerance)
         );
     }
+    #[test]
+    fn identical_node_keys_in_different_documents_are_not_merged() {
+        use cadrum::{DVec3, Mesh};
+        let make = |doc: &str, x: f64| mycad_import_types::ImportedModel {
+            hierarchy: vec![doc.into(), "Part".into()],
+            hierarchy_keys: vec!["root".into(), "node:42".into()], name: "Body".into(),
+            bounds: [DVec3::new(x,0.0,0.0), DVec3::new(x+1.0,1.0,1.0)],
+            mesh: Mesh { vertices: vec![DVec3::ZERO,DVec3::X,DVec3::Y], normals: vec![DVec3::Z;3],
+                indices: vec![0,1,2], face_ids: vec![0], colormap: std::collections::HashMap::new(), edges: Vec::new() }
+        };
+        let members=members_from_imported_models(&[make("a.step",0.0),make("b.step",10.0)]);
+        assert_eq!(members.len(),2);
+        assert_ne!(members[0].id,members[1].id);
+    }
+
 }
