@@ -28,7 +28,7 @@ const TESSELLATION_OPTIONS: Options = Options {
     max_vertices: 200_000,
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ImportOutput {
     pub models: Vec<ImportedModel>,
     pub diagnostics: Vec<String>,
