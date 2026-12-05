@@ -193,7 +193,7 @@ fn walk_external_occurrences(
                 let mut child_models = import_recursive(&resolved_path, active_paths, cache)
                     .map_err(|error| format!("解析外部组件 {} 失败：{error}", resolved_path.display()))?;
                 for model in &mut child_models {
-                    place_imported_model(model, composed)?;
+                    place_imported_model(model, composed);
                     let mut full_hierarchy = hierarchy.clone();
                     full_hierarchy.extend(model.hierarchy.iter().skip(1).cloned());
                     model.hierarchy = full_hierarchy;
@@ -219,7 +219,7 @@ fn walk_external_occurrences(
     Ok(())
 }
 
-fn place_imported_model(model: &mut ImportedModel, transform: Transform) -> Result<(), String> {
+fn place_imported_model(model: &mut ImportedModel, transform: Transform) {
     let rows = transform.affine_rows();
     let orientation = transform.orientation().unwrap_or(1.0);
     for point in &mut model.mesh.vertices {
@@ -246,7 +246,6 @@ fn place_imported_model(model: &mut ImportedModel, transform: Transform) -> Resu
         |(min, max), point| (min.min(*point), max.max(*point)),
     );
     model.bounds = [min, max];
-    Ok(())
 }
 
 fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel>, String> {
@@ -493,6 +492,73 @@ mod tests {
         assert!((normal[0] - 0.5 / expected_length).abs() < 1.0e-12);
         assert!((normal[1] - (1.0 / 3.0) / expected_length).abs() < 1.0e-12);
         assert!(normal[2].abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn repeated_external_instances_keep_independent_world_placements() {
+        let base = ImportedModel {
+            hierarchy: vec!["part.sldprt".into(), "Body".into()],
+            hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
+            name: "Body".into(),
+            bounds: [DVec3::new(1.0, 2.0, 3.0); 2],
+            mesh: Mesh {
+                vertices: vec![DVec3::new(1.0, 2.0, 3.0)],
+                normals: vec![DVec3::Z],
+                indices: vec![0, 0, 0],
+                face_ids: vec![7],
+                colormap: HashMap::new(),
+                edges: vec![DVec3::NAN, DVec3::ZERO, DVec3::X],
+            },
+        };
+        let mut first = base.clone();
+        let mut second = base;
+        let first_transform = Transform::affine([
+            [1.0, 0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]).unwrap();
+        let second_transform = Transform::affine([
+            [1.0, 0.0, 0.0, -10.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]).unwrap();
+
+        place_imported_model(&mut first, first_transform);
+        place_imported_model(&mut second, second_transform);
+
+        assert_eq!(first.mesh.vertices[0], DVec3::new(11.0, 2.0, 3.0));
+        assert_eq!(second.mesh.vertices[0], DVec3::new(-9.0, 2.0, 3.0));
+        assert_eq!(first.mesh.edges[0], DVec3::NAN);
+        assert_eq!(first.bounds[0], first.mesh.vertices[0]);
+        assert_eq!(second.bounds[1], second.mesh.vertices[0]);
+        assert_eq!(first.mesh.normals[0], DVec3::Z);
+    }
+
+    #[test]
+    fn reflected_external_instance_reverses_triangle_winding() {
+        let mut model = ImportedModel {
+            hierarchy: vec!["part.sldprt".into(), "Body".into()],
+            hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
+            name: "Body".into(),
+            bounds: [DVec3::ZERO; 2],
+            mesh: Mesh {
+                vertices: vec![DVec3::ZERO, DVec3::X, DVec3::Y],
+                normals: vec![DVec3::Z; 3],
+                indices: vec![0, 1, 2],
+                face_ids: vec![7],
+                colormap: HashMap::new(),
+                edges: Vec::new(),
+            },
+        };
+        let reflection = Transform::affine([
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]).unwrap();
+        place_imported_model(&mut model, reflection);
+        assert_eq!(model.mesh.indices, vec![2, 1, 0]);
+        assert_eq!(model.mesh.vertices[1], -DVec3::X);
+        assert_eq!(model.mesh.normals[0], DVec3::Z);
     }
 
     #[test]
