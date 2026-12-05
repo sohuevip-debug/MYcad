@@ -220,7 +220,7 @@ fn walk_external_occurrences(
 /// which they were authored; when that path is stale, a same-directory file
 /// with the exact referenced filename is a safe, deterministic fallback.
 fn resolve_external_path(source_path: &Path, reference: &str) -> Result<PathBuf, String> {
-    let normalized = reference.replace('\\\\', "/");
+    let normalized = reference.replace('\\', "/");
     let referenced_path = PathBuf::from(&normalized);
     let source_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let mut candidates = Vec::new();
@@ -528,7 +528,7 @@ mod tests {
         std::fs::write(&assembly, []).unwrap();
         std::fs::write(&part, []).unwrap();
 
-        let resolved = resolve_external_path(&assembly, r"C:\\old-machine\\project\\part.sldprt")
+        let resolved = resolve_external_path(&assembly, r"C:\old-machine\project\part.sldprt")
             .unwrap();
         assert_eq!(resolved, part);
 
