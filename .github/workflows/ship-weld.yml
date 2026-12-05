@@ -35,44 +35,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: ship-weld-windows
-      - name: Cache OCCT prebuilt
+      - name: Cache OCCT source build
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/mycad-ship-weld-occt
-          key: occt-8_0_1-rev5-windows-msvc-md
-      - name: Prepare OCCT prebuilt
+          key: occt-8_0_1-source-rev5-windows-msvc-md
+      - name: Prepare OCCT source build directory
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         shell: pwsh
         run: |
-          if (!(Test-Path "$env:OCCT_ROOT/include/opencascade")) {
-            $archive = Join-Path $env:RUNNER_TEMP "occt-8_0_1-rev4.tar.xz"
-            $url = "https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev5/occt-8_0_1_rev5-x86_64_pc_windows_msvc_MD.tar.xz"
-            Invoke-WebRequest -Uri $url -OutFile $archive
-            tar -xf $archive -C $env:RUNNER_TEMP
-            $header = Get-ChildItem -Path $env:RUNNER_TEMP -Recurse -Filter "Standard_Version.hxx" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($null -eq $header) { throw "Standard_Version.hxx not found in downloaded OCCT archive" }
-            if ($header.Directory.Name -eq "opencascade") {
-              $sourceRoot = $header.Directory.Parent.Parent
-            } elseif ($header.Directory.Name -eq "include" -or $header.Directory.Name -eq "inc") {
-              $sourceRoot = $header.Directory.Parent
-            } else {
-              throw "Unexpected OCCT include layout: $($header.Directory.FullName)"
-            }
-            $hasLib = (Test-Path (Join-Path $sourceRoot.FullName "lib")) -or
-              (Test-Path (Join-Path $sourceRoot.FullName "win64/vc14/lib"))
-            if (!$hasLib) { throw "OCCT library directory missing under $($sourceRoot.FullName)" }
-            New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
-            Copy-Item (Join-Path $sourceRoot.FullName "*") $env:OCCT_ROOT -Recurse -Force
-          }
-          if (!(Test-Path "$env:OCCT_ROOT/include/opencascade") -and !(Test-Path "$env:OCCT_ROOT/inc") -and !(Test-Path "$env:OCCT_ROOT/include")) {
-            throw "OCCT headers missing from OCCT_ROOT after extraction"
-          }
-          $libDir = @("$env:OCCT_ROOT/lib", "$env:OCCT_ROOT/win64/vc14/lib") | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if ($null -eq $libDir) { throw "OCCT library directory not found" }
-          if (!(Test-Path (Join-Path $libDir "TKBinXCAF.lib"))) {
-            throw "OCCT prebuilt revision mismatch: TKBinXCAF.lib missing from $libDir"
-          }
+          New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
+          Write-Host "OCCT is built from the pinned cadrum source feature on a cache miss."
       - name: Check weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
