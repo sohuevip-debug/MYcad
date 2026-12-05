@@ -5,6 +5,7 @@
 //! resolved by the host application's geometry adapter.
 
 pub mod detection;
+pub mod detect_occt;
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 
 use std::fmt;
