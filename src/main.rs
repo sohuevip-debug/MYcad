@@ -1717,7 +1717,7 @@ impl MyCadApp {
                         self.status = format!("模型载入完成：{} 个网格 / {} 个三角形 / {} 个精确 B-Rep 实体", self.models.len(), self.total_triangles, exact_brep_count);
                         self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形、{} 个精确 B-Rep 实体，用时 {:.2}s | {}", self.models.len(), self.total_triangles, exact_brep_count, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
                         if !diagnostics.is_empty() {
-                            self.log(format!("CADMPEG 解码诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
+                            self.log(format!("导入诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
                             for diagnostic in diagnostics.iter().take(16) {
                                 self.log(format!("  {diagnostic}"));
                             }

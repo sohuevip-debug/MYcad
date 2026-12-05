@@ -16,9 +16,9 @@ use rvm_rs::{
 };
 
 
-/// Convert RVM native analytic primitives to OCCT B-Rep. FacetGroup and other
-/// non-analytic geometry deliberately remain mesh-only until topology closure
-/// and sewing can be proven; a triangle mesh is never promoted to an exact solid.
+/// Convert RVM analytic primitives and validated planar FacetGroup shells to OCCT B-Rep.
+/// Open, non-manifold or non-planar FacetGroups remain mesh-only; a triangle mesh
+/// is never promoted to an exact solid without independent topology validation.
 fn facet_point_key(point: DVec3, origin: DVec3, tolerance: f64) -> (i64, i64, i64) {
     let relative = (point - origin) / tolerance;
     (relative.x.round() as i64, relative.y.round() as i64, relative.z.round() as i64)
@@ -599,6 +599,24 @@ mod native_brep_transform_tests {
         let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
         let error = build_native_brep(&model).expect_err("open shell must not become a solid");
         assert!(error.contains("闭合且定向一致") || error.contains("闭合实体"), "{error}");
+    }
+
+    #[test]
+    fn inconsistently_oriented_facet_group_is_rejected() {
+        let mut group = cube_facet_group();
+        group.polygons[0].contours[0].vertices.reverse();
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model).expect_err("same-direction shared edges are invalid");
+        assert!(error.contains("方向和为"), "{error}");
+    }
+
+    #[test]
+    fn non_planar_facet_group_face_is_rejected() {
+        let mut group = cube_facet_group();
+        group.polygons[1].contours[0].vertices[2].z += 0.01;
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model).expect_err("non-planar polygon cannot be represented as a plane");
+        assert!(error.contains("不是平面轮廓"), "{error}");
     }
 
     #[test]
