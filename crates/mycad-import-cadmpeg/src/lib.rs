@@ -4,6 +4,7 @@ use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_ir::{
     codec::{Codec, DecodeOptions},
     document::CadIr,
+    math::Vector3,
     products::{Occurrence, ProductDefinition},
     topology::{Body, Color as IrColor},
     transform::Transform,
@@ -45,10 +46,20 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>()
             .join("；");
-        return Err(if details.is_empty() {
-            "cadmpeg 已识别文件，但没有输出可三角化的 B-rep 面。".into()
+        let assembly = ir.model.occurrences.len();
+        let base = if extension == "iam" || extension == "sldasm" {
+            format!(
+                "已识别装配文档：{} 个产品定义、{} 个装配实例，但当前文件没有可直接显示的本地 B-rep 几何。cadmpeg 对外部零件引用只保留引用关系，MYcad 尚未实现按引用路径解析并装配外部零件。",
+                ir.model.product_definitions.len(),
+                assembly,
+            )
         } else {
-            format!("cadmpeg 未输出可显示的 B-rep 面：{details}")
+            "cadmpeg 已识别文件，但没有输出可三角化的 B-rep 面。".into()
+        };
+        return Err(if details.is_empty() {
+            base
+        } else {
+            format!("{base} 解码诊断：{details}")
         });
     }
 
@@ -205,7 +216,6 @@ fn emit_body(
         colormap: HashMap::new(),
         edges: Vec::new(),
     };
-    let body_color = body.color.map(ir_color_to_cadrum);
     for face in ir.geometry.faces.iter().filter(|face| shell_ids.contains(face.shell.as_str())) {
         let face_mesh = match tessellator.face(&face.id) {
             Ok(mesh) => mesh,
@@ -219,7 +229,8 @@ fn emit_body(
         }
         let base = mesh.vertices.len();
         let face_id = stable_face_id(face.id.as_str());
-        if let Some(color) = body_color {
+        // A face-level display color overrides the body's fallback color.
+        if let Some(color) = face.color.or(body.color).map(ir_color_to_cadrum) {
             mesh.colormap.insert(face_id, color);
         }
         for point in &face_mesh.positions {
@@ -227,9 +238,8 @@ fn emit_body(
             mesh.vertices.push(DVec3::new(p[0], p[1], p[2]));
         }
         for normal in &face_mesh.normals {
-            let n = transform_vector(rows, [normal.x, normal.y, normal.z]);
-            let n = DVec3::new(n[0], n[1], n[2]).normalize_or_zero();
-            mesh.normals.push(n);
+            let n = transform_normal(body_transform, [normal.x, normal.y, normal.z]);
+            mesh.normals.push(DVec3::new(n[0], n[1], n[2]));
         }
         for triangle in &face_mesh.triangles {
             let [a, b, c] = *triangle;
@@ -272,10 +282,13 @@ fn transform_point(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
     })
 }
 
-fn transform_vector(rows: [[f64; 4]; 3], vector: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|row| {
-        rows[row][0] * vector[0] + rows[row][1] * vector[1] + rows[row][2] * vector[2]
-    })
+fn transform_normal(transform: Transform, normal: [f64; 3]) -> [f64; 3] {
+    transform.apply_normal(Vector3::new(normal[0], normal[1], normal[2]))
+        .map(|unit| {
+            let value = unit.as_raw();
+            [value.x, value.y, value.z]
+        })
+        .unwrap_or([0.0; 3])
 }
 
 fn stable_face_id(value: &str) -> u64 {
@@ -295,6 +308,20 @@ fn body_display_name(body: &Body) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn affine_normal_transform_uses_inverse_transpose() {
+        let transform = Transform::affine([
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 3.0, 0.0, 0.0],
+            [0.0, 0.0, 4.0, 0.0],
+        ]).unwrap();
+        let normal = transform_normal(transform, [1.0, 1.0, 0.0]);
+        let expected_length = (0.25_f64 + 1.0 / 9.0).sqrt();
+        assert!((normal[0] - 0.5 / expected_length).abs() < 1.0e-12);
+        assert!((normal[1] - (1.0 / 3.0) / expected_length).abs() < 1.0e-12);
+        assert!(normal[2].abs() < 1.0e-12);
+    }
 
     #[test]
     fn affine_point_transform_applies_translation_once() {
