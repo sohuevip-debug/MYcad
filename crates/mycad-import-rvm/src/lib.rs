@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use cadrum::{Color, DVec3, Mesh};
+use cadrum::{Color, DVec3, Mesh, Solid};
 use glam::{Affine3A, Vec3};
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
@@ -13,6 +13,129 @@ use rvm_rs::{
     export::tessellator::{Tessellate, get_scale},
     store::{Attribute, Geometry, GeometryKind, GeometryId, Node, NodeId, NodeKind},
 };
+
+
+/// Convert RVM native analytic primitives to OCCT B-Rep. FacetGroup and other
+/// non-analytic geometry deliberately remain mesh-only until topology closure
+/// and sewing can be proven; a triangle mesh is never promoted to an exact solid.
+fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
+    let mut solid = match &geometry.kind {
+        GeometryKind::Box(value) => {
+            let [x, y, z] = value.lengths;
+            if ![x, y, z].iter().all(|v| v.is_finite() && *v > 0.0) {
+                return Err("RVM Box 尺寸无效，不能构造 B-Rep".into());
+            }
+            Solid::cube(
+                DVec3::new(-(x as f64) * 0.5, -(y as f64) * 0.5, -(z as f64) * 0.5),
+                DVec3::new((x as f64) * 0.5, (y as f64) * 0.5, (z as f64) * 0.5),
+            )
+        }
+        GeometryKind::Cylinder(value) => {
+            if !value.radius.is_finite() || value.radius <= 0.0
+                || !value.height.is_finite() || value.height <= 0.0 {
+                return Err("RVM Cylinder 半径或高度无效，不能构造 B-Rep".into());
+            }
+            Solid::cylinder(value.radius as f64, DVec3::Z * value.height as f64)
+                .translate(DVec3::Z * (-(value.height as f64) * 0.5))
+        }
+        GeometryKind::Sphere(value) => {
+            if !value.radius.is_finite() || value.radius <= 0.0 {
+                return Err("RVM Sphere 半径无效，不能构造 B-Rep".into());
+            }
+            Solid::sphere(value.radius as f64)
+        }
+        GeometryKind::FacetGroup(_) => {
+            return Err("RVM FacetGroup 是多边形片组；尚未完成闭合流形检查和 OCCT Sewing，保留网格，不冒充精确 B-Rep".into());
+        }
+        GeometryKind::Line(_) => {
+            return Err("RVM Line 是线性/杆件几何，不作为封闭实体参与精确焊缝识别".into());
+        }
+        GeometryKind::Pyramid(_) | GeometryKind::RectangularTorus(_)
+        | GeometryKind::CircularTorus(_) | GeometryKind::EllipticalDish(_)
+        | GeometryKind::SphericalDish(_) | GeometryKind::Snout(_) => {
+            return Err("该 RVM 原生解析几何类型尚未接入 OCCT 构造器；当前保留原始网格并标记为非精确".into());
+        }
+    };
+
+    let transform = geometry.transform;
+    let matrix = transform.matrix3;
+    let x = matrix.x_axis;
+    let y = matrix.y_axis;
+    let z = matrix.z_axis;
+    let sx = x.length();
+    let sy = y.length();
+    let sz = z.length();
+    let max_scale = sx.max(sy).max(sz);
+    if !max_scale.is_finite() || max_scale <= 1.0e-8 {
+        return Err("RVM PRIM 变换存在零尺度或非有限尺度，不能生成精确 B-Rep".into());
+    }
+    let tolerance = max_scale * 1.0e-5;
+    if (sx - sy).abs() > tolerance || (sx - sz).abs() > tolerance
+        || x.dot(y).abs() > sx * sy * 1.0e-5
+        || x.dot(z).abs() > sx * sz * 1.0e-5
+        || y.dot(z).abs() > sy * sz * 1.0e-5 {
+        return Err("RVM PRIM 变换包含非均匀缩放或剪切；当前 OCCT 变换路径不支持，拒绝近似成精确 B-Rep".into());
+    }
+    if matrix.determinant() <= 0.0 {
+        return Err("RVM PRIM 变换包含镜像/反射；当前未实现保拓扑方向的精确反射，拒绝生成 B-Rep".into());
+    }
+
+    let (scale, rotation, translation) = transform.to_scale_rotation_translation();
+    if !scale.is_finite() || scale.min_element() <= 0.0
+        || (scale.x - scale.y).abs() > tolerance
+        || (scale.x - scale.z).abs() > tolerance {
+        return Err("RVM PRIM 变换分解结果不是正向均匀缩放，拒绝生成 B-Rep".into());
+    }
+    solid = solid.scale(DVec3::ZERO, scale.x as f64);
+    let (axis, angle) = rotation.to_axis_angle();
+    if angle.abs() > 1.0e-7 {
+        solid = solid.rotate(
+            DVec3::ZERO,
+            DVec3::new(axis.x as f64, axis.y as f64, axis.z as f64),
+            angle as f64,
+        );
+    }
+    solid = solid.translate(DVec3::new(
+        translation.x as f64,
+        translation.y as f64,
+        translation.z as f64,
+    ));
+
+    let color = geometry.color_rgb;
+    solid = solid.color(Color {
+        r: ((color >> 16) & 0xff) as f32 / 255.0,
+        g: ((color >> 8) & 0xff) as f32 / 255.0,
+        b: (color & 0xff) as f32 / 255.0,
+    });
+    let volume = solid.volume();
+    if !volume.is_finite() || volume <= 0.0 {
+        return Err("OCCT 原生实体构造后体积无效，已拒绝作为精确 B-Rep".into());
+    }
+    let mut bytes = Vec::new();
+    Solid::write_brep(std::iter::once(&solid), &mut bytes)
+        .map_err(|error| format!("OCCT B-Rep 序列化失败：{error}"))?;
+    if bytes.is_empty() {
+        return Err("OCCT B-Rep 序列化结果为空".into());
+    }
+    Ok(Some(bytes))
+}
+
+#[cfg(test)]
+mod native_brep_transform_tests {
+    use super::*;
+
+    #[test]
+    fn exact_transform_accepts_identity_and_uniform_scale() {
+        let identity = glam::Affine3A::IDENTITY;
+        let (scale, _, translation) = identity.to_scale_rotation_translation();
+        assert!((scale.x - 1.0).abs() < 1.0e-6);
+        assert_eq!(translation, glam::Vec3::ZERO);
+
+        let uniform = glam::Affine3A::from_scale(glam::Vec3::splat(2.5));
+        let (scale, _, _) = uniform.to_scale_rotation_translation();
+        assert!((scale.x - 2.5).abs() < 1.0e-6);
+    }
+}
 
 struct ImportVisitor {
     models: Vec<ImportedModel>,
@@ -189,6 +312,11 @@ impl Visitor for ImportVisitor {
             .map(|(name, key)| (name.clone(), key.clone()))
             .unzip();
         let name = format!("Geometry {}", face_id + 1);
+        let (brep, brep_error) = match build_native_brep(geometry) {
+            Ok(Some(bytes)) => (Some(bytes), None),
+            Ok(None) => (None, None),
+            Err(error) => (None, Some(error)),
+        };
 
         self.models.push(ImportedModel {
             hierarchy,
@@ -196,6 +324,8 @@ impl Visitor for ImportVisitor {
             name,
             bounds: [min, max],
             mesh,
+            brep,
+            brep_error,
         });
     }
 

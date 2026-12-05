@@ -11,4 +11,8 @@ pub struct ImportedModel {
     pub name: String,
     pub bounds: [DVec3; 2],
     pub mesh: Mesh,
+    /// Optional OCCT binary B-Rep serialized by the importer and restored on the UI thread.
+    pub brep: Option<Vec<u8>>,
+    /// Why an exact B-Rep could not be produced for this source geometry.
+    pub brep_error: Option<String>,
 }

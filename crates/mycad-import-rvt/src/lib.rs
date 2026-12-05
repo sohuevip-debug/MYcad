@@ -110,6 +110,8 @@ fn append_gltf_node(
                 name: format!("Primitive {}", primitive_index + 1),
                 bounds: [min, max],
                 mesh: imported,
+                brep: None,
+                brep_error: None,
             });
         }
     }

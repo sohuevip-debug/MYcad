@@ -1648,23 +1648,49 @@ impl MyCadApp {
                             }
                         }
                     }
-                    StepLoadMessage::Imported { models, diagnostics, elapsed } => {
+                    StepLoadMessage::Imported { models, mut diagnostics, elapsed } => {
                         let mut imported_models = Vec::with_capacity(models.len());
                         let mut meshes = Vec::with_capacity(models.len());
                         let mut vertex_cache = Vec::with_capacity(models.len());
                         let mut total_triangles = 0usize;
+                        let mut exact_brep_count = 0usize;
                         for (index, imported) in models.into_iter().enumerate() {
                             total_triangles += imported.mesh.indices.len() / 3;
                             vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None));
+
+                            let mut solid = None;
+                            if let Some(bytes) = imported.brep.as_deref() {
+                                match Solid::read_brep(&mut Cursor::new(bytes)) {
+                                    Ok(mut solids) if solids.len() == 1 => {
+                                        solid = solids.pop();
+                                    }
+                                    Ok(solids) => diagnostics.push(format!(
+                                        "{}：B-Rep 应为单实体，实际恢复 {} 个实体，未关联到构件",
+                                        imported.name, solids.len()
+                                    )),
+                                    Err(error) => diagnostics.push(format!(
+                                        "{}：B-Rep 反序列化失败：{error:?}",
+                                        imported.name
+                                    )),
+                                }
+                            }
+                            if let Some(error) = imported.brep_error.as_ref() {
+                                diagnostics.push(format!("{}：精确 B-Rep 未生成：{error}", imported.name));
+                            }
+                            if solid.is_some() {
+                                exact_brep_count += 1;
+                            }
+                            let volume = solid.as_ref().map(|value| value.volume()).unwrap_or(0.0);
+                            let area = solid.as_ref().map(|value| value.area()).unwrap_or(0.0);
                             imported_models.push(ModelItem {
                                 hierarchy: imported.hierarchy,
                                 hierarchy_keys: imported.hierarchy_keys,
                                 name: imported.name,
-                                solid: None,
+                                solid,
                                 visible: true,
                                 bounds: imported.bounds,
-                                volume: 0.0,
-                                area: 0.0,
+                                volume,
+                                area,
                             });
                             meshes.push(imported.mesh);
                         }
@@ -1688,8 +1714,8 @@ impl MyCadApp {
                         let path = self.loading_path.take();
                         self.loading_started = None;
                         self.pending_load = None;
-                        self.status = format!("模型载入完成：{} 个网格 / {} 个三角形", self.models.len(), self.total_triangles);
-                        self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形，用时 {:.2}s | {}", self.models.len(), self.total_triangles, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
+                        self.status = format!("模型载入完成：{} 个网格 / {} 个三角形 / {} 个精确 B-Rep 实体", self.models.len(), self.total_triangles, exact_brep_count);
+                        self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形、{} 个精确 B-Rep 实体，用时 {:.2}s | {}", self.models.len(), self.total_triangles, exact_brep_count, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
                         if !diagnostics.is_empty() {
                             self.log(format!("CADMPEG 解码诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
                             for diagnostic in diagnostics.iter().take(16) {

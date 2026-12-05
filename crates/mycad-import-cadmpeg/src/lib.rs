@@ -516,6 +516,8 @@ fn emit_body(
         hierarchy_keys,
         name: body_display_name(body),
         bounds: [min, max],
+        brep: None,
+        brep_error: None,
         mesh,
     });
     Ok(())
@@ -717,6 +719,8 @@ mod tests {
             hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
             name: "Body".into(),
             bounds: [DVec3::new(1.0, 2.0, 3.0); 2],
+            brep: None,
+            brep_error: None,
             mesh: Mesh {
                 vertices: vec![DVec3::new(1.0, 2.0, 3.0)],
                 normals: vec![DVec3::Z],
@@ -757,6 +761,8 @@ mod tests {
             hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
             name: "Body".into(),
             bounds: [DVec3::ZERO; 2],
+            brep: None,
+            brep_error: None,
             mesh: Mesh {
                 vertices: vec![DVec3::ZERO, DVec3::X, DVec3::Y],
                 normals: vec![DVec3::Z; 3],

@@ -1,7 +1,0 @@
-[package]
-name = "mycad-import-types"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "31f919d57b3b979a7c2523cd5b1bb09cdd9d86a3" }
