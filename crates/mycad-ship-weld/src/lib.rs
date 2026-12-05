@@ -4,6 +4,9 @@
 //! records refer to stable member IDs and geometric path data; OCCT shapes are
 //! resolved by the host application's geometry adapter.
 
+pub mod detection;
+pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
+
 use std::fmt;
 
 pub const SCHEMA_VERSION: u32 = 1;
