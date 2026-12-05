@@ -5,7 +5,7 @@ use std::{
 };
 
 use cadrum::{Color, DVec3, Edge, Face, Mesh, Solid, Surface, SurfaceKind};
-use glam::{Affine3A, Vec3};
+use glam::{Affine3A, Quat, Vec3};
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
 use rvm_rs::{
@@ -617,6 +617,50 @@ mod native_brep_transform_tests {
         let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
         let error = build_native_brep(&model).expect_err("non-planar polygon cannot be represented as a plane");
         assert!(error.contains("不是平面轮廓"), "{error}");
+    }
+
+    #[test]
+    fn exact_brep_applies_world_rotation_translation_and_uniform_scale() {
+        let translation = Vec3::new(120.0, -35.0, 18.0);
+        let rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let scale = 2.5;
+        let transform = Affine3A::from_scale_rotation_translation(
+            Vec3::splat(scale),
+            rotation,
+            translation,
+        );
+        let model = geometry(
+            GeometryKind::Box(rvm_rs::store::geometry::Box {
+                lengths: [20.0, 30.0, 40.0],
+            }),
+            transform,
+        );
+
+        let bytes = build_native_brep(&model)
+            .expect("transformed primitive must build exact B-Rep")
+            .expect("box is an exact analytic primitive");
+        let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice()))
+            .expect("transformed B-Rep must roundtrip");
+        assert_eq!(solids.len(), 1);
+
+        let expected_volume = 20.0 * 30.0 * 40.0 * (scale as f64).powi(3);
+        assert!(
+            (solids[0].volume() - expected_volume).abs() <= expected_volume * 1.0e-6,
+            "unexpected transformed volume: {}",
+            solids[0].volume()
+        );
+
+        let expected_center = DVec3::new(
+            translation.x as f64,
+            translation.y as f64,
+            translation.z as f64,
+        );
+        assert!(
+            solids[0].center().distance(expected_center) < 1.0e-5,
+            "B-Rep center {:?} does not match world translation {:?}",
+            solids[0].center(),
+            expected_center
+        );
     }
 
     #[test]
