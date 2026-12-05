@@ -528,7 +528,7 @@ mod tests {
 
         assert_eq!(first.mesh.vertices[0], DVec3::new(11.0, 2.0, 3.0));
         assert_eq!(second.mesh.vertices[0], DVec3::new(-9.0, 2.0, 3.0));
-        assert_eq!(first.mesh.edges[0], DVec3::NAN);
+        assert!(first.mesh.edges[0].is_nan());
         assert_eq!(first.bounds[0], first.mesh.vertices[0]);
         assert_eq!(second.bounds[1], second.mesh.vertices[0]);
         assert_eq!(first.mesh.normals[0], DVec3::Z);
