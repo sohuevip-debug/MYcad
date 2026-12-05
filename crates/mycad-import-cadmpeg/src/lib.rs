@@ -4,7 +4,7 @@ use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
     codec::{Codec, DecodeOptions},
-    design::selection::StepRef,
+    design::selection::{OccurrencePath, StepRef},
     document::CadIr,
     math::Vector3,
     products::{Occurrence, ProductDefinition, Storage},
@@ -514,16 +514,7 @@ fn appearance_color(
     occurrence_path: &[String],
 ) -> Option<IrColor> {
     let path_matches = |binding: &cadmpeg_ir::appearance::AppearanceBinding| {
-        match &binding.target.path {
-            None => true,
-            Some(path) => {
-                path.0.len() == occurrence_path.len()
-                    && path.0.iter().zip(occurrence_path).all(|(step, id)| {
-                        step.configuration.is_none()
-                            && matches!(&step.occurrence, StepRef::Occurrence(occurrence) if occurrence.as_str() == id)
-                    })
-            }
-        }
+        instance_path_matches(binding.target.path.as_ref(), occurrence_path)
     };
     let color_for = |binding: &cadmpeg_ir::appearance::AppearanceBinding| {
         ir.model.appearances.iter()
@@ -540,6 +531,21 @@ fn appearance_color(
                 .filter(|binding| &binding.target.entity == target && binding.target.path.is_none())
                 .filter_map(color_for)
                 .last()
+        })
+}
+
+/// Match an appearance binding's complete instance path. A definition-wide
+/// binding has no path; an instance binding must match every occurrence step.
+/// Configuration-qualified and native-only paths are intentionally excluded
+/// until the importer can select those configurations explicitly.
+fn instance_path_matches(path: Option<&OccurrencePath>, occurrence_path: &[String]) -> bool {
+    let Some(path) = path else {
+        return true;
+    };
+    path.0.len() == occurrence_path.len()
+        && path.0.iter().zip(occurrence_path).all(|(step, id)| {
+            step.configuration.is_none()
+                && matches!(&step.occurrence, StepRef::Occurrence(occurrence) if occurrence.as_str() == id)
         })
 }
 
@@ -642,6 +648,34 @@ mod tests {
         assert!(!error.contains(&sibling.display().to_string()));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn appearance_instance_paths_match_only_the_exact_default_instance() {
+        use cadmpeg_ir::{
+            design::selection::{OccurrencePath, PathStep, StepRef},
+            ids::OccurrenceId,
+        };
+
+        let occurrence = |id: &str| OccurrenceId::try_from(id.to_owned()).unwrap();
+        let path = OccurrencePath(vec![
+            PathStep {
+                occurrence: StepRef::Occurrence(occurrence("test:occurrence#outer")),
+                configuration: None,
+            },
+            PathStep {
+                occurrence: StepRef::Occurrence(occurrence("test:occurrence#inner")),
+                configuration: None,
+            },
+        ]);
+        let exact = vec!["test:occurrence#outer".into(), "test:occurrence#inner".into()];
+        let sibling = vec!["test:occurrence#outer".into(), "test:occurrence#other".into()];
+        let shortened = vec!["test:occurrence#outer".into()];
+
+        assert!(instance_path_matches(Some(&path), &exact));
+        assert!(!instance_path_matches(Some(&path), &sibling));
+        assert!(!instance_path_matches(Some(&path), &shortened));
+        assert!(instance_path_matches(None, &sibling));
     }
 
     #[test]
