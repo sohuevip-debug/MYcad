@@ -1130,6 +1130,8 @@ impl MyCadApp {
                         });
                         ui.horizontal(|ui| {
                             ui.label("焊缝尺寸");
+                            let mut set_fillet_size = false;
+                            let mut set_throat_size = false;
                             match &mut weld.size {
                                 mycad_ship_weld::WeldSize::FilletLeg { leg_mm } => {
                                     if ui.add(egui::DragValue::new(leg_mm).range(0.1..=100.0).speed(0.1).suffix(" mm")).changed() { changed = true; }
@@ -1147,16 +1149,17 @@ impl MyCadApp {
                                     }
                                 }
                                 mycad_ship_weld::WeldSize::Unspecified => {
-                                    if ui.button("设为角焊脚 6 mm").clicked() {
-                                        weld.joint_type = mycad_ship_weld::JointType::Fillet;
-                                        weld.size = mycad_ship_weld::WeldSize::FilletLeg { leg_mm: 6.0 };
-                                        changed = true;
-                                    }
-                                    if ui.button("设为有效厚度 4 mm").clicked() {
-                                        weld.size = mycad_ship_weld::WeldSize::EffectiveThroat { throat_mm: 4.0 };
-                                        changed = true;
-                                    }
+                                    set_fillet_size = ui.button("设为角焊脚 6 mm").clicked();
+                                    set_throat_size = ui.button("设为有效厚度 4 mm").clicked();
                                 }
+                            }
+                            if set_fillet_size {
+                                weld.joint_type = mycad_ship_weld::JointType::Fillet;
+                                weld.size = mycad_ship_weld::WeldSize::FilletLeg { leg_mm: 6.0 };
+                                changed = true;
+                            } else if set_throat_size {
+                                weld.size = mycad_ship_weld::WeldSize::EffectiveThroat { throat_mm: 4.0 };
+                                changed = true;
                             }
                         });
                         ui.horizontal(|ui| {
