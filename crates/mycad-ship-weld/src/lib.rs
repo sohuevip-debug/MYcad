@@ -36,7 +36,7 @@ pub enum MemberKind {
     Plate, Stiffener, Frame, Girder, Profile, Pipe, Bracket, Other(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct MemberRef {
     pub id: MemberId,
     pub source_document: String,
@@ -222,6 +222,28 @@ mod tests {
             review_status: ReviewStatus::Pending,
             process: None, position: None, quality_level: None, wps_id: None,
         }
+    }
+
+    #[test]
+    fn project_json_round_trips_members_and_welds() {
+        let project = WeldProject {
+            members: vec![MemberRef {
+                id: MemberId("plate-1".into()),
+                source_document: "ship.step".into(),
+                source_node_key: "root/plate-1".into(),
+                display_name: "Deck plate".into(),
+                kind: MemberKind::Plate,
+                thickness_mm: Some(12.0),
+                material: Some("AH36".into()),
+                bounds_min_mm: [0.0, 0.0, 0.0],
+                bounds_max_mm: [100.0, 200.0, 12.0],
+            }],
+            welds: vec![sample_weld()],
+            ..WeldProject::default()
+        };
+        let json = serde_json::to_string(&project).unwrap();
+        let restored: WeldProject = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, project);
     }
 
     #[test]
