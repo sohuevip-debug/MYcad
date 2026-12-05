@@ -5,8 +5,8 @@ edition = "2024"
 
 [dependencies]
 cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "31f919d57b3b979a7c2523cd5b1bb09cdd9d86a" }
-cadmpeg-ir = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "fe2f192d70f00db6e098b3b65dc5bf0a52fc3106" }
-cadmpeg-codec-inventor = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "fe2f192d70f00db6e098b3b65dc5bf0a52fc3106" }
-cadmpeg-codec-sldprt = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "fe2f192d70f00db6e098b3b65dc5bf0a52fc3106" }
-cadmpeg-tessellate = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "fe2f192d70f00db6e098b3b65dc5bf0a52fc3106" }
+cadmpeg-ir = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "cda1f992bd8c7e00ba4f9ddbfa4245920ad47dad" }
+cadmpeg-codec-inventor = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "cda1f992bd8c7e00ba4f9ddbfa4245920ad47dad" }
+cadmpeg-codec-sldprt = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "cda1f992bd8c7e00ba4f9ddbfa4245920ad47dad" }
+cadmpeg-tessellate = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "cda1f992bd8c7e00ba4f9ddbfa4245920ad47dad" }
 mycad-import-types = { path = "../mycad-import-types" }
