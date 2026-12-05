@@ -1,0 +1,196 @@
+//! Ship production weld domain model for MYcad.
+//!
+//! This crate deliberately contains no OCCT topology handles. Persistent weld
+//! records refer to stable member IDs and geometric path data; OCCT shapes are
+//! resolved by the host application's geometry adapter.
+
+use std::fmt;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MemberId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WeldId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemberKind {
+    Plate, Stiffener, Frame, Girder, Profile, Pipe, Bracket, Other(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemberRef {
+    pub id: MemberId,
+    pub source_document: String,
+    /// Stable source-node identity, never a display name or topology index.
+    pub source_node_key: String,
+    pub display_name: String,
+    pub kind: MemberKind,
+    pub thickness_mm: Option<f64>,
+    pub material: Option<String>,
+    pub bounds_min_mm: [f64; 3],
+    pub bounds_max_mm: [f64; 3],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JointType { Fillet, Butt, Lap, Tee, Corner, Plug, Slot, Saddle, Unknown }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WeldSide { Arrow, Other, Both, NotSpecified }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WeldContinuity {
+    Continuous,
+    Intermittent { segment_length_mm: f64, pitch_mm: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WeldSize {
+    FilletLeg { leg_mm: f64 },
+    EffectiveThroat { throat_mm: f64 },
+    Groove { depth_mm: Option<f64> },
+    Unspecified,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldPath {
+    /// Ordered world-space points in millimetres.
+    pub points_mm: Vec<[f64; 3]>,
+    pub closed: bool,
+}
+
+impl WeldPath {
+    pub fn polyline_length_mm(&self) -> f64 {
+        let length = self.points_mm.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>();
+        if self.closed && self.points_mm.len() > 2 {
+            length + distance(*self.points_mm.last().expect("length checked"), self.points_mm[0])
+        } else {
+            length
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetectionMethod { AssemblyContact, EdgeIntersection, ConcaveEdge, Manual, Imported }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewStatus { Pending, Accepted, Rejected, NeedsReview }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldRecord {
+    pub id: WeldId,
+    pub weld_number: String,
+    pub member_a: MemberId,
+    pub member_b: Option<MemberId>,
+    pub joint_type: JointType,
+    pub path: WeldPath,
+    pub size: WeldSize,
+    pub side: WeldSide,
+    pub continuity: WeldContinuity,
+    pub confidence: f32,
+    pub detection_method: DetectionMethod,
+    pub review_status: ReviewStatus,
+    pub process: Option<String>,
+    pub position: Option<String>,
+    pub quality_level: Option<String>,
+    pub wps_id: Option<String>,
+}
+
+impl WeldRecord {
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.weld_number.trim().is_empty() {
+            return Err(ValidationError::EmptyWeldNumber);
+        }
+        if !self.confidence.is_finite() || !(0.0..=1.0).contains(&self.confidence) {
+            return Err(ValidationError::InvalidConfidence);
+        }
+        if self.path.points_mm.len() < 2 || self.path.points_mm.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(ValidationError::InvalidPath);
+        }
+        match self.continuity {
+            WeldContinuity::Continuous => {}
+            WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => {
+                if !segment_length_mm.is_finite() || !pitch_mm.is_finite()
+                    || segment_length_mm <= 0.0 || pitch_mm < segment_length_mm
+                {
+                    return Err(ValidationError::InvalidIntermittentParameters);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldProject {
+    pub schema_version: u32,
+    pub units: String,
+    pub members: Vec<MemberRef>,
+    pub welds: Vec<WeldRecord>,
+}
+
+impl Default for WeldProject {
+    fn default() -> Self {
+        Self { schema_version: SCHEMA_VERSION, units: "mm".into(), members: Vec::new(), welds: Vec::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValidationError {
+    EmptyWeldNumber, InvalidConfidence, InvalidPath, InvalidIntermittentParameters,
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{self:?}") }
+}
+impl std::error::Error for ValidationError {}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_weld() -> WeldRecord {
+        WeldRecord {
+            id: WeldId("weld-1".into()),
+            weld_number: "W-001".into(),
+            member_a: MemberId("plate-1".into()),
+            member_b: Some(MemberId("stiffener-1".into())),
+            joint_type: JointType::Fillet,
+            path: WeldPath { points_mm: vec![[0.0, 0.0, 0.0], [3.0, 4.0, 0.0]], closed: false },
+            size: WeldSize::FilletLeg { leg_mm: 5.0 },
+            side: WeldSide::Both,
+            continuity: WeldContinuity::Continuous,
+            confidence: 0.98,
+            detection_method: DetectionMethod::AssemblyContact,
+            review_status: ReviewStatus::Pending,
+            process: None, position: None, quality_level: None, wps_id: None,
+        }
+    }
+
+    #[test]
+    fn calculates_path_length() {
+        assert!((sample_weld().path.polyline_length_mm() - 5.0).abs() < 1e-9);
+    }
+    #[test]
+    fn validates_basic_weld_record() { assert!(sample_weld().validate().is_ok()); }
+    #[test]
+    fn rejects_invalid_confidence() {
+        let mut weld = sample_weld();
+        weld.confidence = 1.5;
+        assert_eq!(weld.validate(), Err(ValidationError::InvalidConfidence));
+    }
+    #[test]
+    fn rejects_invalid_intermittent_pitch() {
+        let mut weld = sample_weld();
+        weld.continuity = WeldContinuity::Intermittent { segment_length_mm: 50.0, pitch_mm: 30.0 };
+        assert_eq!(weld.validate(), Err(ValidationError::InvalidIntermittentParameters));
+    }
+}
