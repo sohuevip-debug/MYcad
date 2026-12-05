@@ -25,7 +25,7 @@ egui-wgpu = "0.38"
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 rfd = "0.16"
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "951472a1a5398876310c76f79d888a9e09d3e0c3", features = ["source"] }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "dec5c44e9fa93485b1b656e3dd20e83b01a87a0c", features = ["source"] }
 mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
