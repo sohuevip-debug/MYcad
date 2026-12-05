@@ -39,17 +39,28 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
 }
 
 pub fn import_with_diagnostics(path: &Path) -> Result<ImportOutput, String> {
-    import_recursive(path, &mut HashSet::new(), &mut HashMap::new())
+    import_with_configuration(path, None)
+}
+
+/// Import a SolidWorks document using a requested root configuration.
+/// External SolidWorks references use the configuration stored on each occurrence.
+pub fn import_with_configuration(
+    path: &Path,
+    configuration: Option<&str>,
+) -> Result<ImportOutput, String> {
+    import_recursive(path, configuration, &mut HashSet::new(), &mut HashMap::new())
 }
 
 fn import_recursive(
     path: &Path,
+    configuration: Option<&str>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, ImportOutput>,
+    cache: &mut HashMap<(PathBuf, Option<String>), ImportOutput>,
 ) -> Result<ImportOutput, String> {
     let canonical_path = fs::canonicalize(path)
         .map_err(|error| format!("CAD 文件路径无法解析：{}：{error}", path.display()))?;
-    if let Some(cached) = cache.get(&canonical_path) {
+    let cache_key = (canonical_path.clone(), configuration.map(str::to_owned));
+    if let Some(cached) = cache.get(&cache_key) {
         return Ok(cached.clone());
     }
     if !active_paths.insert(canonical_path.clone()) {
@@ -62,10 +73,12 @@ fn import_recursive(
     let bytes = fs::read(path).map_err(|error| format!("读取 CAD 文件失败：{error}"))?;
     let started = std::time::Instant::now();
 
+    let mut decode_options = DecodeOptions::default();
+    decode_options.configuration = configuration.map(str::to_owned);
     let decoded = match extension.as_str() {
         "ipt" | "iam" => InventorCodec.decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
             .map_err(|error| format!("Inventor 解码失败：{error}"))?,
-        "sldprt" | "sldasm" => SldprtCodec.decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        "sldprt" | "sldasm" => SldprtCodec.decode(&mut Cursor::new(&bytes), &decode_options)
             .map_err(|error| format!("SolidWorks 解码失败：{error}"))?,
         _ => return Err(format!("不支持的 cadmpeg 文件扩展名：.{extension}")),
     };
@@ -118,7 +131,7 @@ fn import_recursive(
     })();
     active_paths.remove(&canonical_path);
     let imported = result?;
-    cache.insert(canonical_path, imported.clone());
+    cache.insert(cache_key, imported.clone());
     Ok(imported)
 }
 
@@ -129,7 +142,7 @@ fn resolve_external_occurrences(
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, ImportOutput>,
+    cache: &mut HashMap<(PathBuf, Option<String>), ImportOutput>,
     output: &mut Vec<ImportedModel>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -168,7 +181,7 @@ fn walk_external_occurrences(
     definition_by_id: &HashMap<&str, &ProductDefinition>,
     occurrence_by_id: &HashMap<&str, &Occurrence>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, ImportOutput>,
+    cache: &mut HashMap<(PathBuf, Option<String>), ImportOutput>,
     output: &mut Vec<ImportedModel>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -205,7 +218,7 @@ fn walk_external_occurrences(
                 })?;
                 let resolved_path = resolve_external_path(source_path, reference.as_str())
                     .map_err(|error| format!("解析外部组件引用 {} 失败：{error}", reference.as_str()))?;
-                let mut child_import = import_recursive(&resolved_path, active_paths, cache)
+                let mut child_import = import_recursive(&resolved_path, document.object.as_deref(), active_paths, cache)
                     .map_err(|error| format!("解析外部组件 {} 失败：{error}", resolved_path.display()))?;
                 diagnostics.extend(child_import.diagnostics.iter().cloned());
                 for model in &mut child_import.models {
