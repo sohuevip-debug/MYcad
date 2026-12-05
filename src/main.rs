@@ -1047,6 +1047,10 @@ impl MyCadApp {
         ui.heading("焊接接头候选");
         ui.label(format!("候选数量：{}", self.weld_candidates.len()));
         ui.label(format!("OCCT 边-面焊缝路径：{} 条（全部待人工复核）", self.weld_path_evidence.len()));
+        ui.horizontal(|ui| {
+            if ui.button("打开焊缝工程").clicked() { self.open_weld_project_json(); }
+            if ui.button("保存焊缝工程").clicked() { self.save_weld_project_json(); }
+        });
         if !self.weld_path_evidence.is_empty() {
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 for (index, path) in self.weld_path_evidence.iter().enumerate() {
@@ -1133,6 +1137,46 @@ impl MyCadApp {
                 });
             }
         });
+    }
+
+    fn save_weld_project_json(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("MYcad_weld_project.json")
+            .add_filter("MYcad 焊缝工程", &["json"])
+            .save_file()
+        else { return; };
+        match mycad_ship_weld::save_project_json(&path, &self.weld_project) {
+            Ok(()) => {
+                self.status = format!("焊缝工程已保存：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("焊缝工程保存失败：{error:?}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn open_weld_project_json(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("MYcad 焊缝工程", &["json"])
+            .pick_file()
+        else { return; };
+        match mycad_ship_weld::load_project_json(&path) {
+            Ok(project) => {
+                let weld_count = project.welds.len();
+                let member_count = project.members.len();
+                self.weld_project = project;
+                self.weld_candidates.clear();
+                self.weld_path_evidence.clear();
+                self.status = format!("焊缝工程已载入：{member_count} 个构件，{weld_count} 条焊缝");
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("焊缝工程载入失败：{error:?}");
+                self.log(self.status.clone());
+            }
+        }
     }
 
     fn export_accepted_welds_csv(&mut self) {
