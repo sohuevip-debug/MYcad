@@ -99,7 +99,6 @@ struct ModelItem {
 #[derive(Default)]
 struct ModelTreeNode {
     name: String,
-    path: Vec<String>,
     identity_path: Vec<String>,
     children: Vec<ModelTreeNode>,
     child_lookup: std::collections::HashMap<String, usize>,
@@ -121,13 +120,10 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
             let index = if let Some(&index) = node.child_lookup.get(key) {
                 index
             } else {
-                let mut path = node.path.clone();
-                path.push(part.clone());
                 let mut identity_path = node.identity_path.clone();
                 identity_path.push(key.to_string());
                 node.children.push(ModelTreeNode {
                     name: part.clone(),
-                    path,
                     identity_path,
                     ..Default::default()
                 });
