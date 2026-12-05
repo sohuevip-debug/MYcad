@@ -11,7 +11,8 @@ use mycad_import_types::ImportedModel;
 use rvm_rs::{
     Store, Visitor, parse_rvm, traverse,
     export::tessellator::{Tessellate, get_scale},
-    store::{Attribute, Geometry, GeometryKind, GeometryId, Node, NodeId, NodeKind},
+    math::BBox3,
+    store::{Attribute, Geometry, GeometryKind, GeometryId, GeometryType, Node, NodeId, NodeKind},
 };
 
 
@@ -19,30 +20,32 @@ use rvm_rs::{
 /// non-analytic geometry deliberately remain mesh-only until topology closure
 /// and sewing can be proven; a triangle mesh is never promoted to an exact solid.
 fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
-    let mut solid = match &geometry.kind {
+    let (mut solid, base_volume) = match &geometry.kind {
         GeometryKind::Box(value) => {
             let [x, y, z] = value.lengths;
             if ![x, y, z].iter().all(|v| v.is_finite() && *v > 0.0) {
                 return Err("RVM Box 尺寸无效，不能构造 B-Rep".into());
             }
-            Solid::cube(
+            (Solid::cube(
                 DVec3::new(-(x as f64) * 0.5, -(y as f64) * 0.5, -(z as f64) * 0.5),
                 DVec3::new((x as f64) * 0.5, (y as f64) * 0.5, (z as f64) * 0.5),
-            )
+            ), (x as f64) * (y as f64) * (z as f64))
         }
         GeometryKind::Cylinder(value) => {
             if !value.radius.is_finite() || value.radius <= 0.0
                 || !value.height.is_finite() || value.height <= 0.0 {
                 return Err("RVM Cylinder 半径或高度无效，不能构造 B-Rep".into());
             }
-            Solid::cylinder(value.radius as f64, DVec3::Z * value.height as f64)
-                .translate(DVec3::Z * (-(value.height as f64) * 0.5))
+            (Solid::cylinder(value.radius as f64, DVec3::Z * value.height as f64)
+                .translate(DVec3::Z * (-(value.height as f64) * 0.5)),
+             std::f64::consts::PI * (value.radius as f64).powi(2) * value.height as f64)
         }
         GeometryKind::Sphere(value) => {
             if !value.radius.is_finite() || value.radius <= 0.0 {
                 return Err("RVM Sphere 半径无效，不能构造 B-Rep".into());
             }
-            Solid::sphere(value.radius as f64)
+            (Solid::sphere(value.radius as f64),
+             (4.0 / 3.0) * std::f64::consts::PI * (value.radius as f64).powi(3))
         }
         GeometryKind::FacetGroup(_) => {
             return Err("RVM FacetGroup 是多边形片组；尚未完成闭合流形检查和 OCCT Sewing，保留网格，不冒充精确 B-Rep".into());
@@ -108,14 +111,34 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
         b: (color & 0xff) as f32 / 255.0,
     });
     let volume = solid.volume();
-    if !volume.is_finite() || volume <= 0.0 {
-        return Err("OCCT 原生实体构造后体积无效，已拒绝作为精确 B-Rep".into());
+    let expected_volume = base_volume * (scale.x as f64).powi(3);
+    let volume_tolerance = expected_volume.abs().max(1.0) * 1.0e-6;
+    if !volume.is_finite() || volume <= 0.0
+        || !expected_volume.is_finite()
+        || (volume - expected_volume).abs() > volume_tolerance {
+        return Err(format!(
+            "OCCT 原生实体体积校验失败：实际 {:.9} mm³，参数期望 {:.9} mm³",
+            volume, expected_volume
+        ));
     }
     let mut bytes = Vec::new();
     Solid::write_brep(std::iter::once(&solid), &mut bytes)
         .map_err(|error| format!("OCCT B-Rep 序列化失败：{error}"))?;
     if bytes.is_empty() {
         return Err("OCCT B-Rep 序列化结果为空".into());
+    }
+    let restored = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice()))
+        .map_err(|error| format!("OCCT B-Rep 回读校验失败：{error:?}"))?;
+    if restored.len() != 1 {
+        return Err(format!("OCCT B-Rep 回读实体数量异常：{}", restored.len()));
+    }
+    let restored_volume = restored[0].volume();
+    if !restored_volume.is_finite()
+        || (restored_volume - expected_volume).abs() > volume_tolerance {
+        return Err(format!(
+            "OCCT B-Rep 回读体积校验失败：实际 {:.9} mm³，期望 {:.9} mm³",
+            restored_volume, expected_volume
+        ));
     }
     Ok(Some(bytes))
 }
@@ -124,16 +147,59 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
 mod native_brep_transform_tests {
     use super::*;
 
+    fn geometry(kind: GeometryKind, transform: Affine3A) -> Geometry {
+        Geometry {
+            kind,
+            geo_type: GeometryType::Primitive,
+            transform,
+            bbox_local: BBox3::default(),
+            bbox_world: BBox3::default(),
+            color: 0,
+            transparency: 0,
+            sample_start_angle: 0.0,
+            color_name: None,
+            color_rgb: 0x80a0c0,
+            next: None,
+        }
+    }
+
     #[test]
     fn exact_transform_accepts_identity_and_uniform_scale() {
-        let identity = glam::Affine3A::IDENTITY;
+        let identity = Affine3A::IDENTITY;
         let (scale, _, translation) = identity.to_scale_rotation_translation();
         assert!((scale.x - 1.0).abs() < 1.0e-6);
-        assert_eq!(translation, glam::Vec3::ZERO);
+        assert_eq!(translation, Vec3::ZERO);
 
-        let uniform = glam::Affine3A::from_scale(glam::Vec3::splat(2.5));
+        let uniform = Affine3A::from_scale(Vec3::splat(2.5));
         let (scale, _, _) = uniform.to_scale_rotation_translation();
         assert!((scale.x - 2.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn box_cylinder_and_sphere_produce_roundtrip_breps_with_expected_volume() {
+        let cases = [
+            (GeometryKind::Box(rvm_rs::store::geometry::Box { lengths: [20.0, 30.0, 40.0] }), 24_000.0),
+            (GeometryKind::Cylinder(rvm_rs::store::geometry::Cylinder { radius: 5.0, height: 20.0 }), std::f64::consts::PI * 500.0),
+            (GeometryKind::Sphere(rvm_rs::store::geometry::Sphere { radius: 10.0 }), (4.0 / 3.0) * std::f64::consts::PI * 1_000.0),
+        ];
+
+        for (kind, expected_volume) in cases {
+            let model = geometry(kind, Affine3A::IDENTITY);
+            let bytes = build_native_brep(&model).expect("native B-Rep construction").expect("supported primitive");
+            let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice())).expect("B-Rep roundtrip");
+            assert_eq!(solids.len(), 1);
+            assert!((solids[0].volume() - expected_volume).abs() <= expected_volume.max(1.0) * 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn non_uniform_scale_is_rejected_instead_of_approximated() {
+        let model = geometry(
+            GeometryKind::Box(rvm_rs::store::geometry::Box { lengths: [10.0, 20.0, 30.0] }),
+            Affine3A::from_scale(Vec3::new(1.0, 2.0, 1.0)),
+        );
+        let error = build_native_brep(&model).expect_err("non-uniform scale must be rejected");
+        assert!(error.contains("非均匀缩放"));
     }
 }
 
