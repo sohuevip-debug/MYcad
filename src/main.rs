@@ -13,6 +13,13 @@ use mycad_import_types::ImportedModel;
 use mycad_ship_weld::{detect_candidates, DetectionOptions, JointCandidate, MemberId, MemberKind, MemberRef};
 
 
+fn source_document_for_model(model: &ImportedModel, current_file: Option<&PathBuf>) -> String {
+    model.hierarchy.first().filter(|name| !name.trim().is_empty()).cloned()
+        .or_else(|| current_file.and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "unspecified-document".into())
+}
+
 fn startup_log(message: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("MYcad-startup.log");
@@ -925,7 +932,7 @@ impl MyCadApp {
         // so the weld engine sees components, not arbitrary tessellation chunks.
         let mut grouped: BTreeMap<String, MemberRef> = BTreeMap::new();
         for (index, model) in self.models.iter().enumerate() {
-            let document = model.hierarchy.first().cloned().unwrap_or_default();
+            let document = source_document_for_model(model, self.current_file.as_ref());
             let node_key = if model.hierarchy_keys.is_empty() {
                 format!("{document}/unkeyed-primitive:{index}:{}", model.name)
             } else {
