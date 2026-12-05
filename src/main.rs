@@ -832,6 +832,9 @@ impl MyCadApp {
         )
         .color("#8aa9c9");
         let metrics = ModelMetrics {
+            hierarchy: vec!["示例文档".into()],
+            hierarchy_keys: vec!["demo-document".into()],
+            name: "示例零件（长方体）".into(),
             bounds: solid.bounding_box(),
             volume: solid.volume(),
             area: solid.area(),
