@@ -494,10 +494,11 @@ fn emit_body(
     Ok(())
 }
 
-/// Resolve a direct (definition-local) appearance binding to its diffuse
-/// color. A binding with an occurrence path is intentionally not treated as
-/// definition-wide: doing so would leak one instance's material onto every
-/// placement of a repeated component.
+/// Resolve a body/face appearance binding to its diffuse color. Exact
+/// occurrence paths are matched before definition-wide bindings so a material
+/// override on one repeated instance cannot leak onto its siblings. Paths
+/// that select a non-default configuration are left to a configuration-aware
+/// importer rather than being applied to the wrong active state.
 fn appearance_color(
     ir: &CadIr,
     target: &AppearanceTarget,
@@ -509,7 +510,8 @@ fn appearance_color(
             Some(path) => {
                 path.0.len() == occurrence_path.len()
                     && path.0.iter().zip(occurrence_path).all(|(step, id)| {
-                        matches!(&step.occurrence, StepRef::Occurrence(occurrence) if occurrence.as_str() == id)
+                        step.configuration.is_none()
+                            && matches!(&step.occurrence, StepRef::Occurrence(occurrence) if occurrence.as_str() == id)
                     })
             }
         }
