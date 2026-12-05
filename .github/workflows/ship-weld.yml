@@ -68,6 +68,11 @@ jobs:
           if (!(Test-Path "$env:OCCT_ROOT/include/opencascade") -and !(Test-Path "$env:OCCT_ROOT/inc") -and !(Test-Path "$env:OCCT_ROOT/include")) {
             throw "OCCT headers missing from OCCT_ROOT after extraction"
           }
+          $libDir = @("$env:OCCT_ROOT/lib", "$env:OCCT_ROOT/win64/vc14/lib") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($null -eq $libDir) { throw "OCCT library directory not found" }
+          if (!(Test-Path (Join-Path $libDir "TKBinXCAF.lib"))) {
+            throw "OCCT prebuilt revision mismatch: TKBinXCAF.lib missing from $libDir"
+          }
       - name: Check weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
