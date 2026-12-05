@@ -156,44 +156,63 @@ fn draw_model_tree_node(
         let all_visible = !child.model_indices.is_empty()
             && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
         let mut visible = all_visible;
-        ui.horizontal(|ui| {
-            // Never let an imported source name determine the side-panel's minimum width.
-            ui.set_max_width(340.0);
-            ui.set_min_width(0.0);
-            if ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
-                actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
-            }
-            let max_chars = ((ui.available_width() - 24.0) / 14.0)
-                .floor()
-                .clamp(6.0, 20.0) as usize;
-            let display_name: String = child.name.chars().take(max_chars).collect();
-            let display_name = if child.name.chars().count() > max_chars {
-                format!("{display_name}…")
-            } else {
-                display_name
-            };
-            let header = egui::CollapsingHeader::new(display_name)
-                .id_salt(child.identity_path.clone())
-                .default_open(child.identity_path.len() <= 2)
-                .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
-            header.header_response.on_hover_text(&child.name);
-        });
+        // Give every row an explicit width. A nested CollapsingHeader otherwise
+        // measures its descendants' intrinsic width and can push the side panel
+        // beyond the viewport when an RVM node contains a very long source name.
+        let row_width = ui.available_width().clamp(1.0, 340.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(row_width, ui.spacing().interact_size.y),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |row_ui| {
+                row_ui.set_width(row_width);
+                row_ui.set_max_width(row_width);
+                row_ui.set_min_width(0.0);
+                if row_ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
+                    actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
+                }
+                let available = row_ui.available_width().max(1.0);
+                let max_chars = ((available - 28.0) / 8.0).floor().clamp(4.0, 24.0) as usize;
+                let display_name: String = child.name.chars().take(max_chars).collect();
+                let display_name = if child.name.chars().count() > max_chars {
+                    format!("{display_name}…")
+                } else {
+                    display_name
+                };
+                let header = egui::CollapsingHeader::new(display_name)
+                    .id_salt(child.identity_path.clone())
+                    .default_open(child.identity_path.len() <= 2)
+                    .show(row_ui, |ui| {
+                        ui.set_max_width(row_width);
+                        ui.set_min_width(0.0);
+                        draw_model_tree_node(ui, child, models, actions)
+                    });
+                header.header_response.on_hover_text(&child.name);
+            },
+        );
     }
     for &index in &node.direct_model_indices {
         let Some(model) = models.get(index) else { continue };
         let mut visible = model.visible;
         let mut selected = false;
-        ui.horizontal(|ui| {
-            if ui.checkbox(&mut visible, "").changed() {
-                actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
-            }
-            let label_width = ui.available_width().max(40.0);
-            let response = ui.add_sized(
-                [label_width, 20.0],
-                egui::Label::new(format!("◇ {}", model.name)).truncate(),
-            );
-            selected = response.on_hover_text(&model.name).clicked();
-        });
+        let row_width = ui.available_width().clamp(1.0, 340.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(row_width, 20.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |row_ui| {
+                row_ui.set_width(row_width);
+                row_ui.set_max_width(row_width);
+                row_ui.set_min_width(0.0);
+                if row_ui.checkbox(&mut visible, "").changed() {
+                    actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
+                }
+                let label_width = row_ui.available_width().max(1.0);
+                let response = row_ui.add_sized(
+                    [label_width, 20.0],
+                    egui::Label::new(format!("◇ {}", model.name)).truncate(),
+                );
+                selected = response.on_hover_text(&model.name).clicked();
+            },
+        );
         if selected {
             actions.push(ModelTreeAction::Select(index));
         }
@@ -1977,7 +1996,10 @@ impl eframe::App for MyCadApp {
             .max_size(340.0)
             .resizable(true)
             .show(ui, |ui| {
-                // Keep the content region bounded even when imported CAD names are enormous.
+                // The panel, scroll viewport, and each tree row all have a hard
+                // width ceiling; imported names must never participate in sizing.
+                let panel_width = ui.available_width().clamp(165.0, 340.0);
+                ui.set_width(panel_width);
                 ui.set_max_width(340.0);
                 ui.set_min_width(0.0);
                 ui.heading("模型结构");
@@ -2015,9 +2037,14 @@ impl eframe::App for MyCadApp {
                         self.model_tree_cache = Some(build_model_tree(&self.models));
                     }
                     let tree = self.model_tree_cache.as_ref().expect("model tree cache initialized");
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        draw_model_tree_node(ui, tree, &self.models, &mut tree_actions);
-                    });
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(panel_width);
+                            ui.set_max_width(340.0);
+                            ui.set_min_width(0.0);
+                            draw_model_tree_node(ui, tree, &self.models, &mut tree_actions);
+                        });
                 }
                 for action in tree_actions {
                     match action {
