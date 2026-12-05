@@ -6,3 +6,4 @@ description = "Ship production weld data model and validation for MYcad"
 license = "MIT"
 
 [dependencies]
+mycad-import-types = { path = "../mycad-import-types" }
