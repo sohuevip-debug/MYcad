@@ -1211,6 +1211,7 @@ impl MyCadApp {
                             .and_then(|name| name.to_str())
                             .unwrap_or("STEP 文档")
                             .to_string();
+                        self.weld_candidates.clear();
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
                             hierarchy_keys: metrics.hierarchy_keys,
@@ -1309,6 +1310,7 @@ impl MyCadApp {
                             });
                             meshes.push(imported.mesh);
                         }
+                        self.weld_candidates.clear();
                         self.models = imported_models;
                         self.model_tree_cache = None;
                         self.meshes = meshes;
