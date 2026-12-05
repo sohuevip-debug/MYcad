@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "1e149db47e282e70e8e4d062398bbafdc3b9b644" }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "f51a27bd017ad55c2d84718fb3493a54b13abbef" }
 gltf = { version = "1.4", features = ["import"] }
 rvt = "0.27.0"
 mycad-import-types = { path = "../mycad-import-types" }

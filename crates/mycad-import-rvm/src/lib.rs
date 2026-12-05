@@ -569,6 +569,10 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
         translation.z as f64,
     ));
 
+    if !solid.is_valid() {
+        return Err("OCCT 原生 B-Rep 构造后未通过 BRepCheck_Analyzer 有效性检查".into());
+    }
+
     let color = geometry.color_rgb;
     solid = solid.color(Color {
         r: ((color >> 16) & 0xff) as f32 / 255.0,
@@ -596,6 +600,9 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
         .map_err(|error| format!("OCCT B-Rep 回读校验失败：{error:?}"))?;
     if restored.len() != 1 {
         return Err(format!("OCCT B-Rep 回读实体数量异常：{}", restored.len()));
+    }
+    if !restored[0].is_valid() {
+        return Err("OCCT B-Rep 回读后未通过 BRepCheck_Analyzer 有效性检查".into());
     }
     let restored_volume = restored[0].volume();
     if !restored_volume.is_finite()
