@@ -1,0 +1,43 @@
+name: Ship weld module checks
+
+on:
+  push:
+    branches: [feature/ship-weld-production]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'crates/mycad-ship-weld/**'
+      - 'crates/mycad-import-types/**'
+      - '.github/workflows/ship-weld.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'crates/mycad-ship-weld/**'
+      - 'crates/mycad-import-types/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ship-weld-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ship-weld-windows
+      - name: Check weld crate
+        run: cargo check -p mycad-ship-weld
+      - name: Test weld crate
+        run: cargo test -p mycad-ship-weld
+      - name: Check MYcad integration
+        run: cargo check -p mycad
