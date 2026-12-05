@@ -352,7 +352,7 @@ mod native_brep_transform_tests {
     }
 
     #[test]
-    fn pyramid_snout_tori_and_spherical_dish_roundtrip_as_exact_breps() {
+    fn pyramid_snout_tori_and_both_dishes_roundtrip_as_exact_breps() {
         let cases = [
             (
                 GeometryKind::Pyramid(rvm_rs::store::geometry::Pyramid {
@@ -389,6 +389,18 @@ mod native_brep_transform_tests {
                 }),
                 std::f64::consts::PI * 5.0 * (3.0 * 144.0 + 25.0) / 6.0,
             ),
+            (
+                GeometryKind::EllipticalDish(rvm_rs::store::geometry::EllipticalDish {
+                    base_radius: 12.0, height: 5.0,
+                }),
+                2.0 * std::f64::consts::PI * 144.0 * 5.0 / 3.0,
+            ),
+            (
+                GeometryKind::EllipticalDish(rvm_rs::store::geometry::EllipticalDish {
+                    base_radius: 4.0, height: 9.0,
+                }),
+                2.0 * std::f64::consts::PI * 16.0 * 9.0 / 3.0,
+            ),
         ];
         for (kind, expected_volume) in cases {
             let model = geometry(kind, Affine3A::IDENTITY);
@@ -412,13 +424,6 @@ mod native_brep_transform_tests {
         );
         assert!(build_native_brep(&sheared).expect_err("sheared cap must remain mesh-only").contains("剪切角"));
 
-        let elliptical = geometry(
-            GeometryKind::EllipticalDish(rvm_rs::store::geometry::EllipticalDish {
-                base_radius: 12.0, height: 5.0,
-            }),
-            Affine3A::IDENTITY,
-        );
-        assert!(build_native_brep(&elliptical).expect_err("ellipse must not be approximated").contains("椭圆母线"));
     }
 
     #[test]
