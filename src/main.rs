@@ -1091,19 +1091,16 @@ impl MyCadApp {
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
                         ui.label(format!("路径点：{} · 焊脚尺寸：待指定", weld.path.points_mm.len()));
                         ui.horizontal(|ui| {
-                            if ui.add_enabled(weld.review_status != mycad_ship_weld::ReviewStatus::Accepted,
-                                egui::Button::new("接受")).clicked() {
-                                weld.review_status = mycad_ship_weld::ReviewStatus::Accepted;
-                                changed = true;
+                            let review_open = matches!(weld.review_status,
+                                mycad_ship_weld::ReviewStatus::Pending | mycad_ship_weld::ReviewStatus::NeedsReview);
+                            if ui.add_enabled(review_open, egui::Button::new("接受")).clicked() {
+                                changed |= weld.transition_review_status(mycad_ship_weld::ReviewStatus::Accepted).is_ok();
                             }
-                            if ui.add_enabled(weld.review_status != mycad_ship_weld::ReviewStatus::Rejected,
-                                egui::Button::new("驳回")).clicked() {
-                                weld.review_status = mycad_ship_weld::ReviewStatus::Rejected;
-                                changed = true;
+                            if ui.add_enabled(review_open, egui::Button::new("驳回")).clicked() {
+                                changed |= weld.transition_review_status(mycad_ship_weld::ReviewStatus::Rejected).is_ok();
                             }
-                            if ui.button("恢复待审核").clicked() {
-                                weld.review_status = mycad_ship_weld::ReviewStatus::NeedsReview;
-                                changed = true;
+                            if !review_open {
+                                ui.label("审核终态已锁定");
                             }
                         });
                     });
