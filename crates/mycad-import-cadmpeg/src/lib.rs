@@ -2,6 +2,7 @@ use cadrum::{DVec3, Mesh};
 use cadmpeg_codec_inventor::InventorCodec;
 use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_ir::{
+    appearance::AppearanceTarget,
     codec::{Codec, DecodeOptions},
     document::CadIr,
     math::Vector3,
@@ -419,6 +420,11 @@ fn emit_body(
         colormap: HashMap::new(),
         edges: Vec::new(),
     };
+    // Explicit body/face appearance bindings override the fallback colors
+    // carried directly by the topology records. Instance-scoped bindings are
+    // handled separately once the complete occurrence path is available.
+    let body_color = appearance_color(ir, &AppearanceTarget::Body(body.id.clone()))
+        .or(body.color);
     for face in ir.geometry.faces.iter().filter(|face| shell_ids.contains(face.shell.as_str())) {
         let face_mesh = match tessellator.face(&face.id) {
             Ok(mesh) => mesh,
@@ -432,8 +438,12 @@ fn emit_body(
         }
         let base = mesh.vertices.len();
         let face_id = stable_face_id(face.id.as_str());
-        // A face-level display color overrides the body's fallback color.
-        if let Some(color) = face.color.or(body.color).map(ir_color_to_cadrum) {
+        // Face appearance wins over body appearance, which in turn wins
+        // over the topology's own body color.
+        let face_color = appearance_color(ir, &AppearanceTarget::Face(face.id.clone()))
+            .or(face.color)
+            .or(body_color);
+        if let Some(color) = face_color.map(ir_color_to_cadrum) {
             mesh.colormap.insert(face_id, color);
         }
         for point in &face_mesh.positions {
@@ -477,6 +487,21 @@ fn emit_body(
         mesh,
     });
     Ok(())
+}
+
+/// Resolve a direct (definition-local) appearance binding to its diffuse
+/// color. A binding with an occurrence path is intentionally not treated as
+/// definition-wide: doing so would leak one instance's material onto every
+/// placement of a repeated component.
+fn appearance_color(ir: &CadIr, target: &AppearanceTarget) -> Option<IrColor> {
+    ir.model.appearance_bindings.iter()
+        .filter(|binding| binding.target.path.is_none() && &binding.target.entity == target)
+        .filter_map(|binding| {
+            ir.model.appearances.iter()
+                .find(|appearance| appearance.id == binding.appearance)
+                .and_then(|appearance| appearance.base_color)
+        })
+        .last()
 }
 
 fn transform_point(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
