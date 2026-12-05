@@ -184,12 +184,8 @@ fn walk_external_occurrences(
                 let reference = document.path.as_ref().ok_or_else(|| {
                     format!("外部 CAD 零件 {} 没有可用路径", child.id.as_str())
                 })?;
-                let referenced_path = PathBuf::from(reference.as_str());
-                let resolved_path = if referenced_path.is_absolute() {
-                    referenced_path
-                } else {
-                    source_path.parent().unwrap_or_else(|| Path::new(".")).join(referenced_path)
-                };
+                let resolved_path = resolve_external_path(source_path, reference.as_str())
+                    .map_err(|error| format!("解析外部组件引用 {} 失败：{error}", reference.as_str()))?;
                 let mut child_models = import_recursive(&resolved_path, active_paths, cache)
                     .map_err(|error| format!("解析外部组件 {} 失败：{error}", resolved_path.display()))?;
                 for model in &mut child_models {
@@ -217,6 +213,42 @@ fn walk_external_occurrences(
     }
     visited_definitions.remove(&definition_key);
     Ok(())
+}
+
+/// Resolve a CAD external-document reference without silently substituting a
+/// different file. Some assemblies retain an absolute path from the machine on
+/// which they were authored; when that path is stale, a same-directory file
+/// with the exact referenced filename is a safe, deterministic fallback.
+fn resolve_external_path(source_path: &Path, reference: &str) -> Result<PathBuf, String> {
+    let normalized = reference.replace('\\\\', "/");
+    let referenced_path = PathBuf::from(&normalized);
+    let source_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut candidates = Vec::new();
+
+    if referenced_path.is_absolute() {
+        candidates.push(referenced_path.clone());
+    } else {
+        candidates.push(source_dir.join(&referenced_path));
+    }
+
+    if let Some(file_name) = referenced_path.file_name() {
+        let sibling = source_dir.join(file_name);
+        if !candidates.iter().any(|candidate| candidate == &sibling) {
+            candidates.push(sibling);
+        }
+    }
+
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+
+    let checked = candidates.iter()
+        .map(|candidate| candidate.display().to_string())
+        .collect::<Vec<_>>()
+        .join("；");
+    Err(format!("找不到外部 CAD 文件“{reference}”；已检查：{checked}"))
 }
 
 fn place_imported_model(model: &mut ImportedModel, transform: Transform) {
@@ -479,6 +511,51 @@ fn body_display_name(body: &Body) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_reference_falls_back_to_same_directory_filename() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let root = std::env::temp_dir().join(format!(
+            "mycad-cadmpeg-reference-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let assembly = root.join("assembly.sldasm");
+        let part = root.join("part.sldprt");
+        std::fs::write(&assembly, []).unwrap();
+        std::fs::write(&part, []).unwrap();
+
+        let resolved = resolve_external_path(&assembly, r"C:\\old-machine\\project\\part.sldprt")
+            .unwrap();
+        assert_eq!(resolved, part);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn external_reference_prefers_existing_relative_subdirectory() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let root = std::env::temp_dir().join(format!(
+            "mycad-cadmpeg-relative-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(root.join("components")).unwrap();
+        let assembly = root.join("assembly.iam");
+        let part = root.join("components").join("part.ipt");
+        std::fs::write(&assembly, []).unwrap();
+        std::fs::write(&part, []).unwrap();
+
+        let resolved = resolve_external_path(&assembly, "components/part.ipt").unwrap();
+        assert_eq!(resolved, part);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn affine_normal_transform_uses_inverse_transpose() {
