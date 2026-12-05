@@ -66,7 +66,7 @@ fn record_row(weld: &WeldRecord) -> String {
 }
 
 fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\\r', '\\n']) {
+    if value.chars().any(|c| c == ',' || c == '"' || c == '\r' || c == '\n') {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.to_string()
