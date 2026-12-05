@@ -10,6 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
+use mycad_ship_weld::{detect_candidates, DetectionOptions, JointCandidate, MemberId, MemberKind, MemberRef};
 
 
 fn startup_log(message: &str) {
@@ -765,6 +766,7 @@ struct MyCadApp {
     pending_load: Option<mpsc::Receiver<StepLoadMessage>>,
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
+    weld_candidates: Vec<JointCandidate>,
 }
 
 impl MyCadApp {
@@ -812,6 +814,7 @@ impl MyCadApp {
             pending_load: None,
             loading_path: None,
             loading_started: None,
+            weld_candidates: Vec::new(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -908,6 +911,101 @@ impl MyCadApp {
         self.geometry_dirty = true;
         self.status = format!("网格更新完成：{} 个独立实体网格", self.meshes.len());
         self.render_dirty = true;
+    }
+
+    fn detect_weld_candidates(&mut self) {
+        use std::collections::BTreeMap;
+
+        // STEP solids and imported mesh primitives may contain several geometry
+        // fragments for one source component. Aggregate by stable hierarchy keys
+        // so the weld engine sees components, not arbitrary tessellation chunks.
+        let mut grouped: BTreeMap<String, MemberRef> = BTreeMap::new();
+        for (index, model) in self.models.iter().enumerate() {
+            let document = model.hierarchy.first().cloned().unwrap_or_default();
+            let node_key = if model.hierarchy_keys.is_empty() {
+                format!("{document}/unkeyed-primitive:{index}:{}", model.name)
+            } else {
+                format!("{document}/{}", model.hierarchy_keys.join("/"))
+            };
+            let mut hash = 0xcbf29ce484222325_u64;
+            for byte in node_key.bytes() {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            let id = MemberId(format!("member-{hash:016x}"));
+            let [min, max] = model.bounds;
+            let bounds_min_mm = [min.x, min.y, min.z];
+            let bounds_max_mm = [max.x, max.y, max.z];
+            if bounds_min_mm.iter().chain(bounds_max_mm.iter()).any(|v| !v.is_finite()) {
+                continue;
+            }
+
+            grouped.entry(node_key.clone()).and_modify(|member| {
+                for axis in 0..3 {
+                    member.bounds_min_mm[axis] = member.bounds_min_mm[axis].min(bounds_min_mm[axis]);
+                    member.bounds_max_mm[axis] = member.bounds_max_mm[axis].max(bounds_max_mm[axis]);
+                }
+            }).or_insert_with(|| MemberRef {
+                id,
+                source_document: document,
+                source_node_key: node_key,
+                display_name: model.hierarchy.last().cloned().unwrap_or_else(|| model.name.clone()),
+                kind: MemberKind::Other("Unclassified".into()),
+                thickness_mm: None,
+                material: None,
+                bounds_min_mm,
+                bounds_max_mm,
+            });
+        }
+
+        let members: Vec<MemberRef> = grouped.into_values().collect();
+        match detect_candidates(&members, DetectionOptions {
+            proximity_tolerance_mm: 1.0,
+            minimum_overlap_mm: 0.5,
+        }) {
+            Ok(candidates) => {
+                let count = candidates.len();
+                self.weld_candidates = candidates;
+                let message = format!(
+                    "焊接接头初筛完成：{} 个构件，{} 组空间候选；全部候选仍需面/边几何复核",
+                    members.len(), count
+                );
+                self.status = message.clone();
+                self.log(message);
+            }
+            Err(error) => {
+                self.status = format!("焊缝候选识别失败：{error:?}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn draw_weld_candidates(&self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading("焊接接头候选");
+        ui.label(format!("候选数量：{}", self.weld_candidates.len()));
+        if self.weld_candidates.is_empty() {
+            ui.label("尚无候选。请先打开包含多个构件的装配模型，再执行焊缝识别。");
+            return;
+        }
+        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            for (index, candidate) in self.weld_candidates.iter().enumerate() {
+                egui::CollapsingHeader::new(format!(
+                    "{}. {} ↔ {}",
+                    index + 1, candidate.member_a_name, candidate.member_b_name
+                ))
+                .id_salt(("weld-candidate", &candidate.member_a.0, &candidate.member_b.0))
+                .show(ui, |ui| {
+                    ui.label(format!("空间关系：{:?}", candidate.relation));
+                    ui.label(format!("AABB 间距：{:.3} mm", candidate.aabb_gap_mm));
+                    ui.label(format!("包围盒重叠：{:.3} / {:.3} / {:.3} mm",
+                        candidate.overlap_mm[0], candidate.overlap_mm[1], candidate.overlap_mm[2]));
+                    ui.label(format!("排序分值：{:.3}（不是概率）", candidate.score));
+                    ui.label("接头类型：待精确几何分析");
+                    ui.label("状态：待人工复核");
+                });
+            }
+        });
     }
 
     fn open_step(&mut self) {
@@ -1948,6 +2046,9 @@ impl eframe::App for MyCadApp {
                 if ui.button("📂 打开模型").clicked() {
                     self.open_step();
                 }
+                if ui.button("焊缝识别").clicked() {
+                    self.detect_weld_candidates();
+                }
                 if ui.button("💾 保存").clicked() {
                     self.save_step();
                 }
@@ -2106,7 +2207,10 @@ impl eframe::App for MyCadApp {
             .default_size(270.0)
             .min_size(220.0)
             .resizable(true)
-            .show(ui, |ui| self.draw_properties(ui));
+            .show(ui, |ui| {
+                self.draw_properties(ui);
+                self.draw_weld_candidates(ui);
+            });
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
     }
