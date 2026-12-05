@@ -52,7 +52,6 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
             if points.len() < 3 {
                 return Err(format!("RVM FacetGroup 第 {} 个多边形第 {} 个轮廓少于三个有效顶点", polygon_index + 1, contour_index + 1));
             }
-            contours.extend(std::iter::empty::<Vec<DVec3>>());
             all_points.extend(points.iter().copied());
             contours.push(points);
         }
@@ -78,15 +77,15 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
 
     for (polygon_index, contours) in contours_by_polygon.iter().enumerate() {
         let outer = &contours[0];
+        let origin = outer[0];
         let mut area_normal = DVec3::ZERO;
         for i in 0..outer.len() {
-            area_normal += outer[i].cross(outer[(i + 1) % outer.len()]);
+            area_normal += (outer[i] - origin).cross(outer[(i + 1) % outer.len()] - origin);
         }
         if !area_normal.is_finite() || area_normal.length() <= tolerance * tolerance {
             return Err(format!("RVM FacetGroup 第 {} 个多边形面积退化", polygon_index + 1));
         }
         let normal = area_normal.normalize();
-        let origin = outer[0];
         for contour in contours {
             for point in contour {
                 if (point - origin).dot(normal).abs() > tolerance {
