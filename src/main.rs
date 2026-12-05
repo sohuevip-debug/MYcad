@@ -260,6 +260,7 @@ enum StepLoadMessage {
         elapsed: Duration,
     },
     Imported {
+        source_label: String,
         models: Vec<ImportedModel>,
         diagnostics: Vec<String>,
         elapsed: Duration,
@@ -1496,27 +1497,27 @@ impl MyCadApp {
             .name("mycad-interchange-loader".into())
             .spawn(move || {
                 let started = Instant::now();
-                let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
+                let result = (|| -> Result<(String, Vec<ImportedModel>, Vec<String>), String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
                     if extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
                         let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
-                        Ok((imported.models, imported.diagnostics))
+                        Ok(("CADMPEG（Inventor/SolidWorks）".into(), imported.models, imported.diagnostics))
                     } else if extension == "rvm" {
-                        mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
+                        mycad_import_rvm::import(&worker_path).map(|models| ("RVM".into(), models, Vec::new()))
                     } else if extension == "rvt" {
-                        mycad_import_rvt::import(&worker_path).map(|models| (models, Vec::new()))
+                        mycad_import_rvt::import(&worker_path).map(|models| ("RVT".into(), models, Vec::new()))
                     } else {
                         let glb = std::fs::read(&worker_path)
                             .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
-                        mycad_import_rvt::parse_gltf_models(&glb).map(|models| (models, Vec::new()))
+                        mycad_import_rvt::parse_gltf_models(&glb).map(|models| ("glTF/GLB".into(), models, Vec::new()))
                     }
                 })();
                 match result {
-                    Ok((models, _)) if models.is_empty() => {
+                    Ok((_, models, _)) if models.is_empty() => {
                         let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。请检查文件内容或对应解析器的格式支持范围。".into()));
                     }
-                    Ok((models, diagnostics)) => {
-                        let _ = sender.send(StepLoadMessage::Imported { models, diagnostics, elapsed: started.elapsed() });
+                    Ok((source_label, models, diagnostics)) => {
+                        let _ = sender.send(StepLoadMessage::Imported { source_label, models, diagnostics, elapsed: started.elapsed() });
                     }
                     Err(error) => { let _ = sender.send(StepLoadMessage::Failed(error)); }
                 }
@@ -1648,7 +1649,7 @@ impl MyCadApp {
                             }
                         }
                     }
-                    StepLoadMessage::Imported { models, mut diagnostics, elapsed } => {
+                    StepLoadMessage::Imported { source_label, models, mut diagnostics, elapsed } => {
                         let mut imported_models = Vec::with_capacity(models.len());
                         let mut meshes = Vec::with_capacity(models.len());
                         let mut vertex_cache = Vec::with_capacity(models.len());
@@ -1665,17 +1666,17 @@ impl MyCadApp {
                                         solid = solids.pop();
                                     }
                                     Ok(solids) => diagnostics.push(format!(
-                                        "{}：B-Rep 应为单实体，实际恢复 {} 个实体，未关联到构件",
-                                        imported.name, solids.len()
+                                        "{} / {}：B-Rep 应为单实体，实际恢复 {} 个实体，未关联到构件",
+                                        source_label, imported.name, solids.len()
                                     )),
                                     Err(error) => diagnostics.push(format!(
-                                        "{}：B-Rep 反序列化失败：{error:?}",
-                                        imported.name
+                                        "{} / {}：B-Rep 反序列化失败：{error:?}",
+                                        source_label, imported.name
                                     )),
                                 }
                             }
                             if let Some(error) = imported.brep_error.as_ref() {
-                                diagnostics.push(format!("{}：精确 B-Rep 未生成：{error}", imported.name));
+                                diagnostics.push(format!("{} / {}：精确 B-Rep 未生成：{error}", source_label, imported.name));
                             }
                             if solid.is_some() {
                                 exact_brep_count += 1;
@@ -1714,10 +1715,10 @@ impl MyCadApp {
                         let path = self.loading_path.take();
                         self.loading_started = None;
                         self.pending_load = None;
-                        self.status = format!("模型载入完成：{} 个网格 / {} 个三角形 / {} 个精确 B-Rep 实体", self.models.len(), self.total_triangles, exact_brep_count);
-                        self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形、{} 个精确 B-Rep 实体，用时 {:.2}s | {}", self.models.len(), self.total_triangles, exact_brep_count, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
+                        self.status = format!("{source_label} 模型载入完成：{} 个网格 / {} 个三角形 / {} 个精确 B-Rep 实体", self.models.len(), self.total_triangles, exact_brep_count);
+                        self.log(format!("{source_label} 模型载入完成：{} 个网格、{} 个三角形、{} 个精确 B-Rep 实体，用时 {:.2}s | {}", self.models.len(), self.total_triangles, exact_brep_count, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
                         if !diagnostics.is_empty() {
-                            self.log(format!("导入诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
+                            self.log(format!("{source_label} 导入诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
                             for diagnostic in diagnostics.iter().take(16) {
                                 self.log(format!("  {diagnostic}"));
                             }
