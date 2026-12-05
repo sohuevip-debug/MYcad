@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "f51a27bd017ad55c2d84718fb3493a54b13abbef" }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a89155a3bbc9341e3575fdd0c560c8c230a16881" }

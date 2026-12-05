@@ -7,6 +7,6 @@ license = "MIT"
 
 [dependencies]
 mycad-import-types = { path = "../mycad-import-types" }
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "f51a27bd017ad55c2d84718fb3493a54b13abbef", features = ["source"] }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a89155a3bbc9341e3575fdd0c560c8c230a16881", features = ["source"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
