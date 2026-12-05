@@ -768,6 +768,7 @@ struct MyCadApp {
     loading_started: Option<Instant>,
     weld_candidates: Vec<JointCandidate>,
     weld_path_evidence: Vec<mycad_ship_weld::detect_edge_face::EdgeFacePathEvidence>,
+    weld_project: mycad_ship_weld::WeldProject,
 }
 
 impl MyCadApp {
@@ -817,6 +818,7 @@ impl MyCadApp {
             loading_started: None,
             weld_candidates: Vec::new(),
             weld_path_evidence: Vec::new(),
+            weld_project: mycad_ship_weld::WeldProject::default(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -969,6 +971,7 @@ impl MyCadApp {
                 let count = candidates.len();
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
+                let mut weld_records = Vec::new();
                 for candidate in &self.weld_candidates {
                     let find_solid = |id: &MemberId| self.models.iter().enumerate().find(|(index, model)| {
                         let document = model.hierarchy.first().cloned().unwrap_or_default();
@@ -982,25 +985,64 @@ impl MyCadApp {
                     if let (Some(a), Some(b)) = (find_solid(&candidate.member_a), find_solid(&candidate.member_b)) {
                         let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
                             a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
-                        geometric_paths.extend(report.paths);
+                        for evidence in report.paths {
+                            if evidence.path_points_mm.len() < 2 { continue; }
+                            let mut signature = format!("{}:{}:", candidate.member_a.0, candidate.member_b.0);
+                            for p in &evidence.path_points_mm {
+                                signature.push_str(&format!("{:.1},{:.1},{:.1};", p[0], p[1], p[2]));
+                            }
+                            let mut hash = 0xcbf29ce484222325_u64;
+                            for byte in signature.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                            let id = format!("weld-{hash:016x}");
+                            let number = format!("W-{:04}", weld_records.len() + 1);
+                            weld_records.push(mycad_ship_weld::WeldRecord {
+                                id: mycad_ship_weld::WeldId(id),
+                                weld_number: number,
+                                member_a: candidate.member_a.clone(),
+                                member_b: Some(candidate.member_b.clone()),
+                                joint_type: mycad_ship_weld::JointType::Unknown,
+                                path: mycad_ship_weld::WeldPath {
+                                    points_mm: evidence.path_points_mm.clone(),
+                                    closed: false,
+                                },
+                                size: mycad_ship_weld::WeldSize::Unspecified,
+                                side: mycad_ship_weld::WeldSide::NotSpecified,
+                                continuity: mycad_ship_weld::WeldContinuity::Continuous,
+                                // Geometry evidence is not a calibrated probability.
+                                confidence: 0.0,
+                                detection_method: mycad_ship_weld::DetectionMethod::EdgeIntersection,
+                                review_status: mycad_ship_weld::ReviewStatus::NeedsReview,
+                                process: None, position: None, quality_level: None, wps_id: None,
+                            });
+                            geometric_paths.push(evidence);
+                        }
                     }
                 }
                 self.weld_path_evidence = geometric_paths;
+                self.weld_project = mycad_ship_weld::WeldProject {
+                    schema_version: mycad_ship_weld::SCHEMA_VERSION,
+                    units: "mm".into(),
+                    members,
+                    welds: weld_records,
+                };
                 let message = format!(
-                    "焊接接头初筛完成：{} 个构件，{} 组空间候选，{} 条 OCCT 边-面路径；路径仍需人工审核",
-                    members.len(), count, self.weld_path_evidence.len()
+                    "焊缝识别完成：{} 个构件，{} 组空间候选，{} 条 OCCT 路径，生成 {} 条待审核工程记录",
+                    self.weld_project.members.len(), count, self.weld_path_evidence.len(), self.weld_project.welds.len()
                 );
                 self.status = message.clone();
                 self.log(message);
             }
             Err(error) => {
+                self.weld_candidates.clear();
+                self.weld_path_evidence.clear();
+                self.weld_project = mycad_ship_weld::WeldProject::default();
                 self.status = format!("焊缝候选识别失败：{error:?}");
                 self.log(self.status.clone());
             }
         }
     }
 
-    fn draw_weld_candidates(&self, ui: &mut egui::Ui) {
+    fn draw_weld_candidates(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("焊接接头候选");
         ui.label(format!("候选数量：{}", self.weld_candidates.len()));
@@ -1016,6 +1058,61 @@ impl MyCadApp {
                     });
                 }
             });
+        }
+        ui.horizontal(|ui| {
+            ui.label(format!("工程记录：{} 条", self.weld_project.welds.len()));
+            let accepted = self.weld_project.welds.iter().filter(|w| w.review_status == mycad_ship_weld::ReviewStatus::Accepted).count();
+            ui.label(format!("已接受：{accepted}"));
+        });
+        if !self.weld_project.welds.is_empty() {
+            ui.horizontal(|ui| {
+                if ui.button("导出已审核焊缝 CSV").clicked() {
+                    self.export_accepted_welds_csv();
+                }
+                if ui.button("校验工程").clicked() {
+                    let issues = mycad_ship_weld::validate_project(&self.weld_project);
+                    self.status = if issues.is_empty() {
+                        "焊缝工程校验通过".into()
+                    } else {
+                        format!("焊缝工程校验发现 {} 个问题", issues.len())
+                    };
+                    self.log(self.status.clone());
+                }
+            });
+            let mut changed = false;
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for weld in &mut self.weld_project.welds {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(format!("{} · {:.1} mm", weld.weld_number, weld.path.polyline_length_mm()));
+                            ui.label(format!("{:?}", weld.review_status));
+                        });
+                        ui.label(format!("构件：{} ↔ {}", weld.member_a.0,
+                            weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
+                        ui.label(format!("路径点：{} · 焊脚尺寸：待指定", weld.path.points_mm.len()));
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(weld.review_status != mycad_ship_weld::ReviewStatus::Accepted,
+                                egui::Button::new("接受")).clicked() {
+                                weld.review_status = mycad_ship_weld::ReviewStatus::Accepted;
+                                changed = true;
+                            }
+                            if ui.add_enabled(weld.review_status != mycad_ship_weld::ReviewStatus::Rejected,
+                                egui::Button::new("驳回")).clicked() {
+                                weld.review_status = mycad_ship_weld::ReviewStatus::Rejected;
+                                changed = true;
+                            }
+                            if ui.button("恢复待审核").clicked() {
+                                weld.review_status = mycad_ship_weld::ReviewStatus::NeedsReview;
+                                changed = true;
+                            }
+                        });
+                    });
+                }
+            });
+            if changed {
+                self.status = "焊缝审核状态已更新；生产导出只包含已接受记录".into();
+                self.log(self.status.clone());
+            }
         }
         if self.weld_candidates.is_empty() {
             ui.label("尚无候选。请先打开包含多个构件的装配模型，再执行焊缝识别。");
@@ -1039,6 +1136,48 @@ impl MyCadApp {
                 });
             }
         });
+    }
+
+    fn export_accepted_welds_csv(&mut self) {
+        let accepted = match mycad_ship_weld::accepted_production_welds(&self.weld_project) {
+            Ok(records) => records,
+            Err(issues) => {
+                self.status = format!("导出中止：工程校验发现 {} 个问题", issues.len());
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        if accepted.is_empty() {
+            self.status = "没有已接受的焊缝记录可导出".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("MYcad_accepted_welds.csv")
+            .add_filter("CSV", &["csv"])
+            .save_file()
+        else { return; };
+        let mut csv = String::from("weld_number,weld_id,member_a,member_b,joint_type,length_mm,review_status,method,path_points_mm\n");
+        for weld in accepted {
+            let escape = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+            let points = weld.path.points_mm.iter().map(|p| format!("{:.3} {:.3} {:.3}",p[0],p[1],p[2])).collect::<Vec<_>>().join(";");
+            csv.push_str(&format!("{},{},{},{},{},{:.3},{:?},{:?},{}\n",
+                escape(&weld.weld_number), escape(&weld.id.0), escape(&weld.member_a.0),
+                escape(weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("")),
+                escape(&format!("{:?}",weld.joint_type)), weld.path.polyline_length_mm(),
+                weld.review_status, weld.detection_method, escape(&points)));
+        }
+        match std::fs::write(&path, csv) {
+            Ok(()) => {
+                self.status = format!("已导出 {} 条已审核焊缝：{}", self.weld_project.welds.iter()
+                    .filter(|w| w.review_status == mycad_ship_weld::ReviewStatus::Accepted).count(), path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("焊缝 CSV 导出失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
     }
 
     fn open_step(&mut self) {
