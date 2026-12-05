@@ -253,6 +253,7 @@ enum StepLoadMessage {
     },
     Imported {
         models: Vec<ImportedModel>,
+        diagnostics: Vec<String>,
         elapsed: Duration,
     },
     Failed(String),
@@ -1066,26 +1067,27 @@ impl MyCadApp {
             .name("mycad-interchange-loader".into())
             .spawn(move || {
                 let started = Instant::now();
-                let result = (|| -> Result<Vec<ImportedModel>, String> {
+                let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
                     if extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
-                        mycad_import_cadmpeg::import(&worker_path)
+                        let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
+                        Ok((imported.models, imported.diagnostics))
                     } else if extension == "rvm" {
-                        mycad_import_rvm::import(&worker_path)
+                        mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
                     } else if extension == "rvt" {
-                        mycad_import_rvt::import(&worker_path)
+                        mycad_import_rvt::import(&worker_path).map(|models| (models, Vec::new()))
                     } else {
                         let glb = std::fs::read(&worker_path)
                             .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
-                        mycad_import_rvt::parse_gltf_models(&glb)
+                        mycad_import_rvt::parse_gltf_models(&glb).map(|models| (models, Vec::new()))
                     }
                 })();
                 match result {
-                    Ok(models) if models.is_empty() => {
+                    Ok((models, _)) if models.is_empty() => {
                         let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。请检查文件内容或对应解析器的格式支持范围。".into()));
                     }
-                    Ok(models) => {
-                        let _ = sender.send(StepLoadMessage::Imported { models, elapsed: started.elapsed() });
+                    Ok((models, diagnostics)) => {
+                        let _ = sender.send(StepLoadMessage::Imported { models, diagnostics, elapsed: started.elapsed() });
                     }
                     Err(error) => { let _ = sender.send(StepLoadMessage::Failed(error)); }
                 }
@@ -1189,7 +1191,7 @@ impl MyCadApp {
                             path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                         ));
                     }
-                    StepLoadMessage::Imported { models, elapsed } => {
+                    StepLoadMessage::Imported { models, diagnostics, elapsed } => {
                         let mut imported_models = Vec::with_capacity(models.len());
                         let mut meshes = Vec::with_capacity(models.len());
                         let mut vertex_cache = Vec::with_capacity(models.len());
@@ -1230,6 +1232,15 @@ impl MyCadApp {
                         self.pending_load = None;
                         self.status = format!("模型载入完成：{} 个网格 / {} 个三角形", self.models.len(), self.total_triangles);
                         self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形，用时 {:.2}s | {}", self.models.len(), self.total_triangles, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
+                        if !diagnostics.is_empty() {
+                            self.log(format!("CADMPEG 解码诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
+                            for diagnostic in diagnostics.iter().take(16) {
+                                self.log(format!("  {diagnostic}"));
+                            }
+                            if diagnostics.len() > 16 {
+                                self.log(format!("  另有 {} 条诊断未展开", diagnostics.len() - 16));
+                            }
+                        }
                         ctx.request_repaint();
                     }
                     StepLoadMessage::Failed(error) => {
