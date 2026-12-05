@@ -227,17 +227,26 @@ fn resolve_external_path(source_path: &Path, reference: &str) -> Result<PathBuf,
     let source_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let mut candidates = Vec::new();
 
-    if referenced_path.is_absolute() {
+    let is_absolute_reference = referenced_path.is_absolute()
+        || normalized.starts_with("//")
+        || normalized.as_bytes().get(1) == Some(&b':')
+            && normalized.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && normalized.as_bytes().get(2) == Some(&b'/');
+
+    if is_absolute_reference {
         candidates.push(referenced_path.clone());
+        // A stale absolute path may safely fall back to an exact filename
+        // beside the assembly. Do not do this for relative paths: their
+        // subdirectory is meaningful, and a same-named sibling may be a
+        // different component.
+        if let Some(file_name) = referenced_path.file_name() {
+            let sibling = source_dir.join(file_name);
+            if !candidates.iter().any(|candidate| candidate == &sibling) {
+                candidates.push(sibling);
+            }
+        }
     } else {
         candidates.push(source_dir.join(&referenced_path));
-    }
-
-    if let Some(file_name) = referenced_path.file_name() {
-        let sibling = source_dir.join(file_name);
-        if !candidates.iter().any(|candidate| candidate == &sibling) {
-            candidates.push(sibling);
-        }
     }
 
     for candidate in &candidates {
@@ -608,6 +617,29 @@ mod tests {
 
         let resolved = resolve_external_path(&assembly, "components/part.ipt").unwrap();
         assert_eq!(resolved, part);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_relative_subdirectory_does_not_fall_back_to_same_named_sibling() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let root = std::env::temp_dir().join(format!(
+            "mycad-cadmpeg-no-relative-fallback-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let assembly = root.join("assembly.iam");
+        let sibling = root.join("part.ipt");
+        std::fs::write(&assembly, b"").unwrap();
+        std::fs::write(&sibling, b"").unwrap();
+
+        let error = resolve_external_path(&assembly, "components/part.ipt").unwrap_err();
+        assert!(error.contains("components"));
+        assert!(!error.contains(&sibling.display().to_string()));
 
         std::fs::remove_dir_all(root).unwrap();
     }
