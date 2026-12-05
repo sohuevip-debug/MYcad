@@ -82,6 +82,21 @@ fn contours_intersect(a: &[DVec2], b: &[DVec2], eps: f64) -> bool {
     false
 }
 
+fn point_in_polygon2(point: DVec2, polygon: &[DVec2]) -> bool {
+    let mut inside = false;
+    for i in 0..polygon.len() {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % polygon.len()];
+        if (a.y > point.y) != (b.y > point.y) {
+            let x_at_y = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if point.x < x_at_y {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
 /// Convert an RVM FacetGroup only when its polygon boundaries describe one
 /// consistently oriented, closed, planar two-manifold shell. Open sheets,
 /// T-junctions, non-planar polygons and non-manifold edges remain mesh-only.
@@ -172,11 +187,24 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
                     polygon_index + 1, contour_index + 1
                 ));
             }
+            if contour_index > 0 && !point_in_polygon2(contour[0], &projected[0]) {
+                return Err(format!(
+                    "RVM FacetGroup 第 {} 个多边形的内轮廓 {} 不在外轮廓内部，拒绝构造 B-Rep",
+                    polygon_index + 1, contour_index + 1
+                ));
+            }
             for other_index in 0..contour_index {
                 if contours_intersect(contour, &projected[other_index], area_tolerance) {
                     return Err(format!(
                         "RVM FacetGroup 第 {} 个多边形的轮廓 {} 与轮廓 {} 相交或接触，拒绝构造 B-Rep",
                         polygon_index + 1, other_index + 1, contour_index + 1
+                    ));
+                }
+                if point_in_polygon2(contour[0], &projected[other_index])
+                    || point_in_polygon2(projected[other_index][0], contour) {
+                    return Err(format!(
+                        "RVM FacetGroup 第 {} 个多边形存在嵌套轮廓，当前不支持岛状内轮廓，拒绝构造 B-Rep",
+                        polygon_index + 1
                     ));
                 }
             }
