@@ -765,6 +765,7 @@ struct MyCadApp {
     pending_load: Option<mpsc::Receiver<StepLoadMessage>>,
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
+    solidworks_configuration: String,
 }
 
 impl MyCadApp {
@@ -812,6 +813,7 @@ impl MyCadApp {
             pending_load: None,
             loading_path: None,
             loading_started: None,
+            solidworks_configuration: String::new(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -924,7 +926,13 @@ impl MyCadApp {
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
-            self.open_interchange(path);
+            let configuration = if extension == "sldprt" || extension == "sldasm" {
+                let value = self.solidworks_configuration.trim();
+                (!value.is_empty()).then(|| value.to_owned())
+            } else {
+                None
+            };
+            self.open_interchange(path, configuration);
             return;
         }
 
@@ -1060,7 +1068,7 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
-    fn open_interchange(&mut self, path: PathBuf) {
+    fn open_interchange(&mut self, path: PathBuf, configuration: Option<String>) {
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
@@ -1070,7 +1078,7 @@ impl MyCadApp {
                 let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
                     if extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
-                        let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
+                        let imported = mycad_import_cadmpeg::import_with_configuration(&worker_path, configuration.as_deref())?;
                         Ok((imported.models, imported.diagnostics))
                     } else if extension == "rvm" {
                         mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
@@ -1945,6 +1953,8 @@ impl eframe::App for MyCadApp {
 
         egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.label("SW配置");
+                ui.add(egui::TextEdit::singleline(&mut self.solidworks_configuration).desired_width(120.0).hint_text("留空=当前配置"));
                 if ui.button("📂 打开模型").clicked() {
                     self.open_step();
                 }
