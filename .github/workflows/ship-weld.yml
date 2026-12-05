@@ -35,6 +35,27 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: ship-weld-windows
+      - name: Cache OCCT prebuilt
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mycad-ship-weld-occt
+          key: occt-8_0_1-rev4-windows-msvc-md
+      - name: Prepare OCCT prebuilt
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:OCCT_ROOT/include/opencascade")) {
+            $archive = Join-Path $env:RUNNER_TEMP "occt-8_0_1-rev4.tar.xz"
+            $url = "https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev4/occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
+            Invoke-WebRequest -Uri $url -OutFile $archive
+            tar -xf $archive -C $env:RUNNER_TEMP
+            $extracted = Join-Path $env:RUNNER_TEMP "occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD"
+            if (!(Test-Path $extracted)) { throw "OCCT prebuilt archive layout changed: $extracted not found" }
+            New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
+            Copy-Item "$extracted/*" $env:OCCT_ROOT -Recurse -Force
+          }
+          if (!(Test-Path "$env:OCCT_ROOT/include/opencascade")) { throw "OCCT headers missing from OCCT_ROOT" }
       - name: Check weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
