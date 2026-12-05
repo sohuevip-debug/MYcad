@@ -100,6 +100,7 @@ struct ModelItem {
 struct ModelTreeNode {
     name: String,
     path: Vec<String>,
+    identity_path: Vec<String>,
     children: Vec<ModelTreeNode>,
     child_lookup: std::collections::HashMap<String, usize>,
     direct_model_indices: Vec<usize>,
@@ -122,9 +123,12 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
             } else {
                 let mut path = node.path.clone();
                 path.push(part.clone());
+                let mut identity_path = node.identity_path.clone();
+                identity_path.push(key.to_string());
                 node.children.push(ModelTreeNode {
                     name: part.clone(),
                     path,
+                    identity_path,
                     ..Default::default()
                 });
                 let index = node.children.len() - 1;
@@ -161,8 +165,8 @@ fn draw_model_tree_node(
                 actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
             }
             egui::CollapsingHeader::new(child.name.clone())
-                .id_salt(child.path.clone())
-                .default_open(child.path.len() <= 2)
+                .id_salt(child.identity_path.clone())
+                .default_open(child.identity_path.len() <= 2)
                 .show(ui, |ui| draw_model_tree_node(ui, child, models, actions));
         });
     }
@@ -2157,6 +2161,10 @@ mod model_tree_tests {
         assert_eq!(document.children[1].name, "Equipment");
         assert_eq!(document.children[0].model_indices, vec![0]);
         assert_eq!(document.children[1].model_indices, vec![1]);
+        assert_ne!(
+            document.children[0].identity_path,
+            document.children[1].identity_path
+        );
     }
 
     #[test]
