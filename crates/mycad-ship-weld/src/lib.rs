@@ -11,6 +11,8 @@ pub mod project_validation;
 pub mod path;
 pub mod iso2553;
 pub mod occt_weld;
+pub mod production;
+pub use production::{accepted_welds_csv, ProductionExportError};
 pub use occt_weld::{build_fillet_weld_solid, FilletFrame, WeldSolidError};
 pub use path::WeldPathError;
 pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2553WeldSymbol, SymbolValidationError};
