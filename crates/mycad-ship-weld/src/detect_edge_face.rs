@@ -58,10 +58,14 @@ pub fn find_edge_face_paths(solid_a: &Solid, solid_b: &Solid, config: EdgeFaceCo
     report.planar_target_faces_examined = report.planar_source_faces_examined;
     collect_direction(&faces_a, &faces_b, true, config, &mut report);
     collect_direction(&faces_b, &faces_a, false, config, &mut report);
+    // Shared topological edges can be visited through both adjacent faces. Keep
+    // one geometric path per edge/target face/direction, independent of face order.
+    let mut seen = std::collections::BTreeSet::new();
+    report.paths.retain(|path| seen.insert(path_signature(path)));
     report.paths.sort_by(|a, b| a.source_is_solid_a.cmp(&b.source_is_solid_a)
-        .then_with(|| a.source_face_topology_id.cmp(&b.source_face_topology_id))
         .then_with(|| a.source_edge_topology_id.cmp(&b.source_edge_topology_id))
         .then_with(|| a.target_face_topology_id.cmp(&b.target_face_topology_id))
+        .then_with(|| a.source_face_topology_id.cmp(&b.source_face_topology_id))
         .then_with(|| a.path_points_mm.len().cmp(&b.path_points_mm.len())));
     report
 }
@@ -80,6 +84,7 @@ fn collect_direction(
             report.edges_examined += 1;
             let mut samples = edge.approximation_segments(tessellation);
             if samples.is_empty() { samples = vec![edge.start_point(), edge.end_point()]; }
+            samples.retain(|point| point.is_finite());
             samples = evenly_sample(samples, config.max_samples_per_edge);
             if samples.len() < 2 { continue; }
 
@@ -119,6 +124,17 @@ fn collect_direction(
             }
         }
     }
+}
+
+fn path_signature(path: &EdgeFacePathEvidence) -> (bool, u64, u64, Vec<[i64;  3]>) {
+    let mut points: Vec<[i64; 3]> = path.path_points_mm.iter().map(|p| [
+        (p[0] * 1000.0).round() as i64,
+        (p[1] * 1000.0).round() as i64,
+        (p[2] * 1000.0).round() as i64,
+    ]).collect();
+    let reverse: Vec<_> = points.iter().copied().rev().collect();
+    if reverse < points { points = reverse; }
+    (path.source_is_solid_a, path.source_edge_topology_id, path.target_face_topology_id, points)
 }
 
 /// Downsample without truncating the tail: the first and last edge points are retained.
