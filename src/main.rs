@@ -925,7 +925,7 @@ impl MyCadApp {
     }
 
     fn detect_weld_candidates(&mut self) {
-        use std::collections::BTreeMap;
+        use std::collections::{BTreeMap, BTreeSet};
 
         // STEP solids and imported mesh primitives may contain several geometry
         // fragments for one source component. Aggregate by stable hierarchy keys
@@ -979,49 +979,54 @@ impl MyCadApp {
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
                 let mut weld_records = Vec::new();
+                let mut seen_weld_paths = BTreeSet::new();
                 for candidate in &self.weld_candidates {
-                    let find_solid = |id: &MemberId| self.models.iter().enumerate().find(|(index, model)| {
+                    let find_solids = |id: &MemberId| self.models.iter().enumerate().filter_map(|(index, model)| {
                         let document = source_document_for_model(model, self.current_file.as_ref());
                         let key = if model.hierarchy_keys.is_empty() {
                             format!("{document}/unkeyed-primitive:{index}:{}", model.name)
                         } else { format!("{document}/{}", model.hierarchy_keys.join("/")) };
                         let mut hash = 0xcbf29ce484222325_u64;
                         for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
-                        format!("member-{hash:016x}") == id.0
-                    }).and_then(|(_, model)| model.solid.as_ref());
-                    if let (Some(a), Some(b)) = (find_solid(&candidate.member_a), find_solid(&candidate.member_b)) {
-                        let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
-                            a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
-                        for evidence in report.paths {
-                            if evidence.path_points_mm.len() < 2 { continue; }
-                            let mut signature = format!("{}:{}:", candidate.member_a.0, candidate.member_b.0);
-                            for p in &evidence.path_points_mm {
-                                signature.push_str(&format!("{:.1},{:.1},{:.1};", p[0], p[1], p[2]));
+                        (format!("member-{hash:016x}") == id.0).then_some(model)
+                    }).filter_map(|model| model.solid.as_ref()).collect::<Vec<_>>();
+                    let solids_a = find_solids(&candidate.member_a);
+                    let solids_b = find_solids(&candidate.member_b);
+                    for a in &solids_a {
+                        for b in &solids_b {
+                            let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
+                                a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
+                            for evidence in report.paths {
+                                if evidence.path_points_mm.len() < 2 { continue; }
+                                let mut signature = format!("{}:{}:", candidate.member_a.0, candidate.member_b.0);
+                                for p in &evidence.path_points_mm {
+                                    signature.push_str(&format!("{:.1},{:.1},{:.1};", p[0], p[1], p[2]));
+                                }
+                                if !seen_weld_paths.insert(signature.clone()) { continue; }
+                                let mut hash = 0xcbf29ce484222325_u64;
+                                for byte in signature.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                                let id = format!("weld-{hash:016x}");
+                                let number = format!("W-{:04}", weld_records.len() + 1);
+                                weld_records.push(mycad_ship_weld::WeldRecord {
+                                    id: mycad_ship_weld::WeldId(id),
+                                    weld_number: number,
+                                    member_a: candidate.member_a.clone(),
+                                    member_b: Some(candidate.member_b.clone()),
+                                    joint_type: mycad_ship_weld::JointType::Unknown,
+                                    path: mycad_ship_weld::WeldPath {
+                                        points_mm: evidence.path_points_mm.clone(),
+                                        closed: false,
+                                    },
+                                    size: mycad_ship_weld::WeldSize::Unspecified,
+                                    side: mycad_ship_weld::WeldSide::NotSpecified,
+                                    continuity: mycad_ship_weld::WeldContinuity::Continuous,
+                                    confidence: 0.0,
+                                    detection_method: mycad_ship_weld::DetectionMethod::EdgeIntersection,
+                                    review_status: mycad_ship_weld::ReviewStatus::NeedsReview,
+                                    process: None, position: None, quality_level: None, wps_id: None,
+                                });
+                                geometric_paths.push(evidence);
                             }
-                            let mut hash = 0xcbf29ce484222325_u64;
-                            for byte in signature.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
-                            let id = format!("weld-{hash:016x}");
-                            let number = format!("W-{:04}", weld_records.len() + 1);
-                            weld_records.push(mycad_ship_weld::WeldRecord {
-                                id: mycad_ship_weld::WeldId(id),
-                                weld_number: number,
-                                member_a: candidate.member_a.clone(),
-                                member_b: Some(candidate.member_b.clone()),
-                                joint_type: mycad_ship_weld::JointType::Unknown,
-                                path: mycad_ship_weld::WeldPath {
-                                    points_mm: evidence.path_points_mm.clone(),
-                                    closed: false,
-                                },
-                                size: mycad_ship_weld::WeldSize::Unspecified,
-                                side: mycad_ship_weld::WeldSide::NotSpecified,
-                                continuity: mycad_ship_weld::WeldContinuity::Continuous,
-                                // Geometry evidence is not a calibrated probability.
-                                confidence: 0.0,
-                                detection_method: mycad_ship_weld::DetectionMethod::EdgeIntersection,
-                                review_status: mycad_ship_weld::ReviewStatus::NeedsReview,
-                                process: None, position: None, quality_level: None, wps_id: None,
-                            });
-                            geometric_paths.push(evidence);
                         }
                     }
                 }
