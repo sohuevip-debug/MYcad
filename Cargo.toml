@@ -27,7 +27,7 @@ egui-wgpu = "0.38"
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 rfd = "0.16"
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a89155a3bbc9341e3575fdd0c560c8c230a16881", features = ["source"] }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "d016cd6a0dfc99291c5f7bc795d01b93a03933ec", features = ["source"] }
 mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
@@ -35,7 +35,7 @@ mycad-import-cadmpeg = { path = "crates/mycad-import-cadmpeg" }
 mycad-ship-weld = { path = "crates/mycad-ship-weld" }
 
 [patch.crates-io]
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a89155a3bbc9341e3575fdd0c560c8c230a16881" }
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "d016cd6a0dfc99291c5f7bc795d01b93a03933ec" }
 
 [profile.release]
 opt-level = 3
