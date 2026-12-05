@@ -39,7 +39,7 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
     let tangent = (points[1]-points[0]).normalize_or_zero();
     let (a,b) = frame.directions(tangent)?;
     let root = points[0];
-    let profile_points = [root, root + a*leg_mm, root + b*leg_mm, root];
+    let profile_points = [root, root + a*leg_mm, root + b*leg_mm];
     let profile = Edge::polygon(profile_points.iter()).map_err(|_| WeldSolidError::EdgeConstructionFailed)?;
     let mut spine = Vec::with_capacity(points.len()-1);
     for pair in points.windows(2) {
