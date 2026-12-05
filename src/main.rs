@@ -1106,6 +1106,9 @@ impl MyCadApp {
                         ui.label(format!("构件：{} ↔ {}", weld.member_a.0,
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
                         ui.label(format!("路径点：{}", weld.path.points_mm.len()));
+                        let editable = matches!(&weld.review_status,
+                            mycad_ship_weld::ReviewStatus::Pending | mycad_ship_weld::ReviewStatus::NeedsReview);
+                        ui.add_enabled_ui(editable, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("接头类型");
                             egui::ComboBox::from_id_salt(("weld-joint", &weld.id.0))
@@ -1216,6 +1219,7 @@ impl MyCadApp {
                                 weld.quality_level = if quality.trim().is_empty() { None } else { Some(quality) };
                                 changed = true;
                             }
+                        });
                         });
                         ui.horizontal(|ui| {
                             let review_open = matches!(&weld.review_status,
