@@ -311,7 +311,7 @@ fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel
             emit_body(ir, &mut tessellator, body, Transform::identity(),
                 vec![document_name.to_string(), body_display_name(body)],
                 vec!["cadmpeg-document".into(), format!("body:{}", body.id.as_str())],
-                &mut output)?;
+                &[], &mut output)?;
         }
     }
 
@@ -324,7 +324,7 @@ fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel
         if !emitted.contains(&key) {
             emit_body(ir, &mut tessellator, body, Transform::identity(),
                 vec![document_name.to_string(), body_display_name(body)],
-                vec!["cadmpeg-document".into(), key], &mut output)?;
+                vec!["cadmpeg-document".into(), key], &[], &mut output)?;
         }
     }
     Ok(output)
@@ -505,7 +505,7 @@ fn appearance_color(
 ) -> Option<IrColor> {
     let path_matches = |binding: &cadmpeg_ir::appearance::AppearanceBinding| {
         match &binding.target.path {
-            None => occurrence_path.is_empty(),
+            None => true,
             Some(path) => {
                 path.0.len() == occurrence_path.len()
                     && path.0.iter().zip(occurrence_path).all(|(step, id)| {
@@ -514,14 +514,22 @@ fn appearance_color(
             }
         }
     };
+    let color_for = |binding: &cadmpeg_ir::appearance::AppearanceBinding| {
+        ir.model.appearances.iter()
+            .find(|appearance| appearance.id == binding.appearance)
+            .and_then(|appearance| appearance.base_color)
+    };
+    // An exact instance path takes precedence over a definition-wide binding.
     ir.model.appearance_bindings.iter()
-        .filter(|binding| &binding.target.entity == target && path_matches(binding))
-        .filter_map(|binding| {
-            ir.model.appearances.iter()
-                .find(|appearance| appearance.id == binding.appearance)
-                .and_then(|appearance| appearance.base_color)
-        })
+        .filter(|binding| &binding.target.entity == target && binding.target.path.is_some() && path_matches(binding))
+        .filter_map(color_for)
         .last()
+        .or_else(|| {
+            ir.model.appearance_bindings.iter()
+                .filter(|binding| &binding.target.entity == target && binding.target.path.is_none())
+                .filter_map(color_for)
+                .last()
+        })
 }
 
 fn transform_point(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
