@@ -981,7 +981,7 @@ impl MyCadApp {
                 let mut weld_records = Vec::new();
                 for candidate in &self.weld_candidates {
                     let find_solid = |id: &MemberId| self.models.iter().enumerate().find(|(index, model)| {
-                        let document = model.hierarchy.first().cloned().unwrap_or_default();
+                        let document = source_document_for_model(model, self.current_file.as_ref());
                         let key = if model.hierarchy_keys.is_empty() {
                             format!("{document}/unkeyed-primitive:{index}:{}", model.name)
                         } else { format!("{document}/{}", model.hierarchy_keys.join("/")) };
