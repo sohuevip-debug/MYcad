@@ -31,6 +31,8 @@ pub enum SpatialRelation {
 pub struct JointCandidate {
     pub member_a: MemberId,
     pub member_b: MemberId,
+    pub member_a_name: String,
+    pub member_b_name: String,
     /// AABB-derived relation only; this is not proof of physical contact.
     pub relation: SpatialRelation,
     pub joint_type: JointType,
@@ -214,6 +216,8 @@ pub fn detect_candidates(
             candidates.push(JointCandidate {
                 member_a: ids[0].clone(),
                 member_b: ids[1].clone(),
+                member_a_name: if member_a.id == ids[0] { member_a.display_name.clone() } else { member_b.display_name.clone() },
+                member_b_name: if member_a.id == ids[1] { member_a.display_name.clone() } else { member_b.display_name.clone() },
                 relation,
                 joint_type: JointType::Unknown,
                 aabb_gap_mm: gap,
