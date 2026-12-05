@@ -12,6 +12,8 @@ pub mod path;
 pub mod iso2553;
 pub mod occt_weld;
 pub mod production;
+pub mod project_io;
+pub use project_io::{load_project_json, save_project_json, ProjectIoError};
 pub use production::{accepted_welds_csv, ProductionExportError};
 pub use occt_weld::{build_fillet_weld_solid, FilletFrame, WeldSolidError};
 pub use path::WeldPathError;
@@ -23,13 +25,13 @@ use std::fmt;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MemberId(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WeldId(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum MemberKind {
     Plate, Stiffener, Frame, Girder, Profile, Pipe, Bracket, Other(String),
 }
@@ -48,19 +50,19 @@ pub struct MemberRef {
     pub bounds_max_mm: [f64; 3],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum JointType { Fillet, Butt, Lap, Tee, Corner, Plug, Slot, Saddle, Unknown }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum WeldSide { Arrow, Other, Both, NotSpecified }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub enum WeldContinuity {
     Continuous,
     Intermittent { segment_length_mm: f64, pitch_mm: f64 },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub enum WeldSize {
     FilletLeg { leg_mm: f64 },
     EffectiveThroat { throat_mm: f64 },
@@ -68,7 +70,7 @@ pub enum WeldSize {
     Unspecified,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct WeldPath {
     /// Ordered world-space points in millimetres.
     pub points_mm: Vec<[f64; 3]>,
@@ -86,13 +88,13 @@ impl WeldPath {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DetectionMethod { AssemblyContact, EdgeIntersection, ConcaveEdge, Manual, Imported }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum ReviewStatus { Pending, Accepted, Rejected, NeedsReview }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct WeldRecord {
     pub id: WeldId,
     pub weld_number: String,
@@ -153,7 +155,7 @@ impl WeldRecord {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct WeldProject {
     pub schema_version: u32,
     pub units: String,
