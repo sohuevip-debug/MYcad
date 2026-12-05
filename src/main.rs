@@ -188,6 +188,9 @@ fn draw_model_tree_node(
 }
 
 struct ModelMetrics {
+    hierarchy: Vec<String>,
+    hierarchy_keys: Vec<String>,
+    name: String,
     bounds: [DVec3; 2],
     volume: f64,
     area: f64,
@@ -902,22 +905,48 @@ impl MyCadApp {
                     let mut file = File::open(&worker_path)
                         .map_err(|e| format!("文件打开失败：{e}"))?;
                     let phase_started = Instant::now();
-                    let solids = Solid::read_step(&mut file)
-                        .map_err(|e| format!("STEP 解析失败：{e:?}"))?;
+                    let assembly = Solid::read_step_assembly(&mut file)
+                        .map_err(|e| format!("STEP/XDE 解析失败：{e:?}"))?;
                     let step_parse = phase_started.elapsed();
-                    if solids.is_empty() {
+                    if assembly.solids.is_empty() {
                         return Err("STEP 文件中没有可用实体".to_string());
                     }
 
-                    // Send lightweight assembly metadata first so the model tree,
-                    // bounds and camera can be initialized before tessellation ends.
-                    // Bounds are the only metadata needed for the first camera fit.
-                    // Defer OCCT volume/area traversals until geometry is already visible.
-                    let metrics = solids.iter().map(|solid| ModelMetrics {
-                        bounds: solid.bounding_box(),
-                        volume: 0.0,
-                        area: 0.0,
-                    }).collect();
+                    // Convert XDE parent indices into stable display paths. Geometry
+                    // stays per-solid, while repeated instances keep separate source nodes.
+                    let document_name = worker_path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("STEP 文档")
+                        .to_string();
+                    let mut solids = Vec::with_capacity(assembly.solids.len());
+                    let mut metrics = Vec::with_capacity(assembly.solids.len());
+                    for (solid_index, (node_index, solid)) in assembly.solids.into_iter().enumerate() {
+                        let mut path_indices = Vec::new();
+                        let mut current = Some(node_index);
+                        while let Some(index) = current {
+                            let node = assembly.nodes.get(index)
+                                .ok_or_else(|| format!("STEP 装配树节点索引越界：{index}"))?;
+                            path_indices.push(index);
+                            current = node.parent;
+                        }
+                        path_indices.reverse();
+                        let mut hierarchy = vec![document_name.clone()];
+                        let mut hierarchy_keys = vec!["step-document".to_string()];
+                        for index in path_indices {
+                            let node = &assembly.nodes[index];
+                            hierarchy.push(node.name.clone());
+                            hierarchy_keys.push(format!("step-node:{index}"));
+                        }
+                        metrics.push(ModelMetrics {
+                            hierarchy,
+                            hierarchy_keys,
+                            name: format!("几何 {:03}", solid_index + 1),
+                            bounds: solid.bounding_box(),
+                            volume: 0.0,
+                            area: 0.0,
+                        });
+                        solids.push(solid);
+                    }
                     sender.send(StepLoadMessage::Metadata {
                         metrics,
                         step_parse,
@@ -1047,10 +1076,10 @@ impl MyCadApp {
                             .and_then(|name| name.to_str())
                             .unwrap_or("STEP 文档")
                             .to_string();
-                        self.models = metrics.into_iter().enumerate().map(|(i, metrics)| ModelItem {
-                            hierarchy: vec![document_name.clone()],
-                            hierarchy_keys: vec!["step-document".into()],
-                            name: format!("实体 {:03}", i + 1),
+                        self.models = metrics.into_iter().map(|metrics| ModelItem {
+                            hierarchy: metrics.hierarchy,
+                            hierarchy_keys: metrics.hierarchy_keys,
+                            name: metrics.name,
                             solid: None,
                             visible: true,
                             bounds: metrics.bounds,
