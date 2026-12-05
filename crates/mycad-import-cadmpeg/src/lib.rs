@@ -41,7 +41,7 @@ pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
     };
     let (ir, report, _fidelity) = decoded.into_parts();
     if ir.geometry.bodies.is_empty() || ir.geometry.faces.is_empty() {
-        let details = report.losses().iter()
+        let details = report.losses.iter()
             .take(8)
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>()
@@ -71,7 +71,6 @@ fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel
     let mut tessellator = Tessellator::new(ir, TESSELLATION_OPTIONS);
     let mut output = Vec::new();
     let mut stack = HashSet::<String>::new();
-    let mut definitions_seen = HashSet::<String>::new();
 
     let definitions = &ir.model.product_definitions;
     let occurrences = &ir.model.occurrences;
@@ -88,7 +87,7 @@ fn convert_document(ir: &CadIr, document_name: &str) -> Result<Vec<ImportedModel
             walk_definition(
                 ir, &mut tessellator, root, Transform::identity(),
                 &mut hierarchy, &mut keys, &definition_by_id, &occurrence_by_id,
-                &mut stack, &mut definitions_seen, &mut output,
+                &mut stack, &mut output,
             )?;
         }
     } else {
@@ -127,14 +126,12 @@ fn walk_definition(
     definition_by_id: &HashMap<&str, &ProductDefinition>,
     occurrence_by_id: &HashMap<&str, &Occurrence>,
     stack: &mut HashSet<String>,
-    definitions_seen: &mut HashSet<String>,
     output: &mut Vec<ImportedModel>,
 ) -> Result<(), String> {
     let definition_key = definition.id.as_str().to_string();
     if !stack.insert(definition_key.clone()) {
         return Err(format!("cadmpeg 装配结构存在循环引用：{definition_key}"));
     }
-    definitions_seen.insert(definition_key.clone());
 
     for body_id in &definition.bodies {
         if let Some(body) = ir.geometry.bodies.iter().find(|body| body.id == *body_id) {
@@ -169,7 +166,7 @@ fn walk_definition(
         hierarchy_keys.push(format!("occurrence:{}", occurrence.id.as_str()));
         walk_definition(
             ir, tessellator, child, composed, hierarchy, hierarchy_keys,
-            definition_by_id, occurrence_by_id, stack, definitions_seen, output,
+            definition_by_id, occurrence_by_id, stack, output,
         )?;
         hierarchy.pop();
         hierarchy_keys.pop();
