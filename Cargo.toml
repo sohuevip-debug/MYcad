@@ -16,6 +16,7 @@ members = [
     "crates/mycad-import-rvt",
     "crates/mycad-import-rvm",
     "crates/mycad-import-cadmpeg",
+    "crates/mycad-ship-weld",
 ]
 resolver = "3"
 
