@@ -224,4 +224,20 @@ mod tests {
         weld.continuity = WeldContinuity::Intermittent { segment_length_mm: 50.0, pitch_mm: 30.0 };
         assert_eq!(weld.validate(), Err(ValidationError::InvalidIntermittentParameters));
     }
+    #[test]
+    fn accepted_and_rejected_review_states_are_terminal() {
+        let mut weld = sample_weld();
+        weld.transition_review_status(ReviewStatus::Accepted).unwrap();
+        assert_eq!(weld.transition_review_status(ReviewStatus::NeedsReview), Err(ReviewTransitionError::TerminalStatusLocked));
+        let mut weld = sample_weld();
+        weld.transition_review_status(ReviewStatus::Rejected).unwrap();
+        assert_eq!(weld.transition_review_status(ReviewStatus::Accepted), Err(ReviewTransitionError::TerminalStatusLocked));
+    }
+
+    #[test]
+    fn pending_review_can_be_accepted() {
+        let mut weld = sample_weld();
+        assert!(weld.transition_review_status(ReviewStatus::Accepted).is_ok());
+        assert_eq!(weld.review_status, ReviewStatus::Accepted);
+    }
 }
