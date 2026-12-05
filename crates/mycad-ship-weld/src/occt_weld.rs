@@ -5,7 +5,7 @@
 use cadrum::{DVec3, Edge, ProfileOrient, Solid};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, EdgeConstructionFailed, SweepFailed }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, EdgeConstructionFailed, SweepFailed, InvalidResult }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -43,10 +43,25 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
     let profile = Edge::polygon(profile_points.iter()).map_err(|_| WeldSolidError::EdgeConstructionFailed)?;
     let mut spine = Vec::with_capacity(points.len()-1);
     for pair in points.windows(2) {
-        if pair[0].distance(pair[1]) <= 1e-9 { return Err(WeldSolidError::InvalidPath); }
+        let segment = pair[1] - pair[0];
+        if !segment.is_finite() || segment.length() <= 1e-9 {
+            return Err(WeldSolidError::InvalidPath);
+        }
+        // A fixed triangular section is only valid while the path tangent stays
+        // parallel to the initial tangent. Curved paths need a transported frame;
+        // reject them rather than twisting or self-intersecting a bead silently.
+        let segment_tangent = segment.normalize();
+        if a.dot(segment_tangent).abs() > 1e-5 || b.dot(segment_tangent).abs() > 1e-5 {
+            return Err(WeldSolidError::InvalidJointFrame);
+        }
         spine.push(Edge::line(pair[0],pair[1]).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
     }
-    Solid::sweep(profile.iter(), spine.iter(), ProfileOrient::Up(b)).map_err(|_| WeldSolidError::SweepFailed)
+    let solid = Solid::sweep(profile.iter(), spine.iter(), ProfileOrient::Up(b))
+        .map_err(|_| WeldSolidError::SweepFailed)?;
+    if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 1e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    Ok(solid)
 }
 
 #[cfg(test)]
@@ -64,9 +79,16 @@ mod tests {
         assert_eq!(build_fillet_weld_solid(&[[0.0,0.0,0.0]],5.0,
             FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}).err(),Some(WeldSolidError::InvalidPath));
     }
+    #[test] fn rejects_path_that_requires_a_rotating_section_frame() {
+        assert_eq!(build_fillet_weld_solid(
+            &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]], 5.0,
+            FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}
+        ).err(), Some(WeldSolidError::InvalidJointFrame));
+    }
     #[test] fn builds_real_occt_fillet_bead_solid() {
         let solid = build_fillet_weld_solid(&[[0.0,0.0,0.0],[100.0,0.0,0.0]],6.0,
             FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}).unwrap();
+        assert!(solid.is_valid());
         assert!(solid.volume() > 0.0);
         assert!(solid.area() > 0.0);
         assert!(solid.iter_face().count() >= 3);
