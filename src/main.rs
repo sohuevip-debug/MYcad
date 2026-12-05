@@ -25,11 +25,11 @@ fn source_document_for_model(model: &ImportedModel, current_file: Option<&PathBu
 /// Ambiguous names remain Other; this is a hint for review, not authoritative metadata.
 fn member_kind_from_name(name: &str) -> MemberKind {
     let n = name.to_lowercase();
-    if ["stiffener", "longitudinal", "stringer", "rib", "加强筋", "纵骨", "骨材"].iter().any(|k| n.contains(k)) {
-        return MemberKind::Stiffener;
-    }
     if ["girder", "longitudinal girder", "纵桁", "桁材"].iter().any(|k| n.contains(k)) {
         return MemberKind::Girder;
+    }
+    if ["stiffener", "longitudinal", "stringer", "rib", "加强筋", "纵骨", "骨材"].iter().any(|k| n.contains(k)) {
+        return MemberKind::Stiffener;
     }
     if ["frame", "肋骨", "肋框", "横框"].iter().any(|k| n.contains(k)) {
         return MemberKind::Frame;
