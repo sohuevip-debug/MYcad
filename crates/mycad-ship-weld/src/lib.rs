@@ -6,6 +6,7 @@
 
 pub mod detection;
 pub mod detect_occt;
+pub mod detect_edge_face;
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 
 use std::fmt;
