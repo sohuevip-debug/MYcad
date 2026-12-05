@@ -898,14 +898,14 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb", "ipt", "iam", "sldprt", "sldasm"])
             .pick_file()
         else {
             return;
         };
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "glb" {
+        if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
             self.open_interchange(path);
             return;
         }
@@ -1051,7 +1051,9 @@ impl MyCadApp {
                 let started = Instant::now();
                 let result = (|| -> Result<Vec<ImportedModel>, String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-                    if extension == "rvm" {
+                    if extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
+                        mycad_import_cadmpeg::import(&worker_path)
+                    } else if extension == "rvm" {
                         mycad_import_rvm::import(&worker_path)
                     } else if extension == "rvt" {
                         mycad_import_rvt::import(&worker_path)
