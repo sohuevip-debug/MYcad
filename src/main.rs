@@ -1607,19 +1607,46 @@ impl MyCadApp {
                         }
                     }
                     StepLoadMessage::Completed { brep, brep_serialize, mesh_and_staging, elapsed } => {
-                        self.source_brep = Some(Arc::new(brep));
-                        let path = self.loading_path.take();
-                        self.loading_started = None;
-                        self.pending_load = None;
-                        self.status = format!("模型载入完成：{} 个实体", self.models.len());
-                        self.log(format!(
-                            "STEP 渐进加载完成：{} 个实体 | 网格+顶点 {:.2}s | BREP 序列化 {:.2}s（首屏后执行） | 后台总计 {:.2}s | {}",
-                            self.models.len(),
-                            mesh_and_staging.as_secs_f32(),
-                            brep_serialize.as_secs_f32(),
-                            elapsed.as_secs_f32(),
-                            path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
-                        ));
+                        // Restore the exact OCCT solids from the worker's B-Rep stream.
+                        // The viewport mesh is only a display cache; weld detection must
+                        // operate on these original topological solids, never on triangles.
+                        let restored = {
+                            let mut cursor = Cursor::new(brep.as_slice());
+                            Solid::read_brep(&mut cursor)
+                        };
+                        match restored {
+                            Ok(solids) if solids.len() == self.models.len() => {
+                                for (model, solid) in self.models.iter_mut().zip(solids) {
+                                    model.solid = Some(solid);
+                                }
+                                self.source_brep = Some(Arc::new(brep));
+                                let path = self.loading_path.take();
+                                self.loading_started = None;
+                                self.pending_load = None;
+                                self.status = format!("STEP B-Rep 已恢复：{} 个独立 OCCT 实体", self.models.len());
+                                self.log(format!(
+                                    "STEP 渐进加载完成：{} 个实体 | 原始 B-Rep 已恢复并关联到构件 | 网格+顶点 {:.2}s | BREP 序列化 {:.2}s | 后台总计 {:.2}s | {}",
+                                    self.models.len(),
+                                    mesh_and_staging.as_secs_f32(),
+                                    brep_serialize.as_secs_f32(),
+                                    elapsed.as_secs_f32(),
+                                    path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
+                                ));
+                            }
+                            Ok(solids) => {
+                                self.source_brep = Some(Arc::new(brep));
+                                self.status = format!(
+                                    "STEP B-Rep 实体数量不匹配：模型 {} 个，恢复 {} 个；为防止错误关联，已禁用焊缝精确识别",
+                                    self.models.len(), solids.len()
+                                );
+                                self.log(self.status.clone());
+                            }
+                            Err(error) => {
+                                self.source_brep = Some(Arc::new(brep));
+                                self.status = format!("STEP B-Rep 恢复失败，不能执行精确焊缝识别：{error:?}");
+                                self.log(self.status.clone());
+                            }
+                        }
                     }
                     StepLoadMessage::Imported { models, diagnostics, elapsed } => {
                         let mut imported_models = Vec::with_capacity(models.len());
