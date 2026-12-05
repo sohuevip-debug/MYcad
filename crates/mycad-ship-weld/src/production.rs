@@ -29,13 +29,13 @@ fn record_row(weld: &WeldRecord) -> String {
         crate::WeldSize::Groove { .. } => "groove_depth",
         crate::WeldSize::Unspecified => "unspecified",
     };
-    let size_mm = match weld.size {
-        crate::WeldSize::FilletLeg { leg_mm } => Some(leg_mm),
-        crate::WeldSize::EffectiveThroat { throat_mm } => Some(throat_mm),
-        crate::WeldSize::Groove { depth_mm } => depth_mm,
+    let size_mm = match &weld.size {
+        crate::WeldSize::FilletLeg { leg_mm } => Some(*leg_mm),
+        crate::WeldSize::EffectiveThroat { throat_mm } => Some(*throat_mm),
+        crate::WeldSize::Groove { depth_mm } => *depth_mm,
         crate::WeldSize::Unspecified => None,
     };
-    let continuity = match weld.continuity {
+    let continuity = match &weld.continuity {
         crate::WeldContinuity::Continuous => "continuous".to_string(),
         crate::WeldContinuity::Intermittent { segment_length_mm, pitch_mm } =>
             format!("intermittent:{segment_length_mm:.3}/{pitch_mm:.3}"),
