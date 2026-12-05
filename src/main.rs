@@ -1105,7 +1105,115 @@ impl MyCadApp {
                         });
                         ui.label(format!("构件：{} ↔ {}", weld.member_a.0,
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
-                        ui.label(format!("路径点：{} · 焊脚尺寸：待指定", weld.path.points_mm.len()));
+                        ui.label(format!("路径点：{}", weld.path.points_mm.len()));
+                        ui.horizontal(|ui| {
+                            ui.label("接头类型");
+                            egui::ComboBox::from_id_salt(("weld-joint", &weld.id.0))
+                                .selected_text(format!("{:?}", weld.joint_type))
+                                .show_ui(ui, |ui| {
+                                    for (kind, label) in [
+                                        (mycad_ship_weld::JointType::Fillet, "角焊缝"),
+                                        (mycad_ship_weld::JointType::Butt, "对接焊"),
+                                        (mycad_ship_weld::JointType::Lap, "搭接焊"),
+                                        (mycad_ship_weld::JointType::Tee, "T 型接头"),
+                                        (mycad_ship_weld::JointType::Corner, "角接头"),
+                                        (mycad_ship_weld::JointType::Plug, "塞焊"),
+                                        (mycad_ship_weld::JointType::Slot, "槽焊"),
+                                        (mycad_ship_weld::JointType::Saddle, "鞍形焊"),
+                                        (mycad_ship_weld::JointType::Unknown, "未分类"),
+                                    ] {
+                                        if ui.selectable_value(&mut weld.joint_type, kind, label).changed() {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("焊缝尺寸");
+                            match &mut weld.size {
+                                mycad_ship_weld::WeldSize::FilletLeg { leg_mm } => {
+                                    if ui.add(egui::DragValue::new(leg_mm).range(0.1..=100.0).speed(0.1).suffix(" mm")).changed() { changed = true; }
+                                    ui.label("焊脚");
+                                }
+                                mycad_ship_weld::WeldSize::EffectiveThroat { throat_mm } => {
+                                    if ui.add(egui::DragValue::new(throat_mm).range(0.1..=100.0).speed(0.1).suffix(" mm")).changed() { changed = true; }
+                                    ui.label("有效厚度");
+                                }
+                                mycad_ship_weld::WeldSize::Groove { depth_mm } => {
+                                    if let Some(depth) = depth_mm {
+                                        if ui.add(egui::DragValue::new(depth).range(0.1..=200.0).speed(0.1).suffix(" mm")).changed() { changed = true; }
+                                    } else if ui.button("设置坡口深度 6 mm").clicked() {
+                                        *depth_mm = Some(6.0); changed = true;
+                                    }
+                                }
+                                mycad_ship_weld::WeldSize::Unspecified => {
+                                    if ui.button("设为角焊脚 6 mm").clicked() {
+                                        weld.joint_type = mycad_ship_weld::JointType::Fillet;
+                                        weld.size = mycad_ship_weld::WeldSize::FilletLeg { leg_mm: 6.0 };
+                                        changed = true;
+                                    }
+                                    if ui.button("设为有效厚度 4 mm").clicked() {
+                                        weld.size = mycad_ship_weld::WeldSize::EffectiveThroat { throat_mm: 4.0 };
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("焊接侧");
+                            egui::ComboBox::from_id_salt(("weld-side", &weld.id.0))
+                                .selected_text(format!("{:?}", weld.side))
+                                .show_ui(ui, |ui| {
+                                    for (side, label) in [
+                                        (mycad_ship_weld::WeldSide::Arrow, "箭头侧"),
+                                        (mycad_ship_weld::WeldSide::Other, "另一侧"),
+                                        (mycad_ship_weld::WeldSide::Both, "双侧"),
+                                        (mycad_ship_weld::WeldSide::NotSpecified, "未指定"),
+                                    ] {
+                                        if ui.selectable_value(&mut weld.side, side, label).changed() { changed = true; }
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            let mut intermittent = matches!(&weld.continuity, mycad_ship_weld::WeldContinuity::Intermittent { .. });
+                            if ui.checkbox(&mut intermittent, "断续焊").changed() {
+                                weld.continuity = if intermittent {
+                                    mycad_ship_weld::WeldContinuity::Intermittent { segment_length_mm: 50.0, pitch_mm: 100.0 }
+                                } else { mycad_ship_weld::WeldContinuity::Continuous };
+                                changed = true;
+                            }
+                            if let mycad_ship_weld::WeldContinuity::Intermittent { segment_length_mm, pitch_mm } = &mut weld.continuity {
+                                ui.label("段长/节距");
+                                if ui.add(egui::DragValue::new(segment_length_mm).range(1.0..=1000.0).suffix(" mm")).changed() { changed = true; }
+                                if ui.add(egui::DragValue::new(pitch_mm).range(1.0..=2000.0).suffix(" mm")).changed() { changed = true; }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("焊接方法");
+                            let mut process = weld.process.clone().unwrap_or_default();
+                            if ui.add(egui::TextEdit::singleline(&mut process).desired_width(90.0).hint_text("FCAW / GMAW")).changed() {
+                                weld.process = if process.trim().is_empty() { None } else { Some(process) };
+                                changed = true;
+                            }
+                            ui.label("WPS");
+                            let mut wps = weld.wps_id.clone().unwrap_or_default();
+                            if ui.add(egui::TextEdit::singleline(&mut wps).desired_width(80.0).hint_text("WPS 编号")).changed() {
+                                weld.wps_id = if wps.trim().is_empty() { None } else { Some(wps) };
+                                changed = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            let mut position = weld.position.clone().unwrap_or_default();
+                            if ui.add(egui::TextEdit::singleline(&mut position).desired_width(80.0).hint_text("焊接位置")).changed() {
+                                weld.position = if position.trim().is_empty() { None } else { Some(position) };
+                                changed = true;
+                            }
+                            let mut quality = weld.quality_level.clone().unwrap_or_default();
+                            if ui.add(egui::TextEdit::singleline(&mut quality).desired_width(80.0).hint_text("质量等级")).changed() {
+                                weld.quality_level = if quality.trim().is_empty() { None } else { Some(quality) };
+                                changed = true;
+                            }
+                        });
                         ui.horizontal(|ui| {
                             let review_open = matches!(&weld.review_status,
                                 mycad_ship_weld::ReviewStatus::Pending | mycad_ship_weld::ReviewStatus::NeedsReview);
