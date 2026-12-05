@@ -1,6 +1,7 @@
 use cadrum::Mesh;
 use cadrum::DVec3;
 
+#[derive(Clone)]
 pub struct ImportedModel {
     /// Source document hierarchy, from document/root down to the owning node.
     pub hierarchy: Vec<String>,
