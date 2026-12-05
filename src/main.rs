@@ -156,17 +156,16 @@ fn draw_model_tree_node(
         let all_visible = !child.model_indices.is_empty()
             && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
         let mut visible = all_visible;
-        // Give every row an explicit width. A nested CollapsingHeader otherwise
-        // measures its descendants' intrinsic width and can push the side panel
-        // beyond the viewport when an RVM node contains a very long source name.
+        // A scope constrains horizontal sizing without fixing row height. This is
+        // important: expanded CollapsingHeaders must still reserve their full
+        // vertical content, while long RVM names cannot widen the tree.
         let row_width = ui.available_width().clamp(1.0, 340.0);
-        ui.allocate_ui_with_layout(
-            Vec2::new(row_width, ui.spacing().interact_size.y),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |row_ui| {
-                row_ui.set_width(row_width);
+        ui.scope(|row_ui| {
+            row_ui.set_width(row_width);
+            row_ui.set_max_width(row_width);
+            row_ui.set_min_width(0.0);
+            row_ui.horizontal(|row_ui| {
                 row_ui.set_max_width(row_width);
-                row_ui.set_min_width(0.0);
                 if row_ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
                     actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
                 }
@@ -187,21 +186,20 @@ fn draw_model_tree_node(
                         draw_model_tree_node(ui, child, models, actions)
                     });
                 header.header_response.on_hover_text(&child.name);
-            },
-        );
+            });
+        });
     }
     for &index in &node.direct_model_indices {
         let Some(model) = models.get(index) else { continue };
         let mut visible = model.visible;
         let mut selected = false;
         let row_width = ui.available_width().clamp(1.0, 340.0);
-        ui.allocate_ui_with_layout(
-            Vec2::new(row_width, 20.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |row_ui| {
-                row_ui.set_width(row_width);
+        ui.scope(|row_ui| {
+            row_ui.set_width(row_width);
+            row_ui.set_max_width(row_width);
+            row_ui.set_min_width(0.0);
+            row_ui.horizontal(|row_ui| {
                 row_ui.set_max_width(row_width);
-                row_ui.set_min_width(0.0);
                 if row_ui.checkbox(&mut visible, "").changed() {
                     actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
                 }
@@ -211,8 +209,8 @@ fn draw_model_tree_node(
                     egui::Label::new(format!("◇ {}", model.name)).truncate(),
                 );
                 selected = response.on_hover_text(&model.name).clicked();
-            },
-        );
+            });
+        });
         if selected {
             actions.push(ModelTreeAction::Select(index));
         }
