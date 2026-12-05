@@ -28,15 +28,25 @@ const TESSELLATION_OPTIONS: Options = Options {
     max_vertices: 200_000,
 };
 
+#[derive(Clone, Debug, Default)]
+pub struct ImportOutput {
+    pub models: Vec<ImportedModel>,
+    pub diagnostics: Vec<String>,
+}
+
 pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
+    import_with_diagnostics(path).map(|output| output.models)
+}
+
+pub fn import_with_diagnostics(path: &Path) -> Result<ImportOutput, String> {
     import_recursive(path, &mut HashSet::new(), &mut HashMap::new())
 }
 
 fn import_recursive(
     path: &Path,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
-) -> Result<Vec<ImportedModel>, String> {
+    cache: &mut HashMap<PathBuf, ImportOutput>,
+) -> Result<ImportOutput, String> {
     let canonical_path = fs::canonicalize(path)
         .map_err(|error| format!("CAD 文件路径无法解析：{}：{error}", path.display()))?;
     if let Some(cached) = cache.get(&canonical_path) {
@@ -61,6 +71,10 @@ fn import_recursive(
     };
     let (ir, report, _fidelity) = decoded.into_parts();
     let document_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("CAD 文档");
+    let mut diagnostics = report.losses.iter()
+        .take(32)
+        .map(|loss| format!("{} - {:?}: {}", document_name, loss.severity, loss.message))
+        .collect::<Vec<_>>();
     let mut models = convert_document(&ir, document_name)?;
     let local_mesh_count = models.len();
     resolve_external_occurrences(
@@ -72,6 +86,7 @@ fn import_recursive(
         active_paths,
         cache,
         &mut models,
+        &mut diagnostics,
     )?;
     if models.is_empty() {
         let details = report.losses.iter()
@@ -99,12 +114,12 @@ fn import_recursive(
         models.len(),
         started.elapsed().as_secs_f32(),
     );
-    Ok(models)
+    Ok(ImportOutput { models, diagnostics })
     })();
     active_paths.remove(&canonical_path);
-    let models = result?;
-    cache.insert(canonical_path, models.clone());
-    Ok(models)
+    let imported = result?;
+    cache.insert(canonical_path, imported.clone());
+    Ok(imported)
 }
 
 fn resolve_external_occurrences(
@@ -114,8 +129,9 @@ fn resolve_external_occurrences(
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
+    cache: &mut HashMap<PathBuf, ImportOutput>,
     output: &mut Vec<ImportedModel>,
+    diagnostics: &mut Vec<String>,
 ) -> Result<(), String> {
     let definitions = &ir.model.product_definitions;
     let occurrences = &ir.model.occurrences;
@@ -132,7 +148,7 @@ fn resolve_external_occurrences(
         walk_external_occurrences(
             ir, source_path, root, Transform::identity(),
             visited_definitions, hierarchy, hierarchy_keys,
-            &definition_by_id, &occurrence_by_id, active_paths, cache, output,
+            &definition_by_id, &occurrence_by_id, active_paths, cache, output, diagnostics,
         )?;
     }
     hierarchy.pop();
@@ -152,8 +168,9 @@ fn walk_external_occurrences(
     definition_by_id: &HashMap<&str, &ProductDefinition>,
     occurrence_by_id: &HashMap<&str, &Occurrence>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<PathBuf, Vec<ImportedModel>>,
+    cache: &mut HashMap<PathBuf, ImportOutput>,
     output: &mut Vec<ImportedModel>,
+    diagnostics: &mut Vec<String>,
 ) -> Result<(), String> {
     let definition_key = definition.id.as_str().to_string();
     if !visited_definitions.insert(definition_key.clone()) {
@@ -188,9 +205,10 @@ fn walk_external_occurrences(
                 })?;
                 let resolved_path = resolve_external_path(source_path, reference.as_str())
                     .map_err(|error| format!("解析外部组件引用 {} 失败：{error}", reference.as_str()))?;
-                let mut child_models = import_recursive(&resolved_path, active_paths, cache)
+                let mut child_import = import_recursive(&resolved_path, active_paths, cache)
                     .map_err(|error| format!("解析外部组件 {} 失败：{error}", resolved_path.display()))?;
-                for model in &mut child_models {
+                diagnostics.extend(child_import.diagnostics.iter().cloned());
+                for model in &mut child_import.models {
                     place_imported_model(model, composed);
                     let mut full_hierarchy = hierarchy.clone();
                     full_hierarchy.extend(model.hierarchy.iter().skip(1).cloned());
@@ -199,13 +217,13 @@ fn walk_external_occurrences(
                     full_keys.extend(model.hierarchy_keys.iter().skip(1).cloned());
                     model.hierarchy_keys = full_keys;
                 }
-                output.extend(child_models);
+                output.extend(child_import.models);
             }
             _ => {
                 walk_external_occurrences(
                     ir, source_path, child, composed, visited_definitions,
                     hierarchy, hierarchy_keys, definition_by_id, occurrence_by_id,
-                    active_paths, cache, output,
+                    active_paths, cache, output, diagnostics,
                 )?;
             }
         }
