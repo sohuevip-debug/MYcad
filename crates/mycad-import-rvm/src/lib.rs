@@ -78,7 +78,7 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
                 .map_err(|error| format!("RVM Pyramid OCCT 放样失败：{error}"))?;
             let a0 = (bx as f64) * (by as f64);
             let a1 = (tx as f64) * (ty as f64);
-            (solid, (h as f64) / 3.0 * (a0 + a1 + (a0 * a1).sqrt()))
+            (solid, (h as f64) / 6.0 * (2.0 * a0 + (bx as f64) * (ty as f64) + (tx as f64) * (by as f64) + 2.0 * a1))
         }
         GeometryKind::Snout(value) => {
             let values = [
@@ -331,10 +331,10 @@ mod native_brep_transform_tests {
         let cases = [
             (
                 GeometryKind::Pyramid(rvm_rs::store::geometry::Pyramid {
-                    bottom: [20.0, 30.0], top: [10.0, 15.0],
+                    bottom: [20.0, 30.0], top: [12.0, 10.0],
                     offset: [2.0, -3.0], height: 40.0,
                 }),
-                40.0 / 3.0 * (600.0 + 150.0 + (600.0_f64 * 150.0).sqrt()),
+                40.0 / 6.0 * (2.0 * 600.0 + 20.0 * 10.0 + 12.0 * 30.0 + 2.0 * 120.0),
             ),
             (
                 GeometryKind::Snout(rvm_rs::store::geometry::Snout {
