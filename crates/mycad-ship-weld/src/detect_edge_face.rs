@@ -179,6 +179,17 @@ mod tests {
         assert!((polyline_length(&pts) - 4.0).abs() < 1.0e-9);
     }
     #[test]
+    fn finds_t_joint_seam_in_either_member_direction() {
+        let plate = Solid::cube(DVec3::new(-50.0, -50.0, 0.0), DVec3::new(50.0, 50.0, 10.0));
+        let web = Solid::cube(DVec3::new(-5.0, -50.0, 10.0), DVec3::new(5.0, 50.0, 60.0));
+        let report = find_edge_face_paths(&plate, &web, EdgeFaceConfig::default());
+        assert!(!report.paths.is_empty(), "expected the web's bottom boundary to match the plate top face");
+        assert!(report.paths.iter().any(|path| !path.source_is_solid_a));
+        let reverse = find_edge_face_paths(&web, &plate, EdgeFaceConfig::default());
+        assert!(reverse.paths.iter().any(|path| path.source_is_solid_a));
+    }
+
+    #[test]
     fn sampling_preserves_both_endpoints() {
         let pts: Vec<_> = (0..100).map(|i| DVec3::new(i as f64, 0.0, 0.0)).collect();
         let sampled = evenly_sample(pts, 8);
