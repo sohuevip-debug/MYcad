@@ -767,6 +767,7 @@ struct MyCadApp {
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
     weld_candidates: Vec<JointCandidate>,
+    weld_path_evidence: Vec<mycad_ship_weld::detect_edge_face::EdgeFacePathEvidence>,
 }
 
 impl MyCadApp {
@@ -815,6 +816,7 @@ impl MyCadApp {
             loading_path: None,
             loading_started: None,
             weld_candidates: Vec::new(),
+            weld_path_evidence: Vec::new(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -966,6 +968,24 @@ impl MyCadApp {
             Ok(candidates) => {
                 let count = candidates.len();
                 self.weld_candidates = candidates;
+                let mut geometric_paths = Vec::new();
+                for candidate in &self.weld_candidates {
+                    let find_solid = |id: &MemberId| self.models.iter().find(|model| {
+                        let document = model.hierarchy.first().cloned().unwrap_or_default();
+                        let key = if model.hierarchy_keys.is_empty() {
+                            format!("{document}/unkeyed-primitive:{}:{}", model.name, model.name)
+                        } else { format!("{document}/{}", model.hierarchy_keys.join("/")) };
+                        let mut hash = 0xcbf29ce484222325_u64;
+                        for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                        format!("member-{hash:016x}") == id.0
+                    }).and_then(|model| model.solid.as_ref());
+                    if let (Some(a), Some(b)) = (find_solid(&candidate.member_a), find_solid(&candidate.member_b)) {
+                        let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
+                            a, b, mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default());
+                        geometric_paths.extend(report.paths);
+                    }
+                }
+                self.weld_path_evidence = geometric_paths;
                 let message = format!(
                     "焊接接头初筛完成：{} 个构件，{} 组空间候选；全部候选仍需面/边几何复核",
                     members.len(), count
@@ -984,6 +1004,7 @@ impl MyCadApp {
         ui.separator();
         ui.heading("焊接接头候选");
         ui.label(format!("候选数量：{}", self.weld_candidates.len()));
+        ui.label(format!("OCCT 边-面焊缝路径：{} 条（全部待人工复核）", self.weld_path_evidence.len()));
         if self.weld_candidates.is_empty() {
             ui.label("尚无候选。请先打开包含多个构件的装配模型，再执行焊缝识别。");
             return;
