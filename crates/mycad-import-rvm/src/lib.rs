@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use cadrum::{Color, DVec3, Edge, Mesh, Solid};
+use cadrum::{Color, DVec3, Edge, Face, Mesh, Solid, Surface, SurfaceKind};
 use glam::{Affine3A, Vec3};
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
@@ -19,6 +19,139 @@ use rvm_rs::{
 /// Convert RVM native analytic primitives to OCCT B-Rep. FacetGroup and other
 /// non-analytic geometry deliberately remain mesh-only until topology closure
 /// and sewing can be proven; a triangle mesh is never promoted to an exact solid.
+fn facet_point_key(point: DVec3, origin: DVec3, tolerance: f64) -> (i64, i64, i64) {
+    let relative = (point - origin) / tolerance;
+    (relative.x.round() as i64, relative.y.round() as i64, relative.z.round() as i64)
+}
+
+/// Convert an RVM FacetGroup only when its polygon boundaries describe one
+/// consistently oriented, closed, planar two-manifold shell. Open sheets,
+/// T-junctions, non-planar polygons and non-manifold edges remain mesh-only.
+fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Result<Solid, String> {
+    if group.polygons.is_empty() {
+        return Err("RVM FacetGroup 不包含多边形面".into());
+    }
+
+    let mut all_points = Vec::new();
+    let mut contours_by_polygon: Vec<Vec<Vec<DVec3>>> = Vec::with_capacity(group.polygons.len());
+    for (polygon_index, polygon) in group.polygons.iter().enumerate() {
+        if polygon.contours.is_empty() {
+            return Err(format!("RVM FacetGroup 第 {} 个多边形没有轮廓", polygon_index + 1));
+        }
+        let mut contours = Vec::with_capacity(polygon.contours.len());
+        for (contour_index, contour) in polygon.contours.iter().enumerate() {
+            let mut points: Vec<DVec3> = contour.vertices.iter()
+                .map(|p| DVec3::new(p.x as f64, p.y as f64, p.z as f64))
+                .collect();
+            if points.iter().any(|p| !p.is_finite()) {
+                return Err(format!("RVM FacetGroup 第 {} 个多边形第 {} 个轮廓含非有限坐标", polygon_index + 1, contour_index + 1));
+            }
+            if points.len() >= 2 && points[0].distance(*points.last().unwrap()) <= 1.0e-7 {
+                points.pop();
+            }
+            if points.len() < 3 {
+                return Err(format!("RVM FacetGroup 第 {} 个多边形第 {} 个轮廓少于三个有效顶点", polygon_index + 1, contour_index + 1));
+            }
+            contours.extend(std::iter::empty::<Vec<DVec3>>());
+            all_points.extend(points.iter().copied());
+            contours.push(points);
+        }
+        contours_by_polygon.push(contours);
+    }
+
+    let mut minimum = DVec3::splat(f64::INFINITY);
+    let mut maximum = DVec3::splat(f64::NEG_INFINITY);
+    for point in &all_points {
+        minimum = minimum.min(*point);
+        maximum = maximum.max(*point);
+    }
+    let diagonal = (maximum - minimum).length();
+    if !diagonal.is_finite() || diagonal <= 1.0e-9 {
+        return Err("RVM FacetGroup 尺寸退化".into());
+    }
+    // RVM coordinates are stored as f32. This tolerance accommodates their
+    // representational precision while remaining scale-relative.
+    let tolerance = (diagonal * 1.0e-7).max(1.0e-6);
+
+    let mut edge_uses: std::collections::HashMap<((i64, i64, i64), (i64, i64, i64)), (usize, i32)> = std::collections::HashMap::new();
+    let mut faces = Vec::with_capacity(contours_by_polygon.len());
+
+    for (polygon_index, contours) in contours_by_polygon.iter().enumerate() {
+        let outer = &contours[0];
+        let mut area_normal = DVec3::ZERO;
+        for i in 0..outer.len() {
+            area_normal += outer[i].cross(outer[(i + 1) % outer.len()]);
+        }
+        if !area_normal.is_finite() || area_normal.length() <= tolerance * tolerance {
+            return Err(format!("RVM FacetGroup 第 {} 个多边形面积退化", polygon_index + 1));
+        }
+        let normal = area_normal.normalize();
+        let origin = outer[0];
+        for contour in contours {
+            for point in contour {
+                if (point - origin).dot(normal).abs() > tolerance {
+                    return Err(format!("RVM FacetGroup 第 {} 个多边形不是平面轮廓，拒绝近似成平面 B-Rep", polygon_index + 1));
+                }
+            }
+        }
+
+        let mut axis_x = (outer[1] - outer[0]) - normal * (outer[1] - outer[0]).dot(normal);
+        if axis_x.length() <= tolerance {
+            return Err(format!("RVM FacetGroup 第 {} 个多边形无法建立平面局部坐标系", polygon_index + 1));
+        }
+        axis_x = axis_x.normalize();
+        let surface = Surface {
+            origin,
+            axis_z: normal,
+            axis_x,
+            kind: SurfaceKind::Plane,
+        };
+
+        let mut face_edges = Vec::new();
+        for contour in contours {
+            for i in 0..contour.len() {
+                let a = contour[i];
+                let b = contour[(i + 1) % contour.len()];
+                if a.distance(b) <= tolerance {
+                    return Err(format!("RVM FacetGroup 第 {} 个多边形存在零长度边", polygon_index + 1));
+                }
+                let ka = facet_point_key(a, minimum, tolerance);
+                let kb = facet_point_key(b, minimum, tolerance);
+                if ka == kb {
+                    return Err(format!("RVM FacetGroup 第 {} 个多边形边长小于拓扑容差", polygon_index + 1));
+                }
+                let (key, direction) = if ka < kb { ((ka, kb), 1) } else { ((kb, ka), -1) };
+                let entry = edge_uses.entry(key).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 += direction;
+            }
+            let loop_edges = Edge::polygon(contour.iter())
+                .map_err(|error| format!("RVM FacetGroup 第 {} 个多边形轮廓构造失败：{error}", polygon_index + 1))?;
+            face_edges.extend(loop_edges);
+        }
+        let face = Face::face(&surface, face_edges.iter())
+            .map_err(|error| format!("RVM FacetGroup 第 {} 个平面面构造失败：{error}", polygon_index + 1))?;
+        faces.push(face);
+    }
+
+    for (edge, (count, direction)) in edge_uses {
+        if count != 2 || direction != 0 {
+            return Err(format!(
+                "RVM FacetGroup 不是闭合且定向一致的二流形：边 {:?} 出现 {} 次，方向和为 {}（要求恰好两次且方向相反）",
+                edge, count, direction
+            ));
+        }
+    }
+
+    let solid = Solid::sew(faces.iter(), tolerance * 2.0)
+        .map_err(|error| format!("RVM FacetGroup OCCT Sewing 未形成单一闭合实体：{error}"))?;
+    let volume = solid.volume();
+    if !volume.is_finite() || volume <= tolerance.powi(3) {
+        return Err(format!("RVM FacetGroup Sewing 后实体体积无效：{volume}"));
+    }
+    Ok(solid)
+}
+
 fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
     let (mut solid, base_volume) = match &geometry.kind {
         GeometryKind::Box(value) => {
@@ -211,8 +344,10 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
                 .map_err(|error| format!("RVM EllipticalDish OCCT 旋转失败：{error}"))?;
             (solid, 2.0 * std::f64::consts::PI * base * base * height / 3.0)
         }
-        GeometryKind::FacetGroup(_) => {
-            return Err("RVM FacetGroup 是多边形片组；尚未完成闭合流形检查和 OCCT Sewing，保留网格，不冒充精确 B-Rep".into());
+        GeometryKind::FacetGroup(value) => {
+            let solid = build_facet_group_solid(value)?;
+            let volume = solid.volume();
+            (solid, volume)
         }
         GeometryKind::Line(_) => {
             return Err("RVM Line 是线性/杆件几何，不作为封闭实体参与精确焊缝识别".into());
@@ -424,6 +559,47 @@ mod native_brep_transform_tests {
         );
         assert!(build_native_brep(&sheared).expect_err("sheared cap must remain mesh-only").contains("剪切角"));
 
+    }
+
+    fn facet_polygon(points: &[[f32; 3]]) -> rvm_rs::store::geometry::Polygon {
+        rvm_rs::store::geometry::Polygon {
+            contours: vec![rvm_rs::store::geometry::Contour {
+                vertices: points.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect(),
+                normals: Vec::new(),
+            }],
+        }
+    }
+
+    fn cube_facet_group() -> rvm_rs::store::geometry::FacetGroup {
+        let faces: [&[[f32; 3]]; 6] = [
+            &[[0.,0.,0.],[0.,3.,0.],[2.,3.,0.],[2.,0.,0.]],
+            &[[0.,0.,4.],[2.,0.,4.],[2.,3.,4.],[0.,3.,4.]],
+            &[[0.,0.,0.],[0.,0.,4.],[0.,3.,4.],[0.,3.,0.]],
+            &[[2.,0.,0.],[2.,3.,0.],[2.,3.,4.],[2.,0.,4.]],
+            &[[0.,0.,0.],[2.,0.,0.],[2.,0.,4.],[0.,0.,4.]],
+            &[[0.,3.,0.],[0.,3.,4.],[2.,3.,4.],[2.,3.,0.]],
+        ];
+        rvm_rs::store::geometry::FacetGroup {
+            polygons: faces.iter().map(|points| facet_polygon(points)).collect(),
+        }
+    }
+
+    #[test]
+    fn closed_facet_group_sews_to_exact_solid_and_roundtrips() {
+        let model = geometry(GeometryKind::FacetGroup(cube_facet_group()), Affine3A::IDENTITY);
+        let bytes = build_native_brep(&model).expect("closed manifold facets").expect("closed shell");
+        let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice())).expect("B-Rep roundtrip");
+        assert_eq!(solids.len(), 1);
+        assert!((solids[0].volume() - 24.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn open_facet_group_remains_mesh_only() {
+        let mut group = cube_facet_group();
+        group.polygons.pop();
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model).expect_err("open shell must not become a solid");
+        assert!(error.contains("闭合且定向一致") || error.contains("闭合实体"), "{error}");
     }
 
     #[test]
