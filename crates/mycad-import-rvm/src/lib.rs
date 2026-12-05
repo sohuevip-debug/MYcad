@@ -97,6 +97,16 @@ fn point_in_polygon2(point: DVec2, polygon: &[DVec2]) -> bool {
     inside
 }
 
+fn signed_area2(polygon: &[DVec2]) -> f64 {
+    let mut twice_area = 0.0;
+    for i in 0..polygon.len() {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % polygon.len()];
+        twice_area += a.x * b.y - b.x * a.y;
+    }
+    twice_area * 0.5
+}
+
 /// Convert an RVM FacetGroup only when its polygon boundaries describe one
 /// consistently oriented, closed, planar two-manifold shell. Open sheets,
 /// T-junctions, non-planar polygons and non-manifold edges remain mesh-only.
@@ -193,6 +203,12 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
                     polygon_index + 1, contour_index + 1
                 ));
             }
+            if contour_index > 0 && signed_area2(contour) >= -area_tolerance {
+                return Err(format!(
+                    "RVM FacetGroup 第 {} 个多边形的孔洞轮廓 {} 方向错误：相对于外轮廓法向必须为顺时针，拒绝构造 B-Rep",
+                    polygon_index + 1, contour_index + 1
+                ));
+            }
             for other_index in 0..contour_index {
                 if contours_intersect(contour, &projected[other_index], area_tolerance) {
                     return Err(format!(
@@ -200,10 +216,14 @@ fn build_facet_group_solid(group: &rvm_rs::store::geometry::FacetGroup) -> Resul
                         polygon_index + 1, other_index + 1, contour_index + 1
                     ));
                 }
-                if point_in_polygon2(contour[0], &projected[other_index])
-                    || point_in_polygon2(projected[other_index][0], contour) {
+                // The first contour is the outer boundary; subsequent
+                // contours are holes. Holes may not contain or nest inside
+                // one another because that would describe an island region.
+                if other_index > 0
+                    && (point_in_polygon2(contour[0], &projected[other_index])
+                        || point_in_polygon2(projected[other_index][0], contour)) {
                     return Err(format!(
-                        "RVM FacetGroup 第 {} 个多边形存在嵌套轮廓，当前不支持岛状内轮廓，拒绝构造 B-Rep",
+                        "RVM FacetGroup 第 {} 个多边形存在相互嵌套的内轮廓，当前不支持岛状区域，拒绝构造 B-Rep",
                         polygon_index + 1
                     ));
                 }
@@ -679,6 +699,48 @@ mod native_brep_transform_tests {
         }
     }
 
+    fn facet_polygon_with_hole(
+        outer: &[[f32; 3]],
+        hole: &[[f32; 3]],
+    ) -> rvm_rs::store::geometry::Polygon {
+        let contour = |points: &[[f32; 3]]| rvm_rs::store::geometry::Contour {
+            vertices: points.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect(),
+            normals: Vec::new(),
+        };
+        rvm_rs::store::geometry::Polygon {
+            contours: vec![contour(outer), contour(hole)],
+        }
+    }
+
+    fn through_hole_prism_facet_group() -> rvm_rs::store::geometry::FacetGroup {
+        let mut polygons = vec![
+            // Top (+Z): outer boundary CCW, hole CW.
+            facet_polygon_with_hole(
+                &[[-2.,-2.,3.],[2.,-2.,3.],[2.,2.,3.],[-2.,2.,3.]],
+                &[[-1.,-1.,3.],[-1.,1.,3.],[1.,1.,3.],[1.,-1.,3.]],
+            ),
+            // Bottom (-Z): outer boundary CW, hole CCW.
+            facet_polygon_with_hole(
+                &[[-2.,-2.,0.],[-2.,2.,0.],[2.,2.,0.],[2.,-2.,0.]],
+                &[[-1.,-1.,0.],[1.,-1.,0.],[1.,1.,0.],[-1.,1.,0.]],
+            ),
+        ];
+        let side_faces: [&[[f32; 3]]; 8] = [
+            // Four outer walls.
+            &[[-2.,-2.,0.],[2.,-2.,0.],[2.,-2.,3.],[-2.,-2.,3.]],
+            &[[2.,-2.,0.],[2.,2.,0.],[2.,2.,3.],[2.,-2.,3.]],
+            &[[2.,2.,0.],[-2.,2.,0.],[-2.,2.,3.],[2.,2.,3.]],
+            &[[-2.,2.,0.],[-2.,-2.,0.],[-2.,-2.,3.],[-2.,2.,3.]],
+            // Four walls facing into the through-hole.
+            &[[-1.,-1.,0.],[-1.,-1.,3.],[1.,-1.,3.],[1.,-1.,0.]],
+            &[[1.,-1.,0.],[1.,-1.,3.],[1.,1.,3.],[1.,1.,0.]],
+            &[[1.,1.,0.],[1.,1.,3.],[-1.,1.,3.],[-1.,1.,0.]],
+            &[[-1.,1.,0.],[-1.,1.,3.],[-1.,-1.,3.],[-1.,-1.,0.]],
+        ];
+        polygons.extend(side_faces.iter().map(|points| facet_polygon(points)));
+        rvm_rs::store::geometry::FacetGroup { polygons }
+    }
+
     fn cube_facet_group() -> rvm_rs::store::geometry::FacetGroup {
         let faces: [&[[f32; 3]]; 6] = [
             &[[0.,0.,0.],[0.,3.,0.],[2.,3.,0.],[2.,0.,0.]],
@@ -700,6 +762,32 @@ mod native_brep_transform_tests {
         let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice())).expect("B-Rep roundtrip");
         assert_eq!(solids.len(), 1);
         assert!((solids[0].volume() - 24.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn facet_group_with_through_hole_builds_exact_brep() {
+        let model = geometry(
+            GeometryKind::FacetGroup(through_hole_prism_facet_group()),
+            Affine3A::IDENTITY,
+        );
+        let bytes = build_native_brep(&model)
+            .expect("closed shell with a through-hole")
+            .expect("through-hole FacetGroup should become exact B-Rep");
+        let solids = Solid::read_brep(&mut std::io::Cursor::new(bytes.as_slice()))
+            .expect("through-hole B-Rep roundtrip");
+        assert_eq!(solids.len(), 1);
+        // (4*4 - 2*2) * 3 = 36; filling the hole would incorrectly yield 48.
+        assert!((solids[0].volume() - 36.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn facet_group_hole_with_wrong_winding_is_rejected() {
+        let mut group = through_hole_prism_facet_group();
+        group.polygons[0].contours[1].vertices.reverse();
+        let model = geometry(GeometryKind::FacetGroup(group), Affine3A::IDENTITY);
+        let error = build_native_brep(&model)
+            .expect_err("hole winding must match the face-normal convention");
+        assert!(error.contains("孔洞轮廓") && error.contains("顺时针"), "{error}");
     }
 
     #[test]
