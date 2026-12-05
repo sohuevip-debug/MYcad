@@ -23,6 +23,7 @@ pub struct ClassifiedJointCandidate {
     pub path_length_mm: f64,
     pub dihedral_angle_deg: f64,
     pub matched_samples: usize,
+    pub mean_separation_mm: f64,
     pub source_is_member_a: bool,
     /// Topology IDs are diagnostic for the current import only.
     pub source_face_topology_id: u64,
@@ -45,11 +46,29 @@ pub fn classify_edge_face_candidates(
     member_b: &MemberRef,
     report: &EdgeFaceReport,
 ) -> Vec<ClassifiedJointCandidate> {
-    report.paths.iter().map(|path| {
+    report.paths.iter().filter_map(|path| {
+        // Reject malformed or internally inconsistent geometry before it can
+        // enter the project. The path length is recomputed from world points.
+        if path.path_points_mm.len() < 2
+            || path.path_points_mm.iter().flatten().any(|v| !v.is_finite())
+            || !path.path_length_mm.is_finite() || path.path_length_mm <= 0.0
+            || !path.mean_separation_mm.is_finite() || path.mean_separation_mm < 0.0
+            || !path.dihedral_angle_deg.is_finite()
+        {
+            return None;
+        }
+        let measured_length = polyline_length(&path.path_points_mm);
+        let allowed_error = 1.0_f64.max(path.path_length_mm * 0.02);
+        if !measured_length.is_finite()
+            || measured_length <= 0.0
+            || (measured_length - path.path_length_mm).abs() > allowed_error
+        {
+            return None;
+        }
         let joint_type = classify_joint_type(&member_a.kind, &member_b.kind, path.dihedral_angle_deg);
-        let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 {
+        let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && path.mean_separation_mm <= 0.05 {
             EvidenceStrength::Strong
-        } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 {
+        } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 && path.mean_separation_mm <= 0.2 {
             EvidenceStrength::Moderate
         } else {
             EvidenceStrength::Weak
@@ -58,6 +77,7 @@ pub fn classify_edge_face_candidates(
             format!("B-Rep edge-to-planar-face seam; length {:.2} mm", path.path_length_mm),
             format!("mean dihedral angle {:.1} degrees", path.dihedral_angle_deg),
             format!("{} matched edge samples", path.matched_samples),
+            format!("mean edge-to-face separation {:.4} mm", path.mean_separation_mm),
             "candidate remains NeedsReview; this is not production acceptance".into(),
         ];
         if joint_type == JointType::Unknown {
@@ -72,6 +92,7 @@ pub fn classify_edge_face_candidates(
             path_length_mm: path.path_length_mm,
             dihedral_angle_deg: path.dihedral_angle_deg,
             matched_samples: path.matched_samples,
+            mean_separation_mm: path.mean_separation_mm,
             source_is_member_a: path.source_is_solid_a,
             source_face_topology_id: path.source_face_topology_id,
             target_face_topology_id: path.target_face_topology_id,
@@ -80,6 +101,15 @@ pub fn classify_edge_face_candidates(
             evidence,
         }
     }).collect()
+}
+
+fn polyline_length(points: &[[f64; 3]]) -> f64 {
+    points.windows(2).map(|pair| {
+        let dx = pair[1][0] - pair[0][0];
+        let dy = pair[1][1] - pair[0][1];
+        let dz = pair[1][2] - pair[0][2];
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    }).sum()
 }
 
 fn classify_joint_type(a: &MemberKind, b: &MemberKind, angle_deg: f64) -> JointType {
@@ -133,6 +163,7 @@ mod tests {
                 path_points_mm: vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]],
                 path_length_mm: 100.0,
                 matched_samples: 12,
+            mean_separation_mm: 0.05,
                 mean_separation_mm: 0.05,
                 dihedral_angle_deg: angle,
             }],
@@ -167,6 +198,27 @@ mod tests {
         let b = member("plate-b", MemberKind::Plate);
         assert_eq!(classify_edge_face_candidates(&a, &b, &report(90.0))[0].joint_type, JointType::Unknown);
         assert_eq!(classify_edge_face_candidates(&a, &b, &report(20.0))[0].joint_type, JointType::Unknown);
+    }
+
+    #[test]
+    fn high_separation_downgrades_evidence_strength() {
+        let a = member("plate", MemberKind::Plate);
+        let b = member("web", MemberKind::Stiffener);
+        let mut r = report(89.0);
+        r.paths[0].mean_separation_mm = 0.45;
+        assert_eq!(classify_edge_face_candidates(&a, &b, &r)[0].evidence_strength, EvidenceStrength::Weak);
+    }
+
+    #[test]
+    fn malformed_or_inconsistent_paths_are_rejected() {
+        let a = member("plate", MemberKind::Plate);
+        let b = member("web", MemberKind::Stiffener);
+        let mut r = report(89.0);
+        r.paths[0].path_points_mm = vec![[0.0, 0.0, 0.0], [f64::NAN, 0.0, 0.0]];
+        assert!(classify_edge_face_candidates(&a, &b, &r).is_empty());
+        let mut r = report(89.0);
+        r.paths[0].path_length_mm = 500.0;
+        assert!(classify_edge_face_candidates(&a, &b, &r).is_empty());
     }
 
     #[test]

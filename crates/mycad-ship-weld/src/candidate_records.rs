@@ -95,7 +95,7 @@ mod tests {
         ClassifiedJointCandidate {
             joint_type: JointType::Tee, review_status: ReviewStatus::NeedsReview,
             path_length_mm: path.polyline_length_mm(), path, dihedral_angle_deg: 90.0,
-            matched_samples: 12, source_is_member_a: true,
+            matched_samples: 12, mean_separation_mm: 0.05, source_is_member_a: true,
             source_face_topology_id: 10, target_face_topology_id: 20,
             source_edge_topology_id: 30, evidence_strength: EvidenceStrength::Strong,
             evidence: vec!["synthetic test evidence".into()],
