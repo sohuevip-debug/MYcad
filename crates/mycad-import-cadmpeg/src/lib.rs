@@ -525,8 +525,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let assembly = root.join("assembly.sldasm");
         let part = root.join("part.sldprt");
-        std::fs::write(&assembly, []).unwrap();
-        std::fs::write(&part, []).unwrap();
+        std::fs::write(&assembly, b"").unwrap();
+        std::fs::write(&part, b"").unwrap();
 
         let resolved = resolve_external_path(&assembly, r"C:\old-machine\project\part.sldprt")
             .unwrap();
@@ -548,8 +548,8 @@ mod tests {
         std::fs::create_dir_all(root.join("components")).unwrap();
         let assembly = root.join("assembly.iam");
         let part = root.join("components").join("part.ipt");
-        std::fs::write(&assembly, []).unwrap();
-        std::fs::write(&part, []).unwrap();
+        std::fs::write(&assembly, b"").unwrap();
+        std::fs::write(&part, b"").unwrap();
 
         let resolved = resolve_external_path(&assembly, "components/part.ipt").unwrap();
         assert_eq!(resolved, part);
