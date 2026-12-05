@@ -108,7 +108,7 @@ impl WeldRecord {
         if self.path.points_mm.len() < 2 || self.path.points_mm.iter().flatten().any(|v| !v.is_finite()) {
             return Err(ValidationError::InvalidPath);
         }
-        match self.continuity {
+        match &self.continuity {
             WeldContinuity::Continuous => {}
             WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => {
                 if !segment_length_mm.is_finite() || !pitch_mm.is_finite()
