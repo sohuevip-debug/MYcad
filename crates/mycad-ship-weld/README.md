@@ -1,0 +1,40 @@
+# MYcad Ship Weld
+
+The ship-weld module is a production-oriented subsystem layered beside MYcad's importers.
+It does not change STEP, RVM, RVT, NWD, or NWC parsing.
+
+## Architecture
+
+- `MemberRef`: stable source-document + source-node identity, bounds, optional thickness/material.
+- `detection`: broad-phase spatial candidate generation from member bounds.
+- `detect_occt`: planar B-Rep face contact evidence.
+- `detect_edge_face`: edge-to-planar-face seam path evidence in both member directions.
+- `path`: path normalization, resampling, reversal, and intermittent bead segmentation.
+- `occt_weld`: independent OCCT swept fillet bead B-Rep generation.
+- `iso2553`: ISO 2553-oriented weld-symbol semantics and SVG preview.
+- `project_validation`: schema, source identity, references, geometry metadata, and record checks.
+- `production`: validated accepted-weld CSV schedule export.
+
+## Current MYcad workflow
+
+1. Open an assembly/model containing multiple members.
+2. Run **焊缝识别**. Bounding boxes create broad-phase candidate pairs.
+3. Where both candidate members retain OCCT B-Rep solids, the narrow-phase edge/face check creates seam path evidence.
+4. Each path is stored as a `WeldRecord` in the in-memory `WeldProject`, linked to its two member IDs and marked `NeedsReview`.
+5. Review each record. Accepted/rejected are terminal in the ordinary review UI.
+6. **导出已审核焊缝 CSV** validates the whole project and exports only `Accepted` records.
+
+## Engineering constraints
+
+- All stored geometry coordinates and dimensions are millimetres.
+- Runtime OCCT topology indices are diagnostic only. They are not persistent engineering identity.
+- AABB proximity is not a weld decision. It only narrows the candidate set.
+- Geometric edge/face evidence is not a calibrated confidence score and does not infer weld size, process, WPS, or quality level.
+- A candidate with no retained B-Rep is not silently treated as geometrically verified. Mesh-only import paths require a separate mesh geometry adapter.
+- Production CSV export is blocked when the project has any validation issue or no accepted records.
+
+## Current implementation boundary
+
+The current narrow-phase recognizer targets planar edge/face seam evidence and is not yet a complete shipyard weld-recognition engine. Automatic joint classification, thickness/size inference, curved/non-planar joints, mesh-only RVM/RVT handling, drawing-sheet integration through OCCT HLR/TechDraw, and native project persistence remain follow-on work.
+
+The fillet bead builder currently supports a straight/segmented path with an explicitly supplied orthogonal joint frame. It keeps the bead as a separate solid; it does not fuse or boolean-trim the bead against parent members.

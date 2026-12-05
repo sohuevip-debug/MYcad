@@ -1,0 +1,69 @@
+name: Windows Rust build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'mycad/**'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+      - name: Check
+        run: cargo check
+      - name: Run tests
+        run: cargo test
+      - name: Build release executable
+        run: cargo build --release
+      - name: Stage build in mycad directory
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path mycad | Out-Null
+          Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
+          @(
+            "Source commit: $env:GITHUB_SHA"
+            "Workflow run: $env:GITHUB_RUN_ID"
+            "Configuration: release"
+            "Target: x86_64-pc-windows-msvc"
+            "RVM parser: happyrust/rvm-rs (in-process Rust)"
+            "Built at (UTC): $(Get-Date -AsUTC -Format o)"
+          ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
+      - name: Commit executable into mycad directory
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A mycad Cargo.lock
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Publish MYcad Windows build"
+            git push origin "HEAD:$env:GITHUB_REF_NAME"
+          } else {
+            Write-Host "The mycad directory already contains this exact build."
+          }
+      - name: Upload MYcad Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: mycad-windows-x64
+          path: mycad/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,11 @@
+[package]
+name = "mycad-import-rvm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "31f919d57b3b979a7c2523cd5b1bb09cdd9d86a3" }
+glam = "0.30"
+memmap2 = "0.9"
+mycad-import-types = { path = "../mycad-import-types" }
+rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "ff8c60dd0dfe03930fc55ded8ae681450b92b996" }
