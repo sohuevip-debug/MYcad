@@ -30,6 +30,7 @@ impl Default for CurvedSweepConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvedSweepPlanError {
     InvalidConfig,
+    InvalidLegSize,
     TooFewSections,
     NonFiniteSection,
     DegenerateSectionFrame,
@@ -54,6 +55,9 @@ pub struct CurvedSweepSection {
     pub leg_b_direction: [f64; 3],
     pub distance_mm: f64,
     pub turn_from_previous_deg: f64,
+    /// Three world-space vertices of the right-triangular fillet section.
+    /// The section is local to this station and must be lofted by OCCT.
+    pub profile_vertices_mm: [[f64; 3]; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,8 +73,12 @@ pub struct CurvedWeldSweepPlan {
 
 pub fn plan_curved_fillet_sweep(
     hypothesis: &TransportedFrameHypothesis,
+    leg_mm: f64,
     config: CurvedSweepConfig,
 ) -> Result<CurvedWeldSweepPlan, CurvedSweepPlanError> {
+    if !leg_mm.is_finite() || leg_mm <= 0.0 {
+        return Err(CurvedSweepPlanError::InvalidLegSize);
+    }
     if !config.max_section_turn_deg.is_finite()
         || config.max_section_turn_deg <= 0.0
         || config.max_section_turn_deg > 90.0
@@ -128,6 +136,8 @@ pub fn plan_curved_fillet_sweep(
             return Err(CurvedSweepPlanError::DistanceMismatch);
         }
         previous_turn = turn;
+        let offset_a = scale(frame.leg_a_direction, leg_mm);
+        let offset_b = scale(frame.leg_b_direction, leg_mm);
         sections.push(CurvedSweepSection {
             origin_mm: frame.point_mm,
             tangent: frame.tangent,
@@ -135,6 +145,11 @@ pub fn plan_curved_fillet_sweep(
             leg_b_direction: frame.leg_b_direction,
             distance_mm: frame.distance_mm,
             turn_from_previous_deg: previous_turn,
+            profile_vertices_mm: [
+                frame.point_mm,
+                add(frame.point_mm, offset_a),
+                add(frame.point_mm, offset_b),
+            ],
         });
     }
     Ok(CurvedWeldSweepPlan {
@@ -149,6 +164,12 @@ pub fn plan_curved_fillet_sweep(
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+}
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0]+b[0], a[1]+b[1], a[2]+b[2]]
+}
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0]*s, a[1]*s, a[2]*s]
 }
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let d = [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
@@ -170,10 +191,22 @@ mod tests {
             &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]],
             [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
         ).unwrap();
-        let plan = plan_curved_fillet_sweep(&hypotheses[0], CurvedSweepConfig::default()).unwrap();
+        let plan = plan_curved_fillet_sweep(&hypotheses[0], 6.0, CurvedSweepConfig::default()).unwrap();
         assert_eq!(plan.sections.len(), 3);
         assert!((plan.total_length_mm-20.0).abs() < 1.0e-8);
         assert!(!plan.solid_generated);
+        assert_eq!(plan.sections[0].profile_vertices_mm[0], [0.0,0.0,0.0]);
+        assert_eq!(plan.sections[0].profile_vertices_mm[1], [0.0,6.0,0.0]);
+        assert_eq!(plan.sections[0].profile_vertices_mm[2], [0.0,0.0,6.0]);
+    }
+
+    #[test]
+    fn rejects_non_positive_leg_size() {
+        let hypotheses = transported_fillet_frame_hypotheses(
+            &[[0.0,0.0,0.0],[10.0,0.0,0.0]],
+            [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+        ).unwrap();
+        assert_eq!(plan_curved_fillet_sweep(&hypotheses[0], 0.0, CurvedSweepConfig::default()).err(), Some(CurvedSweepPlanError::InvalidLegSize));
     }
 
     #[test]
@@ -184,7 +217,7 @@ mod tests {
         ).unwrap();
         let config = CurvedSweepConfig { max_section_turn_deg: 20.0, ..CurvedSweepConfig::default() };
         assert_eq!(
-            plan_curved_fillet_sweep(&hypotheses[0], config).err(),
+            plan_curved_fillet_sweep(&hypotheses[0], 6.0, config).err(),
             Some(CurvedSweepPlanError::SectionTurnTooSharp)
         );
     }
