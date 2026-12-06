@@ -109,3 +109,73 @@ pub fn build_reviewed_straight_fillet(
         parent_overlap_fraction,
     })
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        DetectionMethod, WeldId, WeldPath,
+    };
+
+    fn sample_record() -> WeldRecord {
+        WeldRecord {
+            id: WeldId("reviewed-build-test".into()),
+            weld_number: "W-TEST".into(),
+            member_a: MemberId("plate-A".into()),
+            member_b: Some(MemberId("plate-B".into())),
+            joint_type: JointType::Fillet,
+            path: WeldPath {
+                points_mm: vec![[0.0,0.0,0.0],[20.0,0.0,0.0]],
+                closed: false,
+            },
+            size: WeldSize::FilletLeg { leg_mm: 4.0 },
+            side: WeldSide::Arrow,
+            continuity: WeldContinuity::Continuous,
+            confidence: 0.9,
+            detection_method: DetectionMethod::Manual,
+            review_status: ReviewStatus::NeedsReview,
+            process: None,
+            position: None,
+            quality_level: None,
+            wps_id: None,
+        }
+    }
+
+    #[test]
+    fn refuses_to_build_before_explicit_acceptance() {
+        let record = sample_record();
+        let parent = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(5.0));
+        let frame = FilletFrame {
+            leg_a_direction: [0.0,1.0,0.0],
+            leg_b_direction: [0.0,0.0,1.0],
+        };
+        assert_eq!(
+            build_reviewed_straight_fillet(
+                &record, frame,
+                &MemberId("plate-A".into()), &MemberId("plate-B".into()),
+                &parent, &parent, 1.0e-8,
+            ).err(),
+            Some(ReviewedBuildError::ReviewNotAccepted)
+        );
+    }
+
+    #[test]
+    fn refuses_parent_solids_resolved_in_wrong_member_order() {
+        let mut record = sample_record();
+        record.review_status = ReviewStatus::Accepted;
+        let parent = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(5.0));
+        let frame = FilletFrame {
+            leg_a_direction: [0.0,1.0,0.0],
+            leg_b_direction: [0.0,0.0,1.0],
+        };
+        assert_eq!(
+            build_reviewed_straight_fillet(
+                &record, frame,
+                &MemberId("plate-B".into()), &MemberId("plate-A".into()),
+                &parent, &parent, 1.0e-8,
+            ).err(),
+            Some(ReviewedBuildError::ParentMemberMismatch)
+        );
+    }
+}
