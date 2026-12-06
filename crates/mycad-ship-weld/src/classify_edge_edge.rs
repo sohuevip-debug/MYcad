@@ -29,8 +29,8 @@ pub fn classify_edge_edge_candidates(
             return None;
         }
 
-        let both_plates = matches!(member_a.kind, MemberKind::Plate)
-            && matches!(member_b.kind, MemberKind::Plate);
+        let both_plates = matches!(&member_a.kind, MemberKind::Plate)
+            && matches!(&member_b.kind, MemberKind::Plate);
         let joint_type = if both_plates { JointType::Butt } else { JointType::Unknown };
         let relative_gap = edge.edge_gap_mm / report.tolerance_mm;
         let evidence_strength = if both_plates && edge.path_length_mm >= 50.0
