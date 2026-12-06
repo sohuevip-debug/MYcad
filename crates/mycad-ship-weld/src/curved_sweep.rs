@@ -72,10 +72,10 @@ pub struct CurvedSweepSection {
     pub profile_area_mm2: f64,
 }
 
-/// Current plan deliberately leaves both ends open; end caps are not weld geometry.
+/// The intended termination is a square cut with planar end faces; the PipeShell solid builder closes these ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvedSweepEndTreatment {
-    OpenSquareEnds,
+    SquarePlanarCaps,
 }
 
 #[derive(Clone, Debug, PartialEq)]
