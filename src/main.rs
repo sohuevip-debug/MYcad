@@ -1125,6 +1125,7 @@ impl MyCadApp {
                     self.log(format!("新增识别记录写入失败：{error:?}"));
                 }
                 self.weld_project = next_project;
+                self.current_model_revision = None;
                 let message = format!(
                     "焊缝识别完成：{} 个构件，{} 组空间候选，{} 条边-面路径、{} 条边-边路径，生成 {} 条待审核工程记录",
                     self.weld_project.members.len(), count, self.weld_path_evidence.len(), self.weld_edge_edge_evidence.len(), self.weld_project.welds.len()
