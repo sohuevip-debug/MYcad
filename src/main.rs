@@ -1368,6 +1368,16 @@ impl MyCadApp {
             weld_id_hash ^= byte as u64;
             weld_id_hash = weld_id_hash.wrapping_mul(0x100000001b3);
         }
+        // Different manually selected sign hypotheses are distinct reviewed
+        // geometry artifacts for the same weld/model revision.
+        for direction in [frame.leg_a_direction, frame.leg_b_direction] {
+            for component in direction {
+                for byte in component.to_bits().to_le_bytes() {
+                    weld_id_hash ^= byte as u64;
+                    weld_id_hash = weld_id_hash.wrapping_mul(0x100000001b3);
+                }
+            }
+        }
         let artifact_id = format!("weld-{weld_id_hash:016x}-{revision_suffix}");
         let Some(member_b) = record.member_b.as_ref() else {
             self.status = "实体生成中止：焊缝没有第二母材".into();
