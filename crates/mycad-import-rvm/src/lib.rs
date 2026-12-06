@@ -498,9 +498,13 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
             let end = DVec3::new(base, 0.0, 0.0);
             let arc_edge = Edge::arc_3pts(start, mid, end)
                 .map_err(|error| format!("RVM SphericalDish 球面弧构造失败：{error}"))?;
-            let base_edge = Edge::line(end, start)
+            // Close the spherical cap against the rotation axis, not with
+            // a diagonal chord from the rim to the pole (that would subtract a cone).
+            let base_edge = Edge::line(end, DVec3::ZERO)
                 .map_err(|error| format!("RVM SphericalDish 底边构造失败：{error}"))?;
-            let profile = [arc_edge, base_edge];
+            let axis_edge = Edge::line(DVec3::ZERO, start)
+                .map_err(|error| format!("RVM SphericalDish 轴边构造失败：{error}"))?;
+            let profile = [arc_edge, base_edge, axis_edge];
             let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, std::f64::consts::TAU)
                 .map_err(|error| format!("RVM SphericalDish OCCT 旋转失败：{error}"))?;
             (solid, std::f64::consts::PI * height * (3.0 * base * base + height * height) / 6.0)
@@ -526,9 +530,13 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
             ).map_err(|error| format!("RVM EllipticalDish 精确椭圆弧构造失败：{error}"))?;
             let pole = DVec3::new(0.0, 0.0, height);
             let rim = DVec3::new(base, 0.0, 0.0);
-            let base_edge = Edge::line(rim, pole)
+            // The cap is bounded by its rim and the rotation axis. A direct
+            // rim-to-pole chord would create an ellipsoid cap minus a cone.
+            let base_edge = Edge::line(rim, DVec3::ZERO)
                 .map_err(|error| format!("RVM EllipticalDish 底边构造失败：{error}"))?;
-            let profile = [arc_edge, base_edge];
+            let axis_edge = Edge::line(DVec3::ZERO, pole)
+                .map_err(|error| format!("RVM EllipticalDish 轴边构造失败：{error}"))?;
+            let profile = [arc_edge, base_edge, axis_edge];
             let solid = Solid::revolve(&profile, DVec3::ZERO, DVec3::Z, std::f64::consts::TAU)
                 .map_err(|error| format!("RVM EllipticalDish OCCT 旋转失败：{error}"))?;
             (solid, 2.0 * std::f64::consts::PI * base * base * height / 3.0)
