@@ -1102,6 +1102,12 @@ impl MyCadApp {
                     members,
                     welds: Vec::new(),
                 };
+                let current_member_ids = next_project.members.iter().map(|member| member.id.0.clone())
+                    .collect::<std::collections::BTreeSet<_>>();
+                let previous_terminal_records = previous_terminal_records.into_iter().filter(|record| {
+                    current_member_ids.contains(&record.member_a.0)
+                        && record.member_b.as_ref().is_none_or(|member_b| current_member_ids.contains(&member_b.0))
+                }).collect::<Vec<_>>();
                 if let Err(error) = mycad_ship_weld::append_review_records(
                     &mut next_project, previous_terminal_records,
                 ) {
@@ -1124,7 +1130,8 @@ impl MyCadApp {
                 self.weld_candidates.clear();
                 self.weld_path_evidence.clear();
                 self.weld_edge_edge_evidence.clear();
-                self.weld_project = mycad_ship_weld::WeldProject::default();
+                // Keep the previously reviewed project intact if a new recognition
+                // attempt fails; an import/geometry error must not erase decisions.
                 self.status = format!("焊缝候选识别失败：{error:?}");
                 self.log(self.status.clone());
             }
