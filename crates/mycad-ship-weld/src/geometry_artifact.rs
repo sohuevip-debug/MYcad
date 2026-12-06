@@ -7,6 +7,7 @@ use cadrum::Solid;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use crate::{FilletFrame, ReviewedWeldGeometry, WeldRecord, WeldSide, WeldSize};
 
 pub const WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION: u32 = 1;
 
@@ -83,6 +84,9 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
         || (manifest.parent_overlap_fraction - overlap_fraction).abs() > 1.0e-5 {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
     }
+    if manifest.artifact_id.len() > 96 || !manifest.artifact_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || manifest.weld_id.len() > 128 || !manifest.weld_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
+        return Err(WeldGeometryArtifactError::InvalidMetadata);
+    }
     let name = Path::new(&manifest.brep_file);
     if name.components().count() != 1
         || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
@@ -90,6 +94,46 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
         return Err(WeldGeometryArtifactError::InvalidBrepFileName);
     }
     Ok(())
+}
+
+
+/// Build a manifest from a successful review-gated straight-fillet build.
+pub fn manifest_from_reviewed_straight_fillet(
+    artifact_id: impl Into<String>,
+    model_revision: impl Into<String>,
+    record: &WeldRecord,
+    selected_frame: FilletFrame,
+    geometry: &ReviewedWeldGeometry,
+) -> Result<WeldGeometryArtifactManifest, WeldGeometryArtifactError> {
+    let side = match record.side {
+        WeldSide::Arrow => "Arrow",
+        WeldSide::Other => "Other",
+        WeldSide::Both | WeldSide::NotSpecified => return Err(WeldGeometryArtifactError::InvalidMetadata),
+    };
+    let leg_mm = match record.size {
+        WeldSize::FilletLeg { leg_mm } => leg_mm,
+        _ => return Err(WeldGeometryArtifactError::InvalidMetadata),
+    };
+    let manifest = WeldGeometryArtifactManifest {
+        schema_version: WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION,
+        artifact_id: artifact_id.into(),
+        weld_id: record.id.0.clone(),
+        model_revision: model_revision.into(),
+        member_a_id: record.member_a.0.clone(),
+        member_b_id: record.member_b.as_ref().ok_or(WeldGeometryArtifactError::InvalidMetadata)?.0.clone(),
+        confirmed_side: side.into(),
+        frame_leg_a_direction: selected_frame.leg_a_direction,
+        frame_leg_b_direction: selected_frame.leg_b_direction,
+        weld_leg_mm: leg_mm,
+        nominal_volume_mm3: geometry.nominal_volume_mm3,
+        retained_volume_mm3: geometry.trimmed_volume_mm3,
+        parent_overlap_fraction: geometry.parent_overlap_fraction,
+        nominal_solid_count: 1,
+        trimmed_fragment_count: geometry.trimmed_fragments.len(),
+        brep_file: format!("{}.brep", record.id.0),
+    };
+    validate_manifest(&manifest)?;
+    Ok(manifest)
 }
 
 /// Persist one nominal solid followed by every retained trimmed fragment.
@@ -121,6 +165,7 @@ pub fn save_weld_geometry_artifact(
     let manifest_path = directory.join(format!("{}.json", manifest.artifact_id));
     let brep_temp = directory.join(format!("{}.brep.tmp", manifest.artifact_id));
     let manifest_temp = directory.join(format!("{}.json.tmp", manifest.artifact_id));
+    if brep_path.exists() || manifest_path.exists() || brep_temp.exists() || manifest_temp.exists() { return Err(WeldGeometryArtifactError::Io); }
 
     let mut solids = Vec::with_capacity(1 + trimmed_fragments.len());
     solids.push(nominal_bead.clone());
