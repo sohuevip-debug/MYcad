@@ -1,10 +1,9 @@
 //! Discrete parallel-transport frames for spatial weld centrelines.
 //!
 //! This module computes review-only cross-section frames along a sampled 3D
-//! polyline. It does not generate a swept solid: the current cadrum sweep API
-//! consumes a single profile orientation, so curved-bead integration remains
-//! a separate adapter task. Closed loops and cusp/reversal vertices are
-//! rejected rather than receiving an arbitrary seam twist.
+//! polyline. It does not generate a solid itself; the resulting hypotheses
+//! feed the reviewed multi-section loft adapter. Closed loops and cusp/reversal
+//! vertices are rejected rather than receiving an arbitrary seam twist.
 
 use crate::occt_weld::FilletFrame;
 
