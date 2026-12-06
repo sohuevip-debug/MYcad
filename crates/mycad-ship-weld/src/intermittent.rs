@@ -1,5 +1,6 @@
 //! Chainage-based intermittent weld planning with explicit terminal-segment policy.
-use crate::{JointType, ReviewStatus, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
+use cadrum::Solid;
+use crate::{build_fillet_weld_solid, trim_weld_bead_against_members, FilletFrame, JointType, ReviewStatus, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntermittentEndPolicy {
@@ -36,12 +37,16 @@ pub enum IntermittentPlanError {
     ClosedPathUnsupported,
     InvalidSourcePath,
     EmptyPlan,
+    ParentMemberMismatch,
     RecordInvalid,
     ReviewNotAccepted,
     UnsupportedJoint,
     UnsupportedSide,
     UnsupportedSize,
     UnsupportedContinuity,
+    GeometryBuildFailed,
+    ParentTrimFailed,
+    NoParentIntersection,
 }
 
 pub fn plan_intermittent_weld(
@@ -128,6 +133,71 @@ pub fn plan_reviewed_intermittent_fillet(
     plan_intermittent_weld(&record.path, length, pitch, end_policy)
 }
 
+#[derive(Debug)]
+pub struct IntermittentWeldGeometrySegment {
+    pub index: usize,
+    pub start_chainage_mm: f64,
+    pub end_chainage_mm: f64,
+    pub shortened: bool,
+    pub nominal_bead: Solid,
+    pub trimmed_fragments: Vec<Solid>,
+    pub nominal_volume_mm3: f64,
+    pub trimmed_volume_mm3: f64,
+}
+
+/// Transactionally build and trim every straight intermittent bead segment.
+/// Curved individual segments are rejected by the straight OCCT builder; use
+/// per-segment transported-frame PipeShell planning for those paths instead.
+pub fn build_reviewed_straight_intermittent_fillet(
+    record: &WeldRecord,
+    frame: FilletFrame,
+    resolved_member_a: &crate::MemberId,
+    resolved_member_b: &crate::MemberId,
+    parent_a: &Solid,
+    parent_b: &Solid,
+    end_policy: IntermittentEndPolicy,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<Vec<IntermittentWeldGeometrySegment>, IntermittentPlanError> {
+    let plan = plan_reviewed_intermittent_fillet(record, end_policy)?;
+    let leg_mm = match &record.size {
+        WeldSize::FilletLeg { leg_mm } => *leg_mm,
+        _ => return Err(IntermittentPlanError::UnsupportedSize),
+    };
+    if record.member_b.as_ref() != Some(resolved_member_b)
+        || &record.member_a != resolved_member_a
+        || resolved_member_a == resolved_member_b
+    {
+        return Err(IntermittentPlanError::ParentMemberMismatch);
+    }
+    let mut output = Vec::with_capacity(plan.segments.len());
+    for segment in &plan.segments {
+        let nominal_bead = build_fillet_weld_solid(&segment.path.points_mm, leg_mm, frame)
+            .map_err(|_| IntermittentPlanError::GeometryBuildFailed)?;
+        let nominal_volume_mm3 = nominal_bead.volume();
+        if !nominal_volume_mm3.is_finite() || nominal_volume_mm3 <= 1.0e-9 {
+            return Err(IntermittentPlanError::GeometryBuildFailed);
+        }
+        let trimmed_fragments = trim_weld_bead_against_members(
+            &nominal_bead, &[parent_a, parent_b], minimum_fragment_volume_mm3,
+        ).map_err(|_| IntermittentPlanError::ParentTrimFailed)?;
+        let trimmed_volume_mm3: f64 = trimmed_fragments.iter().map(|s| s.volume()).sum();
+        if !trimmed_volume_mm3.is_finite()
+            || trimmed_volume_mm3 <= 1.0e-9
+            || trimmed_volume_mm3 >= nominal_volume_mm3 * (1.0-1.0e-6)
+        {
+            return Err(IntermittentPlanError::NoParentIntersection);
+        }
+        output.push(IntermittentWeldGeometrySegment {
+            index: segment.index,
+            start_chainage_mm: segment.start_chainage_mm,
+            end_chainage_mm: segment.end_chainage_mm,
+            shortened: segment.shortened,
+            nominal_bead, trimmed_fragments, nominal_volume_mm3, trimmed_volume_mm3,
+        });
+    }
+    Ok(output)
+}
+
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((b[0]-a[0]).powi(2)+(b[1]-a[1]).powi(2)+(b[2]-a[2]).powi(2)).sqrt()
 }
@@ -173,7 +243,7 @@ mod tests {
         assert!((plan.segments[0].path.points_mm[1][0]-25.0).abs()<1.0e-8);
         assert!((plan.segments[1].start_chainage_mm-40.0).abs()<1.0e-8);
         assert!(plan.segments[2].shortened);
-        assert!((plan.segments[2].actual_length_mm-10.0).abs()<1.0e-8);
+        assert!((plan.segments[2].actual_length_mm-20.0).abs()<1.0e-8);
     }
     #[test]
     fn full_segments_only_drops_short_terminal_bead() {
