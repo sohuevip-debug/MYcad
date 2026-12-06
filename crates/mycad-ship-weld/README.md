@@ -13,7 +13,7 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 - `classify_edge_edge`: conservative plate-to-plate butt-joint hypotheses; all remain `NeedsReview`.
 - `classify_lap`: near-parallel plate boundary-to-face overlap seam hypotheses; all remain `NeedsReview`.
 - `recognition`: unified member-pair entry point combining T/angle, lap-boundary, and butt recognition.
-- `pair_pipeline`: converts the combined hypotheses into stable `WeldRecord` values for the active project.
+- `pair_pipeline`: converts the combined hypotheses into stable `WeldRecord` values.\n- `project_append`: idempotently adds new review records without overwriting existing Accepted/Rejected decisions.
 - `thickness` + `member_geometry`: opposing trimmed planar-face thickness inference and explicit-Plate metadata enrichment; callers must supply millimetre-normalized B-Rep solids.
 - `path`: path normalization, resampling, reversal, and intermittent bead segmentation.
 - `occt_weld`: independent OCCT swept fillet bead B-Rep generation.
