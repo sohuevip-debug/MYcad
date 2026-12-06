@@ -1933,7 +1933,7 @@ impl MyCadApp {
         // policy changes. The serialized B-Rep stream is appended as a separate
         // length-prefixed input by model_revision's component hashing.
         let mut geometry_configuration =
-            b"mycad-import-geometry-config-v2;units=mm;brep=exact-in-memory;recognition=ship-weld-v2;cadrum-occt-adapter=loft-v1".to_vec();
+            b"mycad-import-geometry-config-v2;units=mm;brep=exact-in-memory;recognition=ship-weld-v2;cadrum-rev=d016cd6a0dfc99291c5f7bc795d01b93a03933ec;occt-adapter=loft-v1".to_vec();
         geometry_configuration.extend_from_slice(&(source_models.len() as u64).to_be_bytes());
         geometry_configuration.extend_from_slice(&brep_bytes);
         mycad_ship_weld::compute_model_revision_from_file(
