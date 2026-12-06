@@ -1009,6 +1009,7 @@ impl MyCadApp {
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
                 let mut weld_records = Vec::new();
+                let mut conversion_errors = Vec::new();
                 for candidate in &self.weld_candidates {
                     let Some(member_a) = members.iter().find(|m| m.id == candidate.member_a) else { continue; };
                     let Some(member_b) = members.iter().find(|m| m.id == candidate.member_b) else { continue; };
@@ -1040,11 +1041,14 @@ impl MyCadApp {
 
                     match mycad_ship_weld::records_from_classified_candidates(member_a, member_b, &classified) {
                         Ok(records) => weld_records.extend(records),
-                        Err(error) => self.log(format!(
+                        Err(error) => conversion_errors.push(format!(
                             "焊缝候选路径转换失败（{} ↔ {}）：{error:?}",
                             member_a.display_name, member_b.display_name,
                         )),
                     }
+                }
+                for message in conversion_errors {
+                    self.log(message);
                 }
                 self.weld_path_evidence = geometric_paths;
                 self.weld_project = mycad_ship_weld::WeldProject {
