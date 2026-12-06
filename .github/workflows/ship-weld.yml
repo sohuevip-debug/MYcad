@@ -83,10 +83,11 @@ jobs:
             gh release download $tag --repo ${{ github.repository }} --pattern $asset --dir $cacheDir
             if ($LASTEXITCODE -ne 0) { throw "Failed to download the persistent OCCT cache." }
             Expand-Archive -LiteralPath (Join-Path $cacheDir $asset) -DestinationPath $env:OCCT_ROOT -Force
-            $rootFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -File
-            $hasOcctMarker = $rootFiles | Where-Object { $_.Name -like "OCCT-*" }
-            $hasLicense = $rootFiles | Where-Object { $_.Name -like "*LICENSE*" }
-            $hasException = $rootFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
+            $rootEntries = Get-ChildItem -LiteralPath $env:OCCT_ROOT
+            $allFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -Recurse -File
+            $hasOcctMarker = $rootEntries | Where-Object { $_.Name -like "OCCT-*" }
+            $hasLicense = $allFiles | Where-Object { $_.Name -like "*LICENSE*" }
+            $hasException = $allFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
             if (!(Test-Path (Join-Path $env:OCCT_ROOT "include/opencascade")) -or
                 !(Test-Path (Join-Path $env:OCCT_ROOT "lib")) -or
                 !$hasOcctMarker -or !$hasLicense -or !$hasException) {
@@ -116,10 +117,11 @@ jobs:
             (Join-Path $env:OCCT_ROOT "include/opencascade"),
             (Join-Path $env:OCCT_ROOT "lib")
           )
-          $rootFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -File -ErrorAction SilentlyContinue
-          $hasOcctMarker = $rootFiles | Where-Object { $_.Name -like "OCCT-*" }
-          $hasLicense = $rootFiles | Where-Object { $_.Name -like "*LICENSE*" }
-          $hasException = $rootFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
+          $rootEntries = Get-ChildItem -LiteralPath $env:OCCT_ROOT -ErrorAction SilentlyContinue
+          $allFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -Recurse -File -ErrorAction SilentlyContinue
+          $hasOcctMarker = $rootEntries | Where-Object { $_.Name -like "OCCT-*" }
+          $hasLicense = $allFiles | Where-Object { $_.Name -like "*LICENSE*" }
+          $hasException = $allFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
           if (($required | Where-Object { !(Test-Path $_) }) -or !$hasOcctMarker -or !$hasLicense -or !$hasException) {
             Write-Host "OCCT install is incomplete; skipping cache publication."
             exit 0
