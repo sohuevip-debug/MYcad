@@ -25,6 +25,8 @@ pub use intermittent::{build_reviewed_curved_intermittent_fillet, build_reviewed
 pub mod iso2553;
 pub mod root_gap;
 pub use root_gap::{measure_root_gap, plan_root_gap_compensation, RootGapCompensationMode, RootGapCompensationPlan, RootGapCompensationRequest, RootGapError, RootGapMeasurement, RootGapMeasurementConfig, RootGapSample};
+pub mod weld_network;
+pub use weld_network::{plan_weld_network_mitres, PlannedWeldMitre, WeldNetworkMitrePlan, WeldNetworkMitreRequest, WeldNetworkPlanError};
 pub mod mitre;
 pub use mitre::{plan_weld_mitre, MitreBisector, MitrePlanError, MitrePointSide, PlaneOrientation, RetainedHalfSpace, WeldMitrePlane, WeldMitreRequest};
 pub mod occt_weld;
