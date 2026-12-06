@@ -105,6 +105,7 @@ pub fn execute_weld_network_mitres_local(
         }
     }
     let mut bead_map: HashMap<WeldId, Vec<Solid>> = HashMap::with_capacity(beads.len());
+    let mut nominal_volumes: HashMap<WeldId, f64> = HashMap::with_capacity(beads.len());
     for (id, solid) in beads {
         if bead_map.contains_key(id) {
             return Err(WeldNetworkExecutionError::DuplicateBeadId);
@@ -112,6 +113,7 @@ pub fn execute_weld_network_mitres_local(
         if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 1.0e-9 {
             return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidResult));
         }
+        nominal_volumes.insert(id.clone(), solid.volume());
         bead_map.insert(id.clone(), vec![(*solid).clone()]);
     }
     if plan.priority.iter().any(|id| !bead_map.contains_key(id)) {
@@ -233,9 +235,7 @@ pub fn execute_weld_network_mitres_local(
     for weld_id in &plan.priority {
         let fragments = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
         let retained_volume_mm3: f64 = fragments.iter().map(Solid::volume).sum();
-        let nominal_volume_mm3 = beads.iter()
-            .find(|(id, _)| id == weld_id)
-            .map(|(_, solid)| solid.volume())
+        let nominal_volume_mm3 = *nominal_volumes.get(weld_id)
             .ok_or(WeldNetworkExecutionError::MissingBead)?;
         if !retained_volume_mm3.is_finite() || retained_volume_mm3 <= 0.0
             || retained_volume_mm3 > nominal_volume_mm3 * (1.0 + 1.0e-6)
