@@ -25,6 +25,8 @@ pub mod occt_weld;
 pub mod weld_frame;
 pub use weld_frame::{fillet_frame_hypotheses, WeldFrameError, WeldFrameEvidence};
 pub mod transport_frame;
+pub mod curved_sweep;
+pub use curved_sweep::{plan_curved_fillet_sweep, CurvedSweepConfig, CurvedSweepFrameError, CurvedSweepPlanError, CurvedSweepPlanStatus, CurvedSweepSection, CurvedWeldSweepPlan};
 pub use transport_frame::{transported_fillet_frame_hypotheses, transported_fillet_frames_for_brep_edge, BrepEdgeSamplingConfig, TransportFrameError, TransportedFrame, TransportedFrameHypothesis};
 pub mod production;
 pub mod project_io;
