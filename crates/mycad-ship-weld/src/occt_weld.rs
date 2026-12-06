@@ -8,7 +8,7 @@ use crate::mitre::{RetainedHalfSpace, WeldMitrePlane};
 use crate::WeldId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance, InvalidMitrePlane, MitreClipFailed, EmptyMitreResult, MitreWeldIdentityMismatch }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance, InvalidMitrePlane, MitreClipFailed, EmptyMitreResult, MitreWeldIdentityMismatch, InvalidInterferenceConfig, InterferenceAnalysisFailed }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -819,4 +819,130 @@ mod tests {
         assert!(solid.area() > 0.0);
         assert!(solid.iter_face().count() >= 3);
     }
+}
+
+
+/// Caller-defined thresholds for nominal-bead / parent-member common volume.
+/// These are review thresholds, not welding-code acceptance limits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParentInterferenceAuditConfig {
+    pub maximum_interference_volume_mm3: f64,
+    pub maximum_interference_fraction: f64,
+}
+
+impl Default for ParentInterferenceAuditConfig {
+    fn default() -> Self {
+        Self {
+            maximum_interference_volume_mm3: 0.01,
+            maximum_interference_fraction: 1.0e-4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParentInterferenceStatus {
+    WithinConfiguredLimits,
+    RequiresReview,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParentMemberInterference {
+    pub member_key: String,
+    pub intersection_volume_mm3: f64,
+    /// Intersection volume divided by the nominal bead volume.
+    pub bead_volume_fraction: f64,
+    pub status: ParentInterferenceStatus,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldParentInterferenceAudit {
+    pub nominal_bead_volume_mm3: f64,
+    pub members: Vec<ParentMemberInterference>,
+    /// Sum of pairwise intersections. This may double-count volume where
+    /// parent members overlap one another; it is not a union-volume measure.
+    pub summed_pairwise_interference_volume_mm3: f64,
+    pub status: ParentInterferenceStatus,
+}
+
+/// Measure actual OCCT common volume between a nominal weld bead and each
+/// supplied parent-member B-Rep. The nominal bead is intentionally measured
+/// before parent subtraction: a positive common volume is expected for a
+/// conventional fillet bead that is designed to penetrate the parent solids.
+/// This audit quantifies that penetration and flags values outside caller
+/// limits; it does not classify the penetration as defect or approval.
+pub fn audit_weld_bead_parent_interference(
+    bead: &Solid,
+    parent_members: &[(String, &Solid)],
+    config: ParentInterferenceAuditConfig,
+) -> Result<WeldParentInterferenceAudit, WeldSolidError> {
+    if !config.maximum_interference_volume_mm3.is_finite()
+        || config.maximum_interference_volume_mm3 < 0.0
+        || !config.maximum_interference_fraction.is_finite()
+        || config.maximum_interference_fraction < 0.0
+        || config.maximum_interference_fraction > 1.0
+    {
+        return Err(WeldSolidError::InvalidInterferenceConfig);
+    }
+    if parent_members.is_empty() {
+        return Err(WeldSolidError::NoParentMembers);
+    }
+    let bead_volume = bead.volume();
+    if !bead.is_valid() || !bead_volume.is_finite() || bead_volume <= 1.0e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    let mut seen = std::collections::HashSet::with_capacity(parent_members.len());
+    let mut members = Vec::with_capacity(parent_members.len());
+    let mut summed_pairwise_interference_volume_mm3 = 0.0;
+    let mut overall = ParentInterferenceStatus::WithinConfiguredLimits;
+    for (member_key, parent) in parent_members {
+        if member_key.trim().is_empty() || !seen.insert(member_key.as_str()) {
+            return Err(WeldSolidError::InvalidResult);
+        }
+        if !parent.is_valid() || !parent.volume().is_finite() || parent.volume() <= 1.0e-9 {
+            return Err(WeldSolidError::InvalidResult);
+        }
+        let intersections = match (Boolean::from(bead.clone()) * (*parent).clone()).build_vec() {
+            Ok(solids) => solids,
+            Err(cadrum::Error::NotOne(0)) => Vec::new(),
+            Err(_) => return Err(WeldSolidError::InterferenceAnalysisFailed),
+        };
+        let mut intersection_volume_mm3 = 0.0;
+        for solid in &intersections {
+            let volume = solid.volume();
+            if !solid.is_valid() || !volume.is_finite() || volume < 0.0 {
+                return Err(WeldSolidError::InterferenceAnalysisFailed);
+            }
+            intersection_volume_mm3 += volume;
+        }
+        if !intersection_volume_mm3.is_finite()
+            || intersection_volume_mm3 > bead_volume * (1.0 + 1.0e-6)
+        {
+            return Err(WeldSolidError::InterferenceAnalysisFailed);
+        }
+        let bead_volume_fraction = (intersection_volume_mm3 / bead_volume).clamp(0.0, 1.0);
+        let status = if intersection_volume_mm3 > config.maximum_interference_volume_mm3
+            || bead_volume_fraction > config.maximum_interference_fraction
+        {
+            overall = ParentInterferenceStatus::RequiresReview;
+            ParentInterferenceStatus::RequiresReview
+        } else {
+            ParentInterferenceStatus::WithinConfiguredLimits
+        };
+        summed_pairwise_interference_volume_mm3 += intersection_volume_mm3;
+        members.push(ParentMemberInterference {
+            member_key: member_key.clone(),
+            intersection_volume_mm3,
+            bead_volume_fraction,
+            status,
+        });
+    }
+    if !summed_pairwise_interference_volume_mm3.is_finite() {
+        return Err(WeldSolidError::InterferenceAnalysisFailed);
+    }
+    Ok(WeldParentInterferenceAudit {
+        nominal_bead_volume_mm3: bead_volume,
+        members,
+        summed_pairwise_interference_volume_mm3,
+        status: overall,
+    })
 }
