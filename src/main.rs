@@ -1351,7 +1351,18 @@ impl MyCadApp {
             return;
         };
         let Some(output_directory) = rfd::FileDialog::new().pick_folder() else { return; };
-        let revision_suffix = revision.chars().filter(|ch| ch.is_ascii_hexdigit()).take(16).collect::<String>();
+        let Some((_, revision_digest)) = revision.rsplit_once(':') else {
+            self.status = "模型版本指纹格式无效；拒绝生成归档".into();
+            self.log(self.status.clone());
+            return;
+        };
+        if revision_digest.len() != 64
+            || !revision_digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            self.status = "模型版本 SHA-256 摘要格式无效；拒绝生成归档".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let revision_suffix = &revision_digest[..16];
         let mut weld_id_hash = 0xcbf29ce484222325_u64;
         for byte in record.id.0.bytes() {
             weld_id_hash ^= byte as u64;
