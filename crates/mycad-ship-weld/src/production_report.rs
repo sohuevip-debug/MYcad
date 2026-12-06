@@ -677,3 +677,90 @@ mod archive_tests {
         );
     }
 }
+
+
+/// Return archived snapshots for one project/document/weld in append order.
+pub fn weld_production_report_history<'a>(
+    archive: &'a WeldProductionReportArchive,
+    project_id: &str,
+    source_document: &str,
+    weld_id: &str,
+) -> Vec<&'a WeldProductionReportArchiveEntry> {
+    archive.entries.iter().filter(|entry|
+        entry.project_id == project_id
+            && entry.source_document == source_document
+            && entry.report.weld_id == weld_id
+    ).collect()
+}
+
+/// The most recently appended snapshot for the requested weld. Archive append
+/// order is the chronology; report IDs and model revision strings are opaque.
+pub fn latest_weld_production_report<'a>(
+    archive: &'a WeldProductionReportArchive,
+    project_id: &str,
+    source_document: &str,
+    weld_id: &str,
+) -> Option<&'a WeldProductionReportArchiveEntry> {
+    archive.entries.iter().rev().find(|entry|
+        entry.project_id == project_id
+            && entry.source_document == source_document
+            && entry.report.weld_id == weld_id
+    )
+}
+
+/// Resolve the latest snapshot and its freshness in one operation.
+pub fn latest_weld_production_report_freshness<'a>(
+    archive: &'a WeldProductionReportArchive,
+    project_id: &str,
+    source_document: &str,
+    weld_id: &str,
+    current_model_revision: &str,
+) -> Option<(&'a WeldProductionReportArchiveEntry, WeldProductionReportFreshness)> {
+    latest_weld_production_report(archive, project_id, source_document, weld_id)
+        .map(|entry| (
+            entry,
+            weld_production_report_freshness(&entry.report, current_model_revision),
+        ))
+}
+
+#[cfg(test)]
+mod archive_query_tests {
+    use super::*;
+
+    fn report(id: &str, revision: &str, weld: &str) -> WeldProductionReport {
+        let audits = WeldAuditKind::REQUIRED.iter().map(|kind| WeldAuditEvidence {
+            kind: *kind, status: WeldAuditStatus::WithinConfiguredLimits,
+            evidence_ref: format!("{id}_{kind:?}"),
+            metrics: std::collections::BTreeMap::new(), findings: Vec::new(),
+        }).collect();
+        build_weld_production_report(id, weld, revision, audits).unwrap()
+    }
+
+    #[test]
+    fn history_and_latest_are_scoped_by_project_document_and_weld() {
+        let mut archive = new_weld_production_report_archive("archive").unwrap();
+        append_weld_production_report(&mut archive, "p1", "ship.step", report("r1", "rev-a", "W1")).unwrap();
+        append_weld_production_report(&mut archive, "p1", "ship.step", report("r2", "rev-b", "W1")).unwrap();
+        append_weld_production_report(&mut archive, "p1", "other.step", report("r3", "rev-c", "W1")).unwrap();
+        append_weld_production_report(&mut archive, "p1", "ship.step", report("r4", "rev-d", "W2")).unwrap();
+
+        let history = weld_production_report_history(&archive, "p1", "ship.step", "W1");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].report.report_id, "r1");
+        assert_eq!(history[1].report.report_id, "r2");
+        assert_eq!(
+            latest_weld_production_report(&archive, "p1", "ship.step", "W1").unwrap().report.report_id,
+            "r2"
+        );
+    }
+
+    #[test]
+    fn latest_snapshot_returns_freshness_against_current_model() {
+        let mut archive = new_weld_production_report_archive("archive").unwrap();
+        append_weld_production_report(&mut archive, "p1", "ship.step", report("r1", "rev-a", "W1")).unwrap();
+        let (_, freshness) = latest_weld_production_report_freshness(
+            &archive, "p1", "ship.step", "W1", "rev-b",
+        ).unwrap();
+        assert_eq!(freshness, WeldProductionReportFreshness::StaleRequiresReview);
+    }
+}
