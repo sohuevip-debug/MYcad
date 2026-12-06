@@ -7,8 +7,6 @@ use crate::{
 };
 use crate::detect_edge_edge::EdgeEdgeConfig;
 use crate::detect_edge_face::EdgeFaceConfig;
-use crate::{
-};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberPairWeldResult {
