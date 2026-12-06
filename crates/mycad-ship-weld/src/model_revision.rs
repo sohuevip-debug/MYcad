@@ -80,7 +80,7 @@ pub fn compute_model_revision_from_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MemberId, MemberKind, MemberRef, WeldId};
+    use crate::{MemberId, MemberKind, MemberRef};
 
     fn project() -> WeldProject {
         let member = |id: &str| MemberRef {
