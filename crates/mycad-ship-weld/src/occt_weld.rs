@@ -72,9 +72,9 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
 
 
 /// Build a multi-section curved fillet-weld solid with the pinned cadrum
-/// MakePipeShell adapter. Every triangular profile is placed at its reviewed
-/// transported-frame station; an auxiliary guide follows leg-A to control
-/// section roll instead of relying on the Frenet frame at inflections.
+/// ThruSections loft adapter. Every triangular profile is a separate closed
+/// wire placed at its reviewed transported-frame station; the ordered profile
+/// winding controls section correspondence without a Frenet-frame assumption.
 ///
 /// This creates a separate weld solid only. It does not trim/fuse the bead
 /// against either parent member and must not bypass the weld-side review.
