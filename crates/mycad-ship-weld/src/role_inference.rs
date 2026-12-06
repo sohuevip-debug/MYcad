@@ -30,7 +30,7 @@ pub fn infer_member_role(name: &str, hierarchy: &[String]) -> RoleInference {
             || contains_any(label, &["甲板", "舱壁", "船壳板", "外板", "底板", "板材"]) {
             hits.push((MemberKind::Plate, "explicit plate/deck/bulkhead label"));
         }
-        if has_any(&tokens, &["stiffener", "stiff", "rib", "web"])
+        if has_any(&tokens, &["stiffener", "stiff", "rib", "webstiffener"])
             || contains_any(label, &["扶强材", "加强筋", "纵骨", "横骨", "腹板"]) {
             hits.push((MemberKind::Stiffener, "explicit stiffener/rib/web label"));
         }
@@ -92,6 +92,8 @@ mod tests {
         assert_eq!(infer_member_role("Deck_Plate_12", &[]).kind, MemberKind::Plate);
         assert_eq!(infer_member_role("Longitudinal_Stiffener", &[]).kind, MemberKind::Stiffener);
         assert_eq!(infer_member_role("Transverse_Frame", &[]).kind, MemberKind::Frame);
+        assert_eq!(infer_member_role("Web_Frame", &[]).kind, MemberKind::Frame);
+        assert_eq!(infer_member_role("WebStiffener", &[]).kind, MemberKind::Stiffener);
         assert_eq!(infer_member_role("Main_Girder", &[]).kind, MemberKind::Girder);
         assert_eq!(infer_member_role("L_Profile", &[]).kind, MemberKind::Profile);
         assert_eq!(infer_member_role("Bracket_01", &[]).kind, MemberKind::Bracket);
