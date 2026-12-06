@@ -2,11 +2,11 @@
 //! The first production solid builder supports swept fillet beads. The caller
 //! supplies the two joint-leg directions because the correct orientation comes
 //! from the reviewed member contact frame, not from an arbitrary world axis.
-use cadrum::{DVec3, Edge, ProfileOrient, Solid};
+use cadrum::{Boolean, DVec3, Edge, ProfileOrient, Solid};
 use crate::curved_sweep::CurvedWeldSweepPlan;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -184,11 +184,86 @@ pub fn build_curved_fillet_weld_solid(
     Ok(solid)
 }
 
+
+/// Subtract both parent-member B-Reps from a generated weld bead.
+///
+/// The result may contain multiple solids where the bead is split by the
+/// parent geometry. Every fragment is retained and validated; tiny fragments
+/// are not silently discarded. This is a geometric clearance/trim operation,
+/// not a weld-to-parent fusion operation.
+pub fn trim_weld_bead_against_members(
+    bead: &Solid,
+    parent_members: &[&Solid],
+    minimum_fragment_volume_mm3: f64,
+) -> Result<Vec<Solid>, WeldSolidError> {
+    if parent_members.is_empty() {
+        return Err(WeldSolidError::NoParentMembers);
+    }
+    if !minimum_fragment_volume_mm3.is_finite() || minimum_fragment_volume_mm3 < 0.0 {
+        return Err(WeldSolidError::InvalidTrimTolerance);
+    }
+    if !bead.is_valid() || !bead.volume().is_finite() || bead.volume() <= 1.0e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    for parent in parent_members {
+        if !parent.is_valid() || !parent.volume().is_finite() || parent.volume() <= 1.0e-9 {
+            return Err(WeldSolidError::InvalidResult);
+        }
+    }
+
+    let expression = parent_members.iter().fold(
+        Boolean::from(bead.clone()),
+        |current, parent| current - *parent,
+    );
+    let fragments = expression.build_vec()
+        .map_err(|_| WeldSolidError::BooleanTrimFailed)?;
+    if fragments.is_empty() {
+        return Err(WeldSolidError::EmptyTrimResult);
+    }
+    for fragment in &fragments {
+        let volume = fragment.volume();
+        if !fragment.is_valid()
+            || !volume.is_finite()
+            || volume <= minimum_fragment_volume_mm3.max(1.0e-9)
+            || !fragment.area().is_finite()
+            || fragment.area() <= 1.0e-9
+        {
+            return Err(WeldSolidError::InvalidTrimFragment);
+        }
+    }
+    let total_volume: f64 = fragments.iter().map(|s| s.volume()).sum();
+    if !total_volume.is_finite() || total_volume > bead.volume() * (1.0 + 1.0e-6) {
+        return Err(WeldSolidError::InvalidTrimFragment);
+    }
+    Ok(fragments)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::curved_sweep::{plan_curved_fillet_sweep, CurvedSweepConfig};
     use crate::transport_frame::transported_fillet_frame_hypotheses;
+
+
+    #[test]
+    fn trims_bead_against_parent_solids_and_keeps_valid_fragments() {
+        let bead = Solid::cube(DVec3::new(0.0,0.0,0.0), DVec3::new(10.0,2.0,2.0));
+        let parent_a = Solid::cube(DVec3::new(0.0,0.0,0.0), DVec3::new(10.0,1.0,2.0));
+        let parent_b = Solid::cube(DVec3::new(0.0,1.0,0.0), DVec3::new(10.0,2.0,1.0));
+        let trimmed = trim_weld_bead_against_members(&bead, &[&parent_a,&parent_b], 1.0e-8).unwrap();
+        assert!(!trimmed.is_empty());
+        assert!(trimmed.iter().all(|s| s.is_valid() && s.volume() > 0.0));
+        assert!(trimmed.iter().map(|s| s.volume()).sum::<f64>() < bead.volume());
+    }
+
+    #[test]
+    fn rejects_trim_without_parent_members() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        assert_eq!(
+            trim_weld_bead_against_members(&bead, &[], 0.0).err(),
+            Some(WeldSolidError::NoParentMembers)
+        );
+    }
 
     #[test]
     fn builds_curved_multi_section_pipe_shell_solid() {
