@@ -73,7 +73,7 @@ fn stable_weld_id(member_a: &str, member_b: &str, path: &WeldPath) -> String {
     let (a, b) = if member_a <= member_b { (member_a, member_b) } else { (member_b, member_a) };
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in a.bytes().chain([0xff]).chain(b.bytes()).chain([0xfe])
-        .chain(points.len().to_le_bytes())
+        .chain((points.len() as u64).to_le_bytes())
         .chain(points.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())))
     {
         hash ^= byte as u64;

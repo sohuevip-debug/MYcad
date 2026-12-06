@@ -228,6 +228,18 @@ mod tests {
     }
 
     #[test]
+    fn evidence_strength_scales_with_detector_tolerance() {
+        let a = member("plate", MemberKind::Plate);
+        let b = member("web", MemberKind::Stiffener);
+        let mut r = report(89.0);
+        r.tolerance_mm = 5.0;
+        r.paths[0].mean_separation_mm = 0.45;
+        assert_eq!(classify_edge_face_candidates(&a, &b, &r)[0].evidence_strength, EvidenceStrength::Strong);
+        r.tolerance_mm = f64::NAN;
+        assert!(classify_edge_face_candidates(&a, &b, &r).is_empty());
+    }
+
+    #[test]
     fn invalid_angle_remains_unknown() {
         assert_eq!(
             classify_joint_type(&MemberKind::Plate, &MemberKind::Stiffener, f64::NAN),
