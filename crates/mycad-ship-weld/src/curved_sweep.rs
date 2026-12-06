@@ -17,6 +17,8 @@ pub struct CurvedSweepConfig {
     pub minimum_step_mm: f64,
     /// Reject bends whose estimated centreline radius is below this multiple of the fillet leg.
     pub minimum_bend_radius_factor: f64,
+    /// Reject non-adjacent centreline segments closer than this multiple of leg size.
+    pub minimum_nonadjacent_clearance_factor: f64,
 }
 
 impl Default for CurvedSweepConfig {
@@ -26,6 +28,7 @@ impl Default for CurvedSweepConfig {
             distance_tolerance_mm: 0.05,
             minimum_step_mm: 1.0e-6,
             minimum_bend_radius_factor: 1.5,
+            minimum_nonadjacent_clearance_factor: 2.0,
         }
     }
 }
@@ -42,6 +45,7 @@ pub enum CurvedSweepPlanError {
     SectionTurnTooSharp,
     BendRadiusTooSmall,
     InconsistentProfileWinding,
+    NonAdjacentPathInterference,
     UnsupportedClosedPath,
 }
 
@@ -104,12 +108,25 @@ pub fn plan_curved_fillet_sweep(
         || config.minimum_step_mm <= 0.0
         || !config.minimum_bend_radius_factor.is_finite()
         || config.minimum_bend_radius_factor < 0.0
+        || !config.minimum_nonadjacent_clearance_factor.is_finite()
+        || config.minimum_nonadjacent_clearance_factor < 0.0
     {
         return Err(CurvedSweepPlanError::InvalidConfig);
     }
     let frames = &hypothesis.frames;
     if frames.len() < 2 {
         return Err(CurvedSweepPlanError::TooFewSections);
+    }
+    let clearance = leg_mm * config.minimum_nonadjacent_clearance_factor;
+    for i in 0..frames.len().saturating_sub(1) {
+        for j in (i + 2)..frames.len().saturating_sub(1) {
+            if segment_segment_distance(
+                frames[i].point_mm, frames[i + 1].point_mm,
+                frames[j].point_mm, frames[j + 1].point_mm,
+            ) < clearance {
+                return Err(CurvedSweepPlanError::NonAdjacentPathInterference);
+            }
+        }
     }
     let mut sections = Vec::with_capacity(frames.len());
     let mut cumulative = 0.0;
@@ -199,6 +216,34 @@ pub fn plan_curved_fillet_sweep(
     })
 }
 
+fn segment_segment_distance(p1: [f64; 3], q1: [f64; 3], p2: [f64; 3], q2: [f64; 3]) -> f64 {
+    // Closest points between two finite 3D segments (clamped Ericson formulation).
+    let d1 = [q1[0]-p1[0], q1[1]-p1[1], q1[2]-p1[2]];
+    let d2 = [q2[0]-p2[0], q2[1]-p2[1], q2[2]-p2[2]];
+    let r = [p1[0]-p2[0], p1[1]-p2[1], p1[2]-p2[2]];
+    let a = dot(d1,d1);
+    let e = dot(d2,d2);
+    let f = dot(d2,r);
+    let (mut s, mut t);
+    if a <= 1.0e-18 && e <= 1.0e-18 { return distance(p1,p2); }
+    if a <= 1.0e-18 { s = 0.0; t = (f/e).clamp(0.0,1.0); }
+    else {
+        let c = dot(d1,r);
+        if e <= 1.0e-18 { t = 0.0; s = (-c/a).clamp(0.0,1.0); }
+        else {
+            let b = dot(d1,d2);
+            let denom = a*e-b*b;
+            s = if denom.abs() > 1.0e-18 { ((b*f-c*e)/denom).clamp(0.0,1.0) } else { 0.0 };
+            t = (b*s+f)/e;
+            if t < 0.0 { t = 0.0; s = (-c/a).clamp(0.0,1.0); }
+            else if t > 1.0 { t = 1.0; s = ((b-c)/a).clamp(0.0,1.0); }
+        }
+    }
+    let c1 = add(p1, scale(d1,s));
+    let c2 = add(p2, scale(d2,t));
+    distance(c1,c2)
+}
+
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
 }
@@ -262,6 +307,19 @@ mod tests {
         assert_eq!(
             plan_curved_fillet_sweep(&hypotheses[0], 2.0, CurvedSweepConfig::default()).err(),
             Some(CurvedSweepPlanError::BendRadiusTooSmall)
+        );
+    }
+
+    #[test]
+    fn rejects_nonadjacent_path_interference() {
+        let hypotheses = transported_fillet_frame_hypotheses(
+            &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0],[0.1,10.0,0.0]],
+            [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+        ).unwrap();
+        let config = CurvedSweepConfig { max_section_turn_deg: 90.0, ..CurvedSweepConfig::default() };
+        assert_eq!(
+            plan_curved_fillet_sweep(&hypotheses[0], 1.0, config).err(),
+            Some(CurvedSweepPlanError::NonAdjacentPathInterference)
         );
     }
 
