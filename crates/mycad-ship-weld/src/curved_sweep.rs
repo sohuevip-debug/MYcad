@@ -1,7 +1,7 @@
 //! Curved fillet-weld sweep planning.
 //!
 //! This module converts transported B-Rep seam frames into an explicit,
-//! reviewable section schedule for the OCCT multi-profile PipeShell adapter.
+//! reviewable section schedule for the OCCT multi-section loft adapter.
 //! The plan itself is not a solid; `occt_weld` consumes it to build and validate
 //! a separate B-Rep bead. `reviewed_curved_build` gates that operation on an
 //! Accepted weld record and explicit side confirmation, then trims parent
@@ -52,8 +52,9 @@ pub enum CurvedSweepPlanError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvedSweepPlanStatus {
-    /// The section schedule is internally consistent and can be passed to a
-    /// PipeShell-capable adapter. No OCCT solid exists yet.
+    /// Legacy variant name retained for project/API compatibility. The pinned
+    /// cadrum adapter currently consumes this schedule with Solid::loft.
+    /// No OCCT solid exists yet.
     ReadyForOcctPipeShell,
 }
 
@@ -74,7 +75,7 @@ pub struct CurvedSweepSection {
     pub profile_area_mm2: f64,
 }
 
-/// The intended termination is a square cut with planar end faces; the PipeShell solid builder closes these ends.
+/// The intended termination is a square cut with planar end faces; the OCCT loft builder closes these ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvedSweepEndTreatment {
     SquarePlanarCaps,
