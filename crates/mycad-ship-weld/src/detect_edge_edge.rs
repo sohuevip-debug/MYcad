@@ -65,9 +65,9 @@ pub fn find_edge_edge_paths(
 
     let cosine_limit = config.min_parallel_angle_deg.to_radians().cos();
     for a in &edges_a {
-        let Some(line_a) = straight_edge(a.points, config.max_chord_deviation_mm) else { continue };
+        let Some(line_a) = straight_edge(&a.points, config.max_chord_deviation_mm) else { continue };
         for b in &edges_b {
-            let Some(line_b) = straight_edge(b.points, config.max_chord_deviation_mm) else { continue };
+            let Some(line_b) = straight_edge(&b.points, config.max_chord_deviation_mm) else { continue };
             let dot = line_a.direction.dot(line_b.direction).abs().clamp(0.0, 1.0);
             if dot < cosine_limit { continue; }
 
@@ -76,7 +76,7 @@ pub fn find_edge_edge_paths(
             if length_ratio < config.min_length_ratio { continue; }
 
             let origin = line_a.start;
-            let a0 = 0.0;
+            let a0: f64 = 0.0;
             let a1 = line_a.length;
             let b0 = (line_b.start - origin).dot(line_a.direction);
             let b1 = (line_b.end - origin).dot(line_a.direction);
