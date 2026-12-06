@@ -1,6 +1,6 @@
 //! Chainage-based intermittent weld planning with explicit terminal-segment policy.
 use cadrum::Solid;
-use crate::{build_fillet_weld_solid, trim_weld_bead_against_members, FilletFrame, JointType, ReviewStatus, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
+use crate::{build_fillet_weld_solid, build_reviewed_curved_fillet, trim_weld_bead_against_members, CurvedWeldSweepPlan, FilletFrame, JointType, MemberId, ReviewStatus, ReviewedCurvedBuildError, ReviewedCurvedWeldGeometry, Solid as _UnusedSolid, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntermittentEndPolicy {
@@ -47,6 +47,8 @@ pub enum IntermittentPlanError {
     GeometryBuildFailed,
     ParentTrimFailed,
     NoParentIntersection,
+    CurvedPlanCountMismatch,
+    CurvedSegmentBuildFailed(ReviewedCurvedBuildError),
 }
 
 pub fn plan_intermittent_weld(
@@ -196,6 +198,62 @@ pub fn build_reviewed_straight_intermittent_fillet(
             shortened: segment.shortened,
             nominal_bead, trimmed_fragments, nominal_volume_mm3, trimmed_volume_mm3,
             selected_side: record.side.clone(), selected_frame: frame,
+        });
+    }
+    Ok(output)
+}
+
+#[derive(Debug)]
+pub struct IntermittentCurvedWeldGeometrySegment {
+    pub index: usize,
+    pub start_chainage_mm: f64,
+    pub end_chainage_mm: f64,
+    pub shortened: bool,
+    pub geometry: ReviewedCurvedWeldGeometry,
+}
+
+/// Build every intermittent curved bead from one explicitly reviewed sweep
+/// plan per scheduled segment. A segment receives a temporary continuous
+/// record copy so the ordinary curved builder's Accepted/side/member gates
+/// remain the single source of truth. No frame hypothesis is inferred here.
+pub fn build_reviewed_curved_intermittent_fillet(
+    record: &WeldRecord,
+    curved_plans: &[CurvedWeldSweepPlan],
+    confirmed_side: &WeldSide,
+    resolved_member_a: &MemberId,
+    resolved_member_b: &MemberId,
+    parent_a: &Solid,
+    parent_b: &Solid,
+    end_policy: IntermittentEndPolicy,
+    path_tolerance_mm: f64,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<Vec<IntermittentCurvedWeldGeometrySegment>, IntermittentPlanError> {
+    let plan = plan_reviewed_intermittent_fillet(record, end_policy)?;
+    if curved_plans.len() != plan.segments.len() {
+        return Err(IntermittentPlanError::CurvedPlanCountMismatch);
+    }
+    let mut output = Vec::with_capacity(plan.segments.len());
+    for (segment, sweep_plan) in plan.segments.iter().zip(curved_plans) {
+        let mut segment_record = record.clone();
+        segment_record.path = segment.path.clone();
+        segment_record.continuity = WeldContinuity::Continuous;
+        let geometry = build_reviewed_curved_fillet(
+            &segment_record,
+            sweep_plan,
+            confirmed_side,
+            resolved_member_a,
+            resolved_member_b,
+            parent_a,
+            parent_b,
+            path_tolerance_mm,
+            minimum_fragment_volume_mm3,
+        ).map_err(IntermittentPlanError::CurvedSegmentBuildFailed)?;
+        output.push(IntermittentCurvedWeldGeometrySegment {
+            index: segment.index,
+            start_chainage_mm: segment.start_chainage_mm,
+            end_chainage_mm: segment.end_chainage_mm,
+            shortened: segment.shortened,
+            geometry,
         });
     }
     Ok(output)
