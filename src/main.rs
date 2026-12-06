@@ -1405,6 +1405,8 @@ impl MyCadApp {
                 }
             });
             let mut changed = false;
+            let mut analyze_frame_ids = Vec::new();
+            let mut build_frame_requests = Vec::new();
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 for weld in &mut self.weld_project.welds {
                     ui.group(|ui| {
@@ -1415,6 +1417,37 @@ impl MyCadApp {
                         ui.label(format!("构件：{} ↔ {}", weld.member_a.0,
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
                         ui.label(format!("路径点：{}", weld.path.points_mm.len()));
+                        if ui.button("分析 B-Rep 截面方向（生成 4 个待选假设）").clicked() {
+                            analyze_frame_ids.push(weld.id.0.clone());
+                        }
+                        if let Some(frame_evidence) = self.weld_frame_evidence.get(&weld.id.0) {
+                            ui.label(format!(
+                                "方向证据：两平面夹角 {:.2}°；请选择截面方向，不会自动选取",
+                                frame_evidence.included_angle_deg,
+                            ));
+                            let selected = self.weld_frame_selections.entry(weld.id.0.clone()).or_insert(0);
+                            egui::ComboBox::from_id_salt(("weld-frame-hypothesis", &weld.id.0))
+                                .selected_text(format!("方向假设 {}", *selected + 1))
+                                .show_ui(ui, |ui| {
+                                    for index in 0..frame_evidence.hypotheses.len() {
+                                        let frame = frame_evidence.hypotheses[index];
+                                        let label = format!(
+                                            "{} · A [{:.2},{:.2},{:.2}] · B [{:.2},{:.2},{:.2}]",
+                                            index + 1,
+                                            frame.leg_a_direction[0], frame.leg_a_direction[1], frame.leg_a_direction[2],
+                                            frame.leg_b_direction[0], frame.leg_b_direction[1], frame.leg_b_direction[2],
+                                        );
+                                        ui.selectable_value(selected, index, label);
+                                    }
+                                });
+                            if weld.review_status == mycad_ship_weld::ReviewStatus::Accepted {
+                                if ui.button("按所选方向生成并归档 B-Rep").clicked() {
+                                    build_frame_requests.push((weld.id.0.clone(), *selected));
+                                }
+                            } else {
+                                ui.label("实体建模门禁：必须先人工接受该焊缝");
+                            }
+                        }
                         let source_document = self.current_file.as_ref()
                             .map(|path| path.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "unspecified-document".into());
@@ -1606,8 +1639,16 @@ impl MyCadApp {
             });
             if changed {
                 self.current_model_revision = None;
-                self.status = "焊缝审核状态已更新；模型/工程版本指纹已失效，请刷新后查看报告新鲜度".into();
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
+                self.status = "焊缝审核状态已更新；模型/工程版本指纹和方向证据已失效，请刷新并重新分析".into();
                 self.log(self.status.clone());
+            }
+            for weld_id in analyze_frame_ids {
+                self.analyze_weld_frame(&weld_id);
+            }
+            for (weld_id, frame_index) in build_frame_requests {
+                self.build_and_archive_reviewed_weld(&weld_id, frame_index);
             }
         }
         if self.weld_candidates.is_empty() {
