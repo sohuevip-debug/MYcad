@@ -1341,6 +1341,112 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
+    fn restore_weld_geometry_artifact(&mut self) {
+        let Some(revision) = self.current_model_revision.clone() else {
+            self.status = "请先刷新当前模型版本指纹，再恢复焊缝实体".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let Some(manifest_path) = rfd::FileDialog::new()
+            .add_filter("MYcad 焊缝几何清单", &["json"])
+            .pick_file() else { return; };
+        let metadata = match mycad_ship_weld::load_weld_geometry_artifact(&manifest_path) {
+            Ok(loaded) => loaded.manifest,
+            Err(error) => {
+                self.status = format!("焊缝几何清单/B-Rep 校验失败：{error:?}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == metadata.weld_id) else {
+            self.status = format!("当前焊缝工程不存在归档记录：{}", metadata.weld_id);
+            self.log(self.status.clone());
+            return;
+        };
+        let Some(member_b) = record.member_b.as_ref() else {
+            self.status = "归档对应的焊缝记录缺少第二母材".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let indices_a = self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == record.member_a.0)
+            .map(|(index, _)| index).collect::<Vec<_>>();
+        let indices_b = self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == member_b.0)
+            .map(|(index, _)| index).collect::<Vec<_>>();
+        if indices_a.len() != 1 || indices_b.len() != 1
+            || self.models[indices_a[0]].solid.is_none()
+            || self.models[indices_b[0]].solid.is_none() {
+            self.status = "恢复中止：归档所引用的 A/B 母材未能唯一定位为精确 B-Rep".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let loaded = match mycad_ship_weld::load_weld_geometry_artifact_for_model(
+            &manifest_path, &revision, &record.id.0, &record.member_a.0, &member_b.0,
+        ) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.status = format!("焊缝实体恢复被安全门禁拒绝：{error:?}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        let artifact_id = loaded.manifest.artifact_id.clone();
+        if self.models.iter().any(|model| model.hierarchy_keys.get(1) == Some(&artifact_id)) {
+            self.status = format!("该焊缝归档已经在当前视口中：{artifact_id}");
+            self.log(self.status.clone());
+            return;
+        }
+        let mut added = 0usize;
+        for (fragment_index, solid) in loaded.trimmed_fragments.into_iter().enumerate() {
+            let mesh = match Solid::mesh(
+                std::iter::once(&solid),
+                cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true },
+            ) {
+                Ok(mesh) => mesh,
+                Err(error) => {
+                    self.status = format!("恢复的焊缝碎片网格生成失败：{error:?}；已加入 {added} 个碎片");
+                    self.log(self.status.clone());
+                    return;
+                }
+            };
+            while self.face_details_by_model.len() < self.models.len() {
+                self.face_details_by_model.push(std::collections::HashMap::new());
+            }
+            let index = self.models.len();
+            let bounds = solid.bounding_box();
+            let volume = solid.volume();
+            let area = solid.area();
+            self.face_details_by_model.push(solid.iter_face().map(|face| (face.id(), FaceInfo {
+                area: face.area(), center: face.center(),
+            })).collect());
+            self.model_vertex_cache.push(Self::build_model_vertices(&mesh, index, None, None, None));
+            let triangles = mesh.indices.len() / 3;
+            self.total_triangles += triangles;
+            self.visible_triangles += triangles;
+            self.meshes.push(mesh);
+            self.dirty_models.push(true);
+            self.gpu_dirty_models.push(true);
+            self.models.push(ModelItem {
+                hierarchy: vec!["Weld Beads".into(), format!("{} · fragment {}", loaded.manifest.weld_id, fragment_index + 1)],
+                hierarchy_keys: vec!["mycad-weld-artifact".into(), artifact_id.clone(), format!("fragment-{fragment_index}")],
+                name: format!("{} · 焊缝碎片 {}", loaded.manifest.weld_id, fragment_index + 1),
+                solid: Some(solid),
+                visible: true,
+                bounds,
+                volume,
+                area,
+            });
+            added += 1;
+        }
+        self.visible_model_count = self.models.iter().filter(|model| model.visible).count();
+        self.model_tree_cache = None;
+        self.geometry_dirty = true;
+        self.render_dirty = true;
+        self.status = format!("已恢复焊缝 {}：加入视口 {} 个修剪后 B-Rep 碎片（名义未修剪实体不显示）", loaded.manifest.weld_id, added);
+        self.log(self.status.clone());
+    }
+
     fn draw_weld_candidates(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("焊接接头候选");
@@ -1354,6 +1460,7 @@ impl MyCadApp {
             if ui.button("刷新模型版本指纹").clicked() { self.refresh_weld_model_revision(); }
             if ui.button("打开报告归档").clicked() { self.open_weld_report_archive(); }
             if ui.button("保存报告归档").clicked() { self.save_weld_report_archive(); }
+            if ui.button("恢复焊缝实体").clicked() { self.restore_weld_geometry_artifact(); }
         });
         if let Some(revision) = &self.current_model_revision {
             ui.label(format!("当前模型版本：{}…", &revision[..revision.len().min(52)]));
