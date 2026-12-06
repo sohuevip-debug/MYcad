@@ -274,7 +274,7 @@ mod tests {
         let make = |edge_id, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
             source_face_topology_id: 1, target_face_topology_id: 2,
             source_edge_topology_id: edge_id, source_is_solid_a: true,
-            path_length_mm: polyline_length(&points), matched_samples: 4,
+            path_length_mm: polyline_length_array(&points), matched_samples: 4,
             mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
         };
         let mut paths = vec![
