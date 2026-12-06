@@ -268,3 +268,6 @@ storage layer does not infer weld orientation or silently regenerate geometry.
 
 
 The host can create the manifest with `manifest_from_reviewed_straight_fillet` directly from the accepted `WeldRecord`, the exact `FilletFrame` passed to the builder, and its `ReviewedWeldGeometry` result. This avoids manually copying member IDs, side, leg size, volume values, and fragment counts into persistence metadata. The helper rejects non-fillet sizes and ambiguous/both-side weld records. Artifact and weld identifiers are restricted to safe filename characters, and existing artifact targets are not overwritten.
+
+
+The host-side one-call adapter `build_and_persist_reviewed_straight_fillet` now combines the existing Accepted-only builder with manifest creation and B-Rep persistence. The host must still resolve exactly the intended A/B parent solids from stable member identities and explicitly supply the selected frame and current model revision. The adapter will not choose a frame, merge fragmented member solids, or overwrite an existing artifact. It returns artifact paths and measured volume/fragment metadata for the UI to report.
