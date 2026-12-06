@@ -13,6 +13,7 @@ pub mod detect_edge_edge;
 pub mod classify_edge_edge;
 pub mod classify_lap;
 pub mod recognition;
+pub mod pair_pipeline;
 pub mod member_geometry;
 pub mod classify;
 pub mod candidate_records;
@@ -34,6 +35,8 @@ pub use detect_edge_edge::{find_edge_edge_paths, EdgeEdgeConfig, EdgeEdgePathEvi
 pub use classify_edge_edge::classify_edge_edge_candidates;
 pub use classify_lap::classify_lap_candidates;
 pub use recognition::{recognize_member_pair_joints, JointRecognitionReport};
+pub use pair_pipeline::{recognize_member_pair_records, MemberPairWeldResult};
+pub use detect_edge_face::{EdgeFaceConfig, EdgeFacePathEvidence, EdgeFaceReport, find_edge_face_paths};
 pub use member_geometry::{enrich_member_from_brep_mm, MemberGeometryReport};
 pub use thickness::{infer_plate_thickness, ThicknessConfig, ThicknessPairEvidence, ThicknessReport, ThicknessStatus};
 pub use candidate_records::{records_from_classified_candidates, CandidateConversionError};
