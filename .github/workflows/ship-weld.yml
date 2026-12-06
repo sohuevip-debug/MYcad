@@ -66,93 +66,37 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Install OCCT 8.0.1 rev4 prebuilt libraries
+      - name: Prepare OCCT source build directory
         shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: |
           $ErrorActionPreference = "Stop"
-          $archive = Join-Path $env:RUNNER_TEMP "occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
-          $extract = Join-Path $env:RUNNER_TEMP "occt-rev4-extract"
-          $url = "https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev4/occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          $actualHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expectedHash = "3239e3d740be45cffe22652474312bb97e893a6d2755745ecd4e7b8e3bfd622e"
-          if ($actualHash -ne $expectedHash) { throw "OCCT rev4 archive SHA256 mismatch: $actualHash" }
-          New-Item -ItemType Directory -Force -Path $extract, $env:OCCT_ROOT | Out-Null
-          tar -xf $archive -C $extract
-          if ($LASTEXITCODE -ne 0) { throw "Failed to extract OCCT rev4 archive: $LASTEXITCODE" }
-
-          $header = Get-ChildItem -Path $extract -Filter "Standard.hxx" -File -Recurse | Select-Object -First 1
-          $library = Get-ChildItem -Path $extract -Filter "TKernel.lib" -File -Recurse | Select-Object -First 1
-          $license = Get-ChildItem -Path $extract -Filter "*LICENSE*" -File -Recurse | Select-Object -First 1
-          $exception = Get-ChildItem -Path $extract -Filter "*EXCEPTION*" -File -Recurse | Select-Object -First 1
-          $occtMarker = Get-ChildItem -Path $extract -Filter "OCCT-*" -Recurse | Select-Object -First 1
-          if (-not $header -or -not $library -or -not $license -or -not $exception -or -not $occtMarker) {
-            throw "OCCT rev4 archive is missing required headers, libraries, or license metadata."
-          }
-
-          $headerDir = $header.Directory
-          if ($headerDir.Name -eq "opencascade") {
-            $includeTarget = Join-Path $env:OCCT_ROOT "include/opencascade"
-          } elseif ($headerDir.Name -eq "inc") {
-            $includeTarget = Join-Path $env:OCCT_ROOT "inc"
-          } else {
-            $includeTarget = Join-Path $env:OCCT_ROOT "include"
-          }
-          New-Item -ItemType Directory -Force -Path $includeTarget, (Join-Path $env:OCCT_ROOT "lib") | Out-Null
-          Copy-Item -Path (Join-Path $headerDir.FullName "*") -Destination $includeTarget -Recurse -Force
-          # cadrum links a fixed set of OCCT toolkits; the release may store
-          # them in nested directories, so flatten every MSVC library into lib/.
-          $libTarget = Join-Path $env:OCCT_ROOT "lib"
-          $allLibraries = Get-ChildItem -Path $extract -Filter "*.lib" -File -Recurse
-          if (-not $allLibraries) { throw "OCCT archive contains no MSVC .lib files." }
-          foreach ($item in $allLibraries) {
-            $destination = Join-Path $libTarget $item.Name
-            if (Test-Path $destination) {
-              $existingHash = (Get-FileHash -Path $destination -Algorithm SHA256).Hash
-              $incomingHash = (Get-FileHash -Path $item.FullName -Algorithm SHA256).Hash
-              if ($existingHash -ne $incomingHash) { throw "Duplicate OCCT library filename with different contents: $($item.Name)" }
-            } else {
-              Copy-Item -LiteralPath $item.FullName -Destination $destination -Force
-            }
-          }
-          $requiredLibraries = @("TKernel", "TKMath", "TKBRep", "TKTopAlgo", "TKPrim", "TKBO", "TKBool", "TKShHealing", "TKMesh", "TKGeomBase", "TKGeomAlgo", "TKG3d", "TKG2d", "TKXSBase", "TKDE", "TKDECascade", "TKOffset", "TKFillet", "TKFeat", "TKDESTEP", "TKBinXCAF", "TKXmlXCAF", "TKXCAF", "TKVCAF", "TKStd", "TKStdL", "TKBin", "TKXml", "TKCAF", "TKLCAF", "TKBinL", "TKXmlL", "TKCDF", "TKV3d", "TKService", "TKHLR")
-          $missingLibraries = @($requiredLibraries | Where-Object { -not (Test-Path (Join-Path $libTarget "$_.lib")) })
-          if ($missingLibraries.Count -gt 0) { throw "OCCT archive is missing required libraries: $($missingLibraries -join ", ")" }
-          # cadrum's build.rs checks these metadata names case-sensitively at OCCT_ROOT.
-          # Normalize them rather than relying on archive-specific capitalization/layout.
-          Copy-Item -Path $license.FullName -Destination (Join-Path $env:OCCT_ROOT "LICENSE_LGPL_21.txt") -Force
-          Copy-Item -Path $exception.FullName -Destination (Join-Path $env:OCCT_ROOT "OCCT_LGPL_EXCEPTION.txt") -Force
-          New-Item -ItemType Directory -Force -Path (Join-Path $env:OCCT_ROOT "OCCT-8.0.1") | Out-Null
-
-          if (-not (Test-Path (Join-Path $env:OCCT_ROOT "include/opencascade/Standard.hxx")) -and
-              -not (Test-Path (Join-Path $env:OCCT_ROOT "inc/Standard.hxx")) -and
-              -not (Test-Path (Join-Path $env:OCCT_ROOT "include/Standard.hxx"))) {
-            throw "Staged OCCT headers do not match cadrum's supported include layouts."
-          }
-          if (-not (Test-Path (Join-Path $env:OCCT_ROOT "lib/TKernel.lib"))) { throw "Staged OCCT TKernel.lib is missing." }
-          Write-Host "Using prebuilt OCCT 8.0.1 rev4; SHA256 verified."
+          # The pinned cadrum revision requires the expanded XCAF toolkit set
+          # introduced after the rev4 prebuilt archive. Build matching OCCT 8.0.1
+          # from source instead of staging an incompatible rev4 binary bundle.
+          New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
+          Write-Host "OCCT will be built from source by cadrum (feature cadrum/source)."
 
       - name: Check weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo check -p mycad-ship-weld
+        run: cargo check -p mycad-ship-weld --features cadrum/source
 
       - name: Test weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo test -p mycad-ship-weld
+        run: cargo test -p mycad-ship-weld --features cadrum/source
 
       - name: Test RVM native B-Rep import
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo test -p mycad-import-rvm
+        run: cargo test -p mycad-import-rvm --features cadrum/source
 
       - name: Check MYcad integration
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo check -p mycad
+        run: cargo check -p mycad --features cadrum/source
 
   runner-probe:
     runs-on: ubuntu-latest
