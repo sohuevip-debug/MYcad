@@ -322,6 +322,24 @@ pub fn load_weld_geometry_artifact(
 
 /// Refuse to restore geometry into a different model revision or weld/member
 /// identity. This is the safe host entry point for loading into the viewport.
+pub fn validate_loaded_weld_geometry_artifact_for_model(
+    loaded: &LoadedWeldGeometryArtifact,
+    current_model_revision: &str,
+    expected_weld_id: &str,
+    expected_member_a_id: &str,
+    expected_member_b_id: &str,
+) -> Result<(), WeldGeometryRestoreError> {
+    if loaded.manifest.model_revision != current_model_revision {
+        return Err(WeldGeometryRestoreError::StaleModelRevision);
+    }
+    if loaded.manifest.weld_id != expected_weld_id
+        || loaded.manifest.member_a_id != expected_member_a_id
+        || loaded.manifest.member_b_id != expected_member_b_id {
+        return Err(WeldGeometryRestoreError::MemberIdentityMismatch);
+    }
+    Ok(())
+}
+
 pub fn load_weld_geometry_artifact_for_model(
     manifest_path: impl AsRef<Path>,
     current_model_revision: &str,
@@ -331,14 +349,10 @@ pub fn load_weld_geometry_artifact_for_model(
 ) -> Result<LoadedWeldGeometryArtifact, WeldGeometryRestoreError> {
     let loaded = load_weld_geometry_artifact(manifest_path)
         .map_err(WeldGeometryRestoreError::Artifact)?;
-    if loaded.manifest.model_revision != current_model_revision {
-        return Err(WeldGeometryRestoreError::StaleModelRevision);
-    }
-    if loaded.manifest.weld_id != expected_weld_id
-        || loaded.manifest.member_a_id != expected_member_a_id
-        || loaded.manifest.member_b_id != expected_member_b_id {
-        return Err(WeldGeometryRestoreError::MemberIdentityMismatch);
-    }
+    validate_loaded_weld_geometry_artifact_for_model(
+        &loaded, current_model_revision, expected_weld_id,
+        expected_member_a_id, expected_member_b_id,
+    )?;
     Ok(loaded)
 }
 
