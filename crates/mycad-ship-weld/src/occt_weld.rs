@@ -185,6 +185,78 @@ pub fn build_curved_fillet_weld_solid(
 }
 
 
+/// Remove geometric overlap with already accepted beads using deterministic
+/// input-order ownership. Earlier beads retain their volume; each later bead is
+/// differenced against every earlier nominal bead. This avoids double-counted
+/// solids at intersecting seams without fusing separate welds together.
+pub fn trim_weld_bead_against_prior_beads(
+    bead: &Solid,
+    prior_beads: &[&Solid],
+    minimum_fragment_volume_mm3: f64,
+) -> Result<Vec<Solid>, WeldSolidError> {
+    if !minimum_fragment_volume_mm3.is_finite() || minimum_fragment_volume_mm3 < 0.0 {
+        return Err(WeldSolidError::InvalidTrimTolerance);
+    }
+    if !bead.is_valid() || !bead.volume().is_finite() || bead.volume() <= 1.0e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    for prior in prior_beads {
+        if !prior.is_valid() || !prior.volume().is_finite() || prior.volume() <= 1.0e-9 {
+            return Err(WeldSolidError::InvalidResult);
+        }
+    }
+    if prior_beads.is_empty() {
+        return Ok(vec![bead.clone()]);
+    }
+    let expression = prior_beads.iter().fold(
+        Boolean::from(bead.clone()),
+        |current, prior| current - *prior,
+    );
+    let fragments = expression.build_vec().map_err(|error| match error {
+        cadrum::Error::NotOne(0) => WeldSolidError::EmptyTrimResult,
+        _ => WeldSolidError::BooleanTrimFailed,
+    })?;
+    if fragments.is_empty() {
+        return Err(WeldSolidError::EmptyTrimResult);
+    }
+    for fragment in &fragments {
+        let volume = fragment.volume();
+        if !fragment.is_valid()
+            || !volume.is_finite()
+            || volume <= minimum_fragment_volume_mm3.max(1.0e-9)
+            || !fragment.area().is_finite()
+            || fragment.area() <= 1.0e-9
+        {
+            return Err(WeldSolidError::InvalidTrimFragment);
+        }
+    }
+    let retained: f64 = fragments.iter().map(Solid::volume).sum();
+    if !retained.is_finite() || retained > bead.volume() * (1.0 + 1.0e-6) {
+        return Err(WeldSolidError::InvalidTrimFragment);
+    }
+    Ok(fragments)
+}
+
+/// Process an ordered batch of nominal weld beads. Each bead owns its original
+/// geometry unless it overlaps an earlier bead; later beads are trimmed against
+/// all earlier nominal beads. The returned outer vector preserves input order.
+pub fn trim_weld_bead_batch_overlaps(
+    beads: &[&Solid],
+    minimum_fragment_volume_mm3: f64,
+) -> Result<Vec<Vec<Solid>>, WeldSolidError> {
+    if beads.is_empty() {
+        return Err(WeldSolidError::NoParentMembers);
+    }
+    let mut output = Vec::with_capacity(beads.len());
+    for (index, bead) in beads.iter().enumerate() {
+        let prior = &beads[..index];
+        output.push(trim_weld_bead_against_prior_beads(
+            bead, prior, minimum_fragment_volume_mm3,
+        )?);
+    }
+    Ok(output)
+}
+
 /// Subtract both parent-member B-Reps from a generated weld bead.
 ///
 /// The result may contain multiple solids where the bead is split by the
