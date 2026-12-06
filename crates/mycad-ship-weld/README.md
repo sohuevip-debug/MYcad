@@ -276,3 +276,18 @@ The host-side one-call adapter `build_and_persist_reviewed_straight_fillet` now 
 ### Weld B-Rep artifact integrity (schema v2)
 
 The geometry artifact manifest now stores the SHA-256 digest of the exact serialized B-Rep stream. The digest is computed from the nominal bead plus retained fragments in their persisted order; save recomputes and compares it before committing files, and load checks it before asking OCCT to decode the B-Rep. A checksum mismatch is a hard restore error, even if a replacement shape happens to have the same solid count and volume. Schema v2 intentionally rejects older schema-v1 manifests rather than silently treating artifacts without a digest as verified. Temporary-file cleanup is attempted on write/rename failures; the two-file commit is rollback-protected but is not a filesystem-wide atomic transaction.
+
+
+### MYcad desktop weld B-Rep workflow
+
+The desktop review panel now exposes a guarded straight-fillet workflow:
+
+1. Load a model with exact B-Rep solids and run weld recognition.
+2. Complete weld size/side metadata, explicitly accept the record, and refresh the model revision fingerprint after the project change.
+3. Use **Analyze B-Rep section direction**. The host resolves each referenced member to exactly one source solid, reruns edge/planar-face evidence for that pair, matches the persistent weld path geometrically, and requires exactly one evidence path. It derives four frame hypotheses from the two actual planar face normals; no hypothesis is selected automatically.
+4. Choose one of the four displayed A/B leg-direction hypotheses and invoke **Build and archive B-Rep**. The domain adapter rechecks the Accepted gate and member A/B ordering, builds and parent-trims the solid, and writes a revision-specific artifact.
+5. Refresh the model revision fingerprint and use **Restore weld geometry** to select the JSON manifest. The host verifies checksum, model revision, weld/member identities, and unique source B-Rep member resolution before adding all trimmed fragments to the viewport. Tessellation is prepared for every fragment before the viewport is mutated; a tessellation failure leaves the viewport unchanged.
+
+Restored weld fragments are tagged as display overlays and excluded from subsequent source-member recognition, so they cannot become false parent members. The current host UI supports only straight, open-path, planar edge/face fillet candidates with a single exact B-Rep solid per member. Curved, butt/edge-edge, fragmented-member, non-orthogonal, or ambiguous-evidence cases are rejected or remain review-only. Restored geometry is displayed as separate solids; it is not fused into parent members. The nominal untrimmed bead is retained in the artifact for audit but only parent-trimmed fragments are displayed.
+
+This UI path has not been compiled or exercised in this development pass. In particular, runtime behavior of the OCCT edge/face topology-ID lookup and the GUI event flow remains unverified.
