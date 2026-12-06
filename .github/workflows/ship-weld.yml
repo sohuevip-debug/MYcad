@@ -103,13 +103,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $includeTarget, (Join-Path $env:OCCT_ROOT "lib") | Out-Null
           Copy-Item -Path (Join-Path $headerDir.FullName "*") -Destination $includeTarget -Recurse -Force
           Copy-Item -Path (Join-Path $library.Directory.FullName "*.lib") -Destination (Join-Path $env:OCCT_ROOT "lib") -Force
-          Copy-Item -Path $license.FullName -Destination $env:OCCT_ROOT -Force
-          Copy-Item -Path $exception.FullName -Destination $env:OCCT_ROOT -Force
-          if ($occtMarker.PSIsContainer) {
-            Copy-Item -Path $occtMarker.FullName -Destination $env:OCCT_ROOT -Recurse -Force
-          } else {
-            Copy-Item -Path $occtMarker.FullName -Destination $env:OCCT_ROOT -Force
-          }
+          # cadrum's build.rs checks these metadata names case-sensitively at OCCT_ROOT.
+          # Normalize them rather than relying on archive-specific capitalization/layout.
+          Copy-Item -Path $license.FullName -Destination (Join-Path $env:OCCT_ROOT "LICENSE_LGPL_21.txt") -Force
+          Copy-Item -Path $exception.FullName -Destination (Join-Path $env:OCCT_ROOT "OCCT_LGPL_EXCEPTION.txt") -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:OCCT_ROOT "OCCT-8.0.1") | Out-Null
 
           if (-not (Test-Path (Join-Path $env:OCCT_ROOT "include/opencascade/Standard.hxx")) -and
               -not (Test-Path (Join-Path $env:OCCT_ROOT "inc/Standard.hxx")) -and
