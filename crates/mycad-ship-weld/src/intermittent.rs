@@ -1,0 +1,157 @@
+//! Chainage-based intermittent weld planning with explicit terminal-segment policy.
+use crate::{WeldPath, WeldPathError};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntermittentEndPolicy {
+    /// Keep the final bead when the remaining path is shorter than nominal length.
+    AllowShortFinalSegment,
+    /// Omit a final bead that cannot reach the nominal segment length.
+    FullSegmentsOnly,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntermittentWeldSegment {
+    pub index: usize,
+    pub start_chainage_mm: f64,
+    pub end_chainage_mm: f64,
+    pub nominal_length_mm: f64,
+    pub actual_length_mm: f64,
+    pub shortened: bool,
+    pub path: WeldPath,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntermittentWeldPlan {
+    pub total_path_length_mm: f64,
+    pub segment_length_mm: f64,
+    /// Start-to-start distance measured along the source centreline.
+    pub pitch_mm: f64,
+    pub end_policy: IntermittentEndPolicy,
+    pub segments: Vec<IntermittentWeldSegment>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntermittentPlanError {
+    InvalidParameters,
+    ClosedPathUnsupported,
+    InvalidSourcePath,
+    EmptyPlan,
+}
+
+pub fn plan_intermittent_weld(
+    source: &WeldPath,
+    segment_length_mm: f64,
+    pitch_mm: f64,
+    end_policy: IntermittentEndPolicy,
+) -> Result<IntermittentWeldPlan, IntermittentPlanError> {
+    if !segment_length_mm.is_finite() || !pitch_mm.is_finite()
+        || segment_length_mm <= 0.0 || pitch_mm < segment_length_mm
+    {
+        return Err(IntermittentPlanError::InvalidParameters);
+    }
+    if source.closed {
+        return Err(IntermittentPlanError::ClosedPathUnsupported);
+    }
+    let clean = source.normalized(1.0e-9).map_err(|_| IntermittentPlanError::InvalidSourcePath)?;
+    let total = clean.polyline_length_mm();
+    if !total.is_finite() || total <= 1.0e-9 {
+        return Err(IntermittentPlanError::InvalidSourcePath);
+    }
+
+    let mut segments = Vec::new();
+    let mut start = 0.0;
+    while start < total - 1.0e-9 {
+        let remaining = total - start;
+        if end_policy == IntermittentEndPolicy::FullSegmentsOnly
+            && remaining + 1.0e-9 < segment_length_mm
+        {
+            break;
+        }
+        let end = (start + segment_length_mm).min(total);
+        let path = extract_chainage_interval(&clean.points_mm, start, end);
+        let actual = path.polyline_length_mm();
+        if actual <= 1.0e-9 {
+            return Err(IntermittentPlanError::InvalidSourcePath);
+        }
+        segments.push(IntermittentWeldSegment {
+            index: segments.len() + 1,
+            start_chainage_mm: start,
+            end_chainage_mm: end,
+            nominal_length_mm: segment_length_mm,
+            actual_length_mm: actual,
+            shortened: actual + 1.0e-8 < segment_length_mm,
+            path,
+        });
+        start += pitch_mm;
+    }
+    if segments.is_empty() {
+        return Err(IntermittentPlanError::EmptyPlan);
+    }
+    Ok(IntermittentWeldPlan {
+        total_path_length_mm: total,
+        segment_length_mm,
+        pitch_mm,
+        end_policy,
+        segments,
+    })
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((b[0]-a[0]).powi(2)+(b[1]-a[1]).powi(2)+(b[2]-a[2]).powi(2)).sqrt()
+}
+fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]
+}
+fn point_at(points: &[[f64;3]], mut chainage: f64) -> [f64;3] {
+    for pair in points.windows(2) {
+        let length=distance(pair[0],pair[1]);
+        if chainage <= length {
+            return lerp(pair[0],pair[1],if length <= 1.0e-12 {0.0} else {chainage/length});
+        }
+        chainage-=length;
+    }
+    *points.last().expect("normalized path has points")
+}
+fn extract_chainage_interval(points: &[[f64;3]], start: f64, end: f64) -> WeldPath {
+    let mut out=vec![point_at(points,start)];
+    let mut walked=0.0;
+    for pair in points.windows(2) {
+        walked+=distance(pair[0],pair[1]);
+        if walked > start+1.0e-9 && walked < end-1.0e-9 {
+            out.push(pair[1]);
+        }
+    }
+    let last=point_at(points,end);
+    if out.last().is_none_or(|p| distance(*p,last)>1.0e-9) { out.push(last); }
+    WeldPath { points_mm: out, closed:false }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn source() -> WeldPath {
+        WeldPath { points_mm: vec![[0.0,0.0,0.0],[25.0,0.0,0.0],[25.0,0.0,75.0]], closed:false }
+    }
+    #[test]
+    fn splits_by_chainage_across_polyline_vertices() {
+        let plan=plan_intermittent_weld(&source(),30.0,40.0,IntermittentEndPolicy::AllowShortFinalSegment).unwrap();
+        assert_eq!(plan.segments.len(),3);
+        assert!((plan.segments[0].actual_length_mm-30.0).abs()<1.0e-8);
+        assert!((plan.segments[0].path.points_mm[1][0]-25.0).abs()<1.0e-8);
+        assert!((plan.segments[1].start_chainage_mm-40.0).abs()<1.0e-8);
+        assert!(plan.segments[2].shortened);
+        assert!((plan.segments[2].actual_length_mm-10.0).abs()<1.0e-8);
+    }
+    #[test]
+    fn full_segments_only_drops_short_terminal_bead() {
+        let plan=plan_intermittent_weld(&source(),30.0,40.0,IntermittentEndPolicy::FullSegmentsOnly).unwrap();
+        assert_eq!(plan.segments.len(),2);
+        assert!(plan.segments.iter().all(|s| !s.shortened));
+    }
+    #[test]
+    fn rejects_closed_path_and_pitch_overlap() {
+        let mut p=source(); p.closed=true;
+        assert_eq!(plan_intermittent_weld(&p,20.0,30.0,IntermittentEndPolicy::AllowShortFinalSegment),Err(IntermittentPlanError::ClosedPathUnsupported));
+        assert_eq!(plan_intermittent_weld(&source(),30.0,20.0,IntermittentEndPolicy::AllowShortFinalSegment),Err(IntermittentPlanError::InvalidParameters));
+    }
+}
