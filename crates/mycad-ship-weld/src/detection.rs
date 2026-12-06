@@ -93,7 +93,6 @@ impl Bounds {
 pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]) -> Vec<MemberRef> {
     use std::collections::BTreeMap;
 
-    #[derive(Default)]
     struct Aggregate {
         source_document: String,
         source_node_key: String,
