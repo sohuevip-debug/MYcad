@@ -173,7 +173,7 @@ pub fn manifest_from_reviewed_straight_fillet(
     let mut manifest = manifest;
     manifest.brep_sha256 = serialize_weld_solids(&geometry.nominal_bead, &geometry.trimmed_fragments)
         .map(|bytes| sha256_hex(&bytes))
-        .ok_or(WeldGeometryArtifactError::BRepEncoding)?;
+        .map_err(|_| WeldGeometryArtifactError::BRepEncoding)?;
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
