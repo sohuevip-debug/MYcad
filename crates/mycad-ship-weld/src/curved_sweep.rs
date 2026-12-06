@@ -319,6 +319,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_profile_half_turn_that_would_break_section_correspondence() {
+        let hypotheses = transported_fillet_frame_hypotheses(
+            &[[0.0,0.0,0.0],[10.0,0.0,0.0],[20.0,0.0,0.0]],
+            [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+        ).unwrap();
+        let mut hypothesis = hypotheses[0].clone();
+        hypothesis.frames[1].leg_a_direction =
+            scale(hypothesis.frames[1].leg_a_direction, -1.0);
+        hypothesis.frames[1].leg_b_direction =
+            scale(hypothesis.frames[1].leg_b_direction, -1.0);
+        assert_eq!(
+            plan_curved_fillet_sweep(&hypothesis, 2.0, CurvedSweepConfig::default()).err(),
+            Some(CurvedSweepPlanError::SectionFrameDiscontinuity)
+        );
+    }
+
+    #[test]
     fn rejects_tight_bend_radius() {
         let hypotheses = transported_fillet_frame_hypotheses(
             &[[0.0,0.0,0.0],[1.0,0.0,0.0],[1.0,1.0,0.0]],
