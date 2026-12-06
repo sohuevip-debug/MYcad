@@ -1476,6 +1476,37 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
+        let Some((_, revision_digest)) = revision.rsplit_once(':') else {
+            self.status = "当前模型版本指纹格式无效，无法验证焊缝归档身份".into();
+            self.log(self.status.clone());
+            return;
+        };
+        if revision_digest.len() != 64
+            || !revision_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            self.status = "当前模型 SHA-256 摘要格式无效，无法验证焊缝归档身份".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let mut expected_hash = 0xcbf29ce484222325_u64;
+        for byte in record.id.0.bytes() {
+            expected_hash ^= byte as u64;
+            expected_hash = expected_hash.wrapping_mul(0x100000001b3);
+        }
+        for direction in [metadata.frame_leg_a_direction, metadata.frame_leg_b_direction] {
+            for component in direction {
+                for byte in component.to_bits().to_le_bytes() {
+                    expected_hash ^= byte as u64;
+                    expected_hash = expected_hash.wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+        let expected_artifact_id = format!("weld-{expected_hash:016x}-{}", &revision_digest[..16]);
+        if metadata.artifact_id != expected_artifact_id {
+            self.status = "恢复中止：归档 ID 与当前焊缝、模型版本或已记录截面方向不匹配".into();
+            self.log(self.status.clone());
+            return;
+        }
         let indices_a = self.models.iter().enumerate()
             .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == record.member_a.0)
             .map(|(index, _)| index).collect::<Vec<_>>();
