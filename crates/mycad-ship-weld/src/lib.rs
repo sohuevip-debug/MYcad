@@ -25,7 +25,7 @@ pub mod occt_weld;
 pub mod weld_frame;
 pub use weld_frame::{fillet_frame_hypotheses, WeldFrameError, WeldFrameEvidence};
 pub mod transport_frame;
-pub use transport_frame::{transported_fillet_frame_hypotheses, TransportFrameError, TransportedFrame, TransportedFrameHypothesis};
+pub use transport_frame::{transported_fillet_frame_hypotheses, transported_fillet_frames_for_brep_edge, BrepEdgeSamplingConfig, TransportFrameError, TransportedFrame, TransportedFrameHypothesis};
 pub mod production;
 pub mod project_io;
 pub use project_io::{load_project_json, save_project_json, ProjectIoError};
