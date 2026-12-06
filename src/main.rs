@@ -1350,6 +1350,11 @@ impl MyCadApp {
     }
 
     fn restore_weld_geometry_artifact(&mut self) {
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载；请等待精确 B-Rep 恢复完成后再加载焊缝实体".into();
+            self.log(self.status.clone());
+            return;
+        }
         let Some(revision) = self.current_model_revision.clone() else {
             self.status = "请先刷新当前模型版本指纹，再恢复焊缝实体".into();
             self.log(self.status.clone());
@@ -1809,11 +1814,15 @@ impl MyCadApp {
             Ok(revision) => {
                 let changed = self.current_model_revision.as_ref().is_some_and(|old| old != &revision);
                 self.current_model_revision = Some(revision.clone());
+                if changed {
+                    self.weld_frame_evidence.clear();
+                    self.weld_frame_selections.clear();
+                }
                 self.status = format!(
                     "模型修订指纹已更新：{}…{}{}",
                     &revision[..revision.len().min(36)],
                     if revision.len() > 36 { &revision[revision.len()-8..] } else { "" },
-                    if changed { "（模型/工程内容已变化，旧报告将标记过期）" } else { "" }
+                    if changed { "（模型/工程内容已变化，方向证据失效，旧报告将标记过期）" } else { "" }
                 );
                 self.log(self.status.clone());
             }
