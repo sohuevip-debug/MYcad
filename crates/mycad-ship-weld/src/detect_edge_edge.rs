@@ -113,6 +113,7 @@ pub fn find_edge_edge_paths(
         }
     }
 
+    merge_adjacent_edge_edge_paths(&mut report.paths, config);
     report.paths.sort_by(|a, b| {
         a.edge_a_topology_id.cmp(&b.edge_a_topology_id)
             .then_with(|| a.edge_b_topology_id.cmp(&b.edge_b_topology_id))
@@ -148,6 +149,72 @@ impl StraightEdge {
         let local = (target - self.start).dot(self.direction).clamp(0.0, self.length);
         self.start + self.direction * local
     }
+}
+
+fn merge_adjacent_edge_edge_paths(paths: &mut Vec<EdgeEdgePathEvidence>, config: EdgeEdgeConfig) {
+    let join_tolerance = (config.tolerance_mm * 2.0).max(0.05);
+    let direction_cosine = 5.0_f64.to_radians().cos();
+    loop {
+        let mut merged = false;
+        'search: for i in 0..paths.len() {
+            for j in (i + 1)..paths.len() {
+                if paths[i].path_points_mm.len() != 2 || paths[j].path_points_mm.len() != 2 {
+                    continue;
+                }
+                if (paths[i].edge_gap_mm - paths[j].edge_gap_mm).abs() > config.tolerance_mm * 0.5
+                    || (paths[i].parallel_angle_deg - paths[j].parallel_angle_deg).abs() > 2.0
+                { continue; }
+
+                let mut a = paths[i].path_points_mm.clone();
+                let mut b = paths[j].path_points_mm.clone();
+                let joins = [
+                    (distance(a[1], b[0]), false, false),
+                    (distance(a[1], b[1]), false, true),
+                    (distance(a[0], b[0]), true, false),
+                    (distance(a[0], b[1]), true, true),
+                ];
+                let Some((_, reverse_a, reverse_b)) = joins.into_iter()
+                    .filter(|(gap, _, _)| *gap <= join_tolerance)
+                    .min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+                if reverse_a { a.reverse(); }
+                if reverse_b { b.reverse(); }
+                let da = point(a[1]) - point(a[0]);
+                let db = point(b[1]) - point(b[0]);
+                let la = da.length();
+                let lb = db.length();
+                if !la.is_finite() || !lb.is_finite() || la <= 1.0e-9 || lb <= 1.0e-9 { continue; }
+                if da.dot(db) / (la * lb) < direction_cosine { continue; }
+
+                let start = point(a[0]);
+                let end = point(b[1]);
+                let length = start.distance(end);
+                let combined_length = paths[i].path_length_mm + paths[j].path_length_mm;
+                if !length.is_finite() || length <= 1.0e-9
+                    || (length - combined_length).abs() > join_tolerance * 2.0
+                { continue; }
+
+                let wa = paths[i].matched_length_mm.max(1.0e-9);
+                let wb = paths[j].matched_length_mm.max(1.0e-9);
+                let total = wa + wb;
+                paths[i].edge_gap_mm = (paths[i].edge_gap_mm * wa + paths[j].edge_gap_mm * wb) / total;
+                paths[i].parallel_angle_deg =
+                    (paths[i].parallel_angle_deg * wa + paths[j].parallel_angle_deg * wb) / total;
+                paths[i].matched_length_mm += paths[j].matched_length_mm;
+                paths[i].path_length_mm = length;
+                paths[i].path_points_mm = vec![[start.x, start.y, start.z], [end.x, end.y, end.z]];
+                paths.remove(j);
+                merged = true;
+                break 'search;
+            }
+        }
+        if !merged { break; }
+    }
+}
+
+fn point(p: [f64; 3]) -> DVec3 { DVec3::new(p[0], p[1], p[2]) }
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    point(a).distance(point(b))
 }
 
 fn collect_edges(solid: &Solid) -> Vec<SampledEdge> {
