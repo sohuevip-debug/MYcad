@@ -100,12 +100,10 @@ pub fn transported_fillet_frame_hypotheses(
     if (90.0 - included).abs() > angular_tolerance_deg {
         return Err(TransportFrameError::UnsupportedIncludedAngle);
     }
-    // Re-orthogonalize B against both tangent and A to remove small numeric drift.
-    axis_b = normalize(cross(tangent, axis_a))
-        .ok_or(TransportFrameError::InvalidNormal)?;
-    if dot(axis_b, normal_b) < 0.0 {
-        axis_b = scale(axis_b, -1.0);
-    }
+    // Keep the initial handedness selected by the second face normal.
+    let handedness = if dot(cross(tangent, axis_a), axis_b) >= 0.0 { 1.0 } else { -1.0 };
+    axis_b = scale(normalize(cross(tangent, axis_a))
+        .ok_or(TransportFrameError::InvalidNormal)?, handedness);
 
     let mut distances = Vec::with_capacity(path_points_mm.len());
     distances.push(0.0);
@@ -135,8 +133,8 @@ pub fn transported_fillet_frame_hypotheses(
             }
             current_a = normalize(sub(current_a, scale(next_tangent, dot(current_a, next_tangent))))
                 .ok_or(TransportFrameError::InvalidNormal)?;
-            current_b = normalize(cross(next_tangent, current_a))
-                .ok_or(TransportFrameError::InvalidNormal)?;
+            current_b = scale(normalize(cross(next_tangent, current_a))
+                .ok_or(TransportFrameError::InvalidNormal)?, handedness);
             if dot(current_b, transported.last().map_or(axis_b, |f: &TransportedFrame| f.leg_b_direction)) < -0.999999 {
                 // This indicates a numerical/geometry frame flip, not a valid sign choice.
                 return Err(TransportFrameError::CuspOrReversal);
