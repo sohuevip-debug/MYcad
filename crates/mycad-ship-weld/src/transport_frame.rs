@@ -345,12 +345,12 @@ mod tests {
     }
 
     #[test]
-    fn edge_sample_cap_keeps_first_and_last_points() {
+    fn edge_sample_cap_rejects_lossy_decimation() {
         let raw = (0..101).map(|i| cadrum::DVec3::new(i as f64,0.0,0.0)).collect();
-        let points = normalize_edge_samples(raw, 9).unwrap();
-        assert_eq!(points.len(),9);
-        assert_eq!(points[0],[0.0,0.0,0.0]);
-        assert_eq!(*points.last().unwrap(),[100.0,0.0,0.0]);
+        assert_eq!(
+            normalize_edge_samples(raw, 9).err(),
+            Some(TransportFrameError::TooManySamples),
+        );
     }
 
     #[test]
