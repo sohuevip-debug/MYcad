@@ -654,6 +654,15 @@ mod native_brep_transform_tests {
     }
 
     #[test]
+    fn rvm_f32_full_turn_is_normalized_to_occt_full_turn() {
+        let rvm_full_turn = std::f32::consts::TAU as f64;
+        assert_eq!(normalize_rvm_sweep_angle(rvm_full_turn), Some(std::f64::consts::TAU));
+        let partial = 1.25_f64;
+        assert_eq!(normalize_rvm_sweep_angle(partial), Some(partial));
+        assert_eq!(normalize_rvm_sweep_angle(std::f64::consts::TAU + 2.0e-6), None);
+    }
+
+    #[test]
     fn exact_transform_accepts_identity_and_uniform_scale() {
         let identity = Affine3A::IDENTITY;
         let (scale, _, translation) = identity.to_scale_rotation_translation();
