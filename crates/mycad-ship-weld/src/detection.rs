@@ -101,6 +101,7 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
         max: [f64; 3],
         initialized: bool,
         kind: MemberKind,
+        role_conflict: bool,
     }
 
     let mut grouped: BTreeMap<(String, String), Aggregate> = BTreeMap::new();
@@ -119,8 +120,10 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
             min: [f64::INFINITY; 3],
             max: [f64::NEG_INFINITY; 3],
             initialized: false,
-            kind: infer_member_role(&model.name, &model.hierarchy).kind,
+            kind: MemberKind::Other("Unclassified".into()),
+            role_conflict: false,
         });
+        merge_member_role(&mut entry.kind, &mut entry.role_conflict, infer_member_role(&model.name, &model.hierarchy).kind);
         let bounds = model.bounds;
         let min = [bounds[0].x, bounds[0].y, bounds[0].z];
         let max = [bounds[1].x, bounds[1].y, bounds[1].z];
@@ -148,6 +151,20 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
             bounds_max_mm: item.max,
         }
     }).collect()
+}
+
+/// Merge role hints from all geometry fragments belonging to one XDE node.
+/// Generic fragment names do not erase an explicit role; contradictory explicit
+/// labels invalidate the hint instead of allowing iteration order to decide.
+fn merge_member_role(current: &mut MemberKind, conflict: &mut bool, incoming: MemberKind) {
+    let unclassified = |kind: &MemberKind| matches!(kind, MemberKind::Other(label) if label == "Unclassified");
+    if *conflict || unclassified(&incoming) { return; }
+    if unclassified(current) {
+        *current = incoming;
+    } else if *current != incoming {
+        *current = MemberKind::Other("Unclassified".into());
+        *conflict = true;
+    }
 }
 
 fn stable_member_id(document: &str, node_key: &str) -> String {
@@ -302,6 +319,23 @@ mod tests {
             Err(DetectionError::InvalidTolerance)
         );
     }
+    #[test]
+    fn role_merge_ignores_generic_fragments_but_rejects_conflicting_labels() {
+        let unknown = MemberKind::Other("Unclassified".into());
+        let mut role = unknown.clone();
+        let mut conflict = false;
+        merge_member_role(&mut role, &mut conflict, unknown.clone());
+        merge_member_role(&mut role, &mut conflict, MemberKind::Plate);
+        merge_member_role(&mut role, &mut conflict, unknown.clone());
+        assert_eq!(role, MemberKind::Plate);
+        assert!(!conflict);
+        merge_member_role(&mut role, &mut conflict, MemberKind::Stiffener);
+        assert_eq!(role, unknown);
+        assert!(conflict);
+        merge_member_role(&mut role, &mut conflict, MemberKind::Plate);
+        assert_eq!(role, MemberKind::Other("Unclassified".into()));
+    }
+
     #[test]
     fn identical_node_keys_in_different_documents_are_not_merged() {
         use cadrum::{DVec3, Mesh};
