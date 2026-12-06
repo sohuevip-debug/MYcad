@@ -66,6 +66,7 @@ pub enum MitreFitupError {
     NonFinitePoint,
     InvalidDirection,
     UnsupportedSurface,
+    FaceNotFound,
 }
 
 /// Aggregate corresponding points sampled from two already-trimmed mitre
@@ -246,6 +247,25 @@ pub fn find_mitre_face_candidates(
     }
     candidates.sort_by_key(|candidate| candidate.face_id);
     Ok(candidates)
+}
+
+/// Resolve previously-reviewed stable face IDs against two final B-Reps and
+/// measure their trimmed-face fit-up. This keeps candidate discovery and
+/// human face selection separate from the measurement operation.
+pub fn measure_mitre_face_pair_by_id(
+    solid_a: &Solid,
+    face_id_a: u64,
+    solid_b: &Solid,
+    face_id_b: u64,
+    config: MitreFitupConfig,
+) -> Result<MitreFitupMeasurement, MitreFitupError> {
+    let face_a = solid_a.iter_face()
+        .find(|face| face.id() == face_id_a)
+        .ok_or(MitreFitupError::FaceNotFound)?;
+    let face_b = solid_b.iter_face()
+        .find(|face| face.id() == face_id_b)
+        .ok_or(MitreFitupError::FaceNotFound)?;
+    measure_mitre_end_faces(face_a, face_b, config)
 }
 
 /// Build measured correspondences directly from two already-identified OCCT
