@@ -25,6 +25,8 @@ pub use intermittent::{build_reviewed_curved_intermittent_fillet, build_reviewed
 pub mod iso2553;
 pub mod root_gap;
 pub mod root_continuity;
+pub mod production_report;
+pub use production_report::{build_weld_production_report, load_weld_production_report_json, save_weld_production_report_json, validate_weld_production_report, WeldAuditEvidence, WeldAuditKind, WeldAuditStatus, WeldProductionReport, WeldProductionReportError, WeldProductionReportStatus, WELD_PRODUCTION_REPORT_SCHEMA_VERSION};
 pub use root_continuity::{measure_root_continuity, RootContinuityConfig, RootContinuityError, RootContinuityMeasurement, RootContinuitySample, RootContinuityStatus};
 pub use root_gap::{measure_root_gap, plan_root_gap_compensation, RootGapCompensationMode, RootGapCompensationPlan, RootGapCompensationRequest, RootGapError, RootGapMeasurement, RootGapMeasurementConfig, RootGapSample};
 pub mod mitre_fitup;
