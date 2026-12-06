@@ -1,3 +1,7 @@
+#[cfg(target_os = "windows")]
+#[link(name = "Advapi32")]
+unsafe extern "system" {}
+
 use std::{
     collections::HashSet,
     fs::File,
