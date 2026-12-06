@@ -1352,7 +1352,12 @@ impl MyCadApp {
         };
         let Some(output_directory) = rfd::FileDialog::new().pick_folder() else { return; };
         let revision_suffix = revision.chars().filter(|ch| ch.is_ascii_hexdigit()).take(16).collect::<String>();
-        let artifact_id = format!("{}-{}", record.id.0, revision_suffix);
+        let mut weld_id_hash = 0xcbf29ce484222325_u64;
+        for byte in record.id.0.bytes() {
+            weld_id_hash ^= byte as u64;
+            weld_id_hash = weld_id_hash.wrapping_mul(0x100000001b3);
+        }
+        let artifact_id = format!("weld-{weld_id_hash:016x}-{revision_suffix}");
         let Some(member_b) = record.member_b.as_ref() else {
             self.status = "实体生成中止：焊缝没有第二母材".into();
             self.log(self.status.clone());
