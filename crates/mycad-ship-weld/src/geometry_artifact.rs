@@ -440,6 +440,12 @@ mod tests {
         manifest.brep_file = "../outside.brep".into();
         assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidBrepFileName));
         manifest = valid_manifest();
+        manifest.brep_file = r"..\\outside.brep".into();
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidBrepFileName));
+        manifest = valid_manifest();
+        manifest.brep_file = "different-artifact.brep".into();
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidBrepFileName));
+        manifest = valid_manifest();
         manifest.parent_overlap_fraction = 0.5;
         assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidMetadata));
     }
