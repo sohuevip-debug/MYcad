@@ -1405,19 +1405,24 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
-        let mut added = 0usize;
+        let weld_id = loaded.manifest.weld_id.clone();
+        // Tessellate every fragment before mutating the live model/viewport state.
+        let mut prepared = Vec::with_capacity(loaded.trimmed_fragments.len());
         for (fragment_index, solid) in loaded.trimmed_fragments.into_iter().enumerate() {
-            let mesh = match Solid::mesh(
+            match Solid::mesh(
                 std::iter::once(&solid),
                 cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true },
             ) {
-                Ok(mesh) => mesh,
+                Ok(mesh) => prepared.push((fragment_index, solid, mesh)),
                 Err(error) => {
-                    self.status = format!("恢复的焊缝碎片网格生成失败：{error:?}；已加入 {added} 个碎片");
+                    self.status = format!("恢复的焊缝碎片网格生成失败：{error:?}；视口未作任何修改");
                     self.log(self.status.clone());
                     return;
                 }
-            };
+            }
+        }
+        let mut added = 0usize;
+        for (fragment_index, solid, mesh) in prepared {
             while self.face_details_by_model.len() < self.models.len() {
                 self.face_details_by_model.push(std::collections::HashMap::new());
             }
@@ -1436,9 +1441,9 @@ impl MyCadApp {
             self.dirty_models.push(true);
             self.gpu_dirty_models.push(true);
             self.models.push(ModelItem {
-                hierarchy: vec!["Weld Beads".into(), format!("{} · fragment {}", loaded.manifest.weld_id, fragment_index + 1)],
+                hierarchy: vec!["Weld Beads".into(), format!("{weld_id} · fragment {}", fragment_index + 1)],
                 hierarchy_keys: vec!["mycad-weld-artifact".into(), artifact_id.clone(), format!("fragment-{fragment_index}")],
-                name: format!("{} · 焊缝碎片 {}", loaded.manifest.weld_id, fragment_index + 1),
+                name: format!("{weld_id} · 焊缝碎片 {}", fragment_index + 1),
                 solid: Some(solid),
                 visible: true,
                 bounds,
@@ -1451,7 +1456,7 @@ impl MyCadApp {
         self.model_tree_cache = None;
         self.geometry_dirty = true;
         self.render_dirty = true;
-        self.status = format!("已恢复焊缝 {}：加入视口 {} 个修剪后 B-Rep 碎片（名义未修剪实体不显示）", loaded.manifest.weld_id, added);
+        self.status = format!("已恢复焊缝 {weld_id}：加入视口 {added} 个修剪后 B-Rep 碎片（名义未修剪实体不显示）");
         self.log(self.status.clone());
     }
 
