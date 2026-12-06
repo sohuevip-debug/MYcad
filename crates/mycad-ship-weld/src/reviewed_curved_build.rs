@@ -21,6 +21,10 @@ pub struct ReviewedCurvedWeldGeometry {
     pub nominal_volume_mm3: f64,
     pub trimmed_volume_mm3: f64,
     pub parent_overlap_fraction: f64,
+    /// Persistable audit fields identifying the explicitly selected hypothesis.
+    pub selected_side: WeldSide,
+    pub frame_sign_a: i8,
+    pub frame_sign_b: i8,
 }
 
 /// Build a curved bead only after acceptance and explicit side confirmation.
@@ -66,6 +70,9 @@ pub fn build_reviewed_curved_fillet(
         || resolved_member_a == resolved_member_b
     {
         return Err(ReviewedCurvedBuildError::ParentMemberMismatch);
+    }
+    if !matches!(plan.sign_a, -1 | 1) || !matches!(plan.sign_b, -1 | 1) {
+        return Err(ReviewedCurvedBuildError::InvalidFrameSigns);
     }
     if !path_tolerance_mm.is_finite() || path_tolerance_mm < 0.0
         || plan.sections.len() < 2
@@ -123,6 +130,9 @@ pub fn build_reviewed_curved_fillet(
     Ok(ReviewedCurvedWeldGeometry {
         nominal_bead, trimmed_fragments, nominal_volume_mm3,
         trimmed_volume_mm3, parent_overlap_fraction,
+        selected_side: record.side.clone(),
+        frame_sign_a: plan.sign_a,
+        frame_sign_b: plan.sign_b,
     })
 }
 
