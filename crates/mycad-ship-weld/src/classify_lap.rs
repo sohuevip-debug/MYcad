@@ -2,6 +2,7 @@
 
 use crate::classify::{ClassifiedJointCandidate, EvidenceStrength};
 use crate::detect_edge_face::EdgeFaceReport;
+use crate::detect_occt::SolidContactReport;
 use crate::{JointType, MemberKind, MemberRef, ReviewStatus, WeldPath};
 
 /// Classify near-parallel edge/face paths as lap-joint candidates only when both
@@ -10,6 +11,7 @@ pub fn classify_lap_candidates(
     member_a: &MemberRef,
     member_b: &MemberRef,
     report: &EdgeFaceReport,
+    face_contacts: &SolidContactReport,
     max_parallel_deviation_deg: f64,
 ) -> Vec<ClassifiedJointCandidate> {
     if !max_parallel_deviation_deg.is_finite()
@@ -21,6 +23,21 @@ pub fn classify_lap_candidates(
     let both_plates = matches!(&member_a.kind, MemberKind::Plate)
         && matches!(&member_b.kind, MemberKind::Plate);
     report.paths.iter().filter_map(|path| {
+        // Require genuine trimmed-face overlap evidence, not merely an edge
+        // touching an infinite/nearby plane. Face IDs are mapped by direction.
+        let overlap_confirmed = face_contacts.planar_face_contacts.iter().any(|contact| {
+            let (source_id, target_id) = if path.source_is_solid_a {
+                (contact.face_a_topology_id, contact.face_b_topology_id)
+            } else {
+                (contact.face_b_topology_id, contact.face_a_topology_id)
+            };
+            source_id == path.source_face_topology_id
+                && target_id == path.target_face_topology_id
+                && contact.matched_samples >= 2
+                && contact.contact_span_mm >= 5.0
+                && contact.mean_separation_mm <= report.tolerance_mm
+        });
+        if !overlap_confirmed { return None; }
         if path.path_points_mm.len() < 2
             || path.path_points_mm.iter().flatten().any(|v| !v.is_finite())
             || !path.path_length_mm.is_finite() || path.path_length_mm <= 0.0
@@ -54,7 +71,7 @@ pub fn classify_lap_candidates(
             format!("near-parallel plate boundary-to-face seam; length {:.2} mm", path.path_length_mm),
             format!("mean separation {:.4} mm", path.mean_separation_mm),
             format!("parallel deviation {:.2} degrees", path.dihedral_angle_deg),
-            "overlap boundary is a weld-location hypothesis; verify overlap width and accessible weld side".into(),
+            "trimmed planar-face overlap is confirmed; verify overlap width and accessible weld side".into(),
             "candidate remains NeedsReview; this is not production acceptance".into(),
         ];
         if !both_plates {
@@ -92,6 +109,7 @@ mod tests {
     use super::*;
     use crate::{MemberId, MemberKind};
     use crate::detect_edge_face::EdgeFacePathEvidence;
+    use crate::detect_occt::{FaceContactEvidence, SolidContactReport};
 
     fn member(id: &str, kind: MemberKind) -> MemberRef {
         MemberRef {
@@ -115,16 +133,34 @@ mod tests {
         }
     }
 
+    fn contacts() -> SolidContactReport {
+        SolidContactReport {
+            planar_face_contacts: vec![FaceContactEvidence {
+                face_a_topology_id: 1, face_b_topology_id: 2,
+                matched_samples: 12, contact_span_mm: 100.0,
+                mean_separation_mm: 0.05, mean_parallel_dot: 1.0,
+            }],
+            ..SolidContactReport::default()
+        }
+    }
+
     #[test]
     fn parallel_plate_boundary_supports_review_only_lap_hypothesis() {
         let result = classify_lap_candidates(
             &member("a", MemberKind::Plate), &member("b", MemberKind::Plate),
-            &report(1.0), 10.0,
+            &report(1.0), &contacts(), 10.0,
         );
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].joint_type, JointType::Lap);
         assert_eq!(result[0].review_status, ReviewStatus::NeedsReview);
         assert_eq!(result[0].evidence_strength, EvidenceStrength::Strong);
+    }
+
+    #[test]
+    fn edge_near_a_plane_without_trimmed_face_overlap_is_not_lap() {
+        let a = member("a", MemberKind::Plate);
+        let b = member("b", MemberKind::Plate);
+        assert!(classify_lap_candidates(&a, &b, &report(1.0), &SolidContactReport::default(), 10.0).is_empty());
     }
 
     #[test]
@@ -141,9 +177,9 @@ mod tests {
     fn rejects_perpendicular_or_out_of_tolerance_paths() {
         let a = member("a", MemberKind::Plate);
         let b = member("b", MemberKind::Plate);
-        assert!(classify_lap_candidates(&a, &b, &report(89.0), 10.0).is_empty());
+        assert!(classify_lap_candidates(&a, &b, &report(89.0), &contacts(), 10.0).is_empty());
         let mut r = report(1.0);
         r.paths[0].mean_separation_mm = 0.6;
-        assert!(classify_lap_candidates(&a, &b, &r, 10.0).is_empty());
+        assert!(classify_lap_candidates(&a, &b, &r, &contacts(), 10.0).is_empty());
     }
 }
