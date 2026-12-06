@@ -95,15 +95,16 @@ jobs:
             gh release download $tag --repo ${{ github.repository }} --pattern $asset --dir $cacheDir
             if ($LASTEXITCODE -ne 0) { throw "Failed to download the persistent OCCT cache." }
             Expand-Archive -LiteralPath (Join-Path $cacheDir $asset) -DestinationPath $env:OCCT_ROOT -Force
-            $rootEntries = Get-ChildItem -LiteralPath $env:OCCT_ROOT
-            $allFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -Recurse -File
-            $hasOcctMarker = $rootEntries | Where-Object { $_.Name -like "OCCT-*" }
-            $hasLicense = $allFiles | Where-Object { $_.Name -like "*LICENSE*" }
-            $hasException = $allFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
-            if (!(Test-Path (Join-Path $env:OCCT_ROOT "include/opencascade")) -or
-                !(Test-Path (Join-Path $env:OCCT_ROOT "lib")) -or
-                !$hasOcctMarker -or !$hasLicense -or !$hasException) {
-              throw "The restored OCCT cache is incomplete or incompatible with cadrum."
+            $rootEntries = @(Get-ChildItem -LiteralPath $env:OCCT_ROOT -Force)
+            $docDir = Join-Path $env:OCCT_ROOT "share/doc/opencascade"
+            $docEntries = if (Test-Path $docDir) { @(Get-ChildItem -LiteralPath $docDir -Force) } else { @() }
+            $includeDir = @("include/opencascade", "inc", "include") | ForEach-Object { Join-Path $env:OCCT_ROOT $_ } | Where-Object { Test-Path $_ -PathType Container } | Select-Object -First 1
+            $libDir = @("lib", "win64/gcc/lib", "win64/clang/lib", "win64/vc14/lib") | ForEach-Object { Join-Path $env:OCCT_ROOT $_ } | Where-Object { Test-Path $_ -PathType Container } | Select-Object -First 1
+            $hasOcctMarker = $rootEntries | Where-Object { $_.Name.Contains("OCCT-") }
+            $hasLicense = @($rootEntries + $docEntries) | Where-Object { $_.Name.Contains("LICENSE") }
+            $hasException = @($rootEntries + $docEntries) | Where-Object { $_.Name.Contains("EXCEPTION") }
+            if (!$includeDir -or !$libDir -or !$hasOcctMarker -or !$hasLicense -or !$hasException) {
+              throw "Restored OCCT cache does not satisfy cadrum find_occt_whitelist (include/lib/OCCT-/LICENSE/EXCEPTION)."
             }
             Write-Host "Restored the prebuilt OCCT install from GitHub Release."
           } else {
@@ -125,19 +126,18 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = "mycad-occt-8.0.1-rev5-windows-msvc-md"
           $asset = "mycad-occt-install.zip"
-          $required = @(
-            (Join-Path $env:OCCT_ROOT "include/opencascade"),
-            (Join-Path $env:OCCT_ROOT "lib")
-          )
-          $rootEntries = Get-ChildItem -LiteralPath $env:OCCT_ROOT -ErrorAction SilentlyContinue
-          $allFiles = Get-ChildItem -LiteralPath $env:OCCT_ROOT -Recurse -File -ErrorAction SilentlyContinue
-          $hasOcctMarker = $rootEntries | Where-Object { $_.Name -like "OCCT-*" }
-          $hasLicense = $allFiles | Where-Object { $_.Name -like "*LICENSE*" }
-          $hasException = $allFiles | Where-Object { $_.Name -like "*EXCEPTION*" }
-          if (($required | Where-Object { !(Test-Path $_) }) -or !$hasOcctMarker -or !$hasLicense -or !$hasException) {
-            Write-Host "OCCT install is incomplete; skipping cache publication."
-            exit 0
+          $rootEntries = @(Get-ChildItem -LiteralPath $env:OCCT_ROOT -Force -ErrorAction Stop)
+          $docDir = Join-Path $env:OCCT_ROOT "share/doc/opencascade"
+          $docEntries = if (Test-Path $docDir) { @(Get-ChildItem -LiteralPath $docDir -Force) } else { @() }
+          $includeDir = @("include/opencascade", "inc", "include") | ForEach-Object { Join-Path $env:OCCT_ROOT $_ } | Where-Object { Test-Path $_ -PathType Container } | Select-Object -First 1
+          $libDir = @("lib", "win64/gcc/lib", "win64/clang/lib", "win64/vc14/lib") | ForEach-Object { Join-Path $env:OCCT_ROOT $_ } | Where-Object { Test-Path $_ -PathType Container } | Select-Object -First 1
+          $hasOcctMarker = $rootEntries | Where-Object { $_.Name.Contains("OCCT-") }
+          $hasLicense = @($rootEntries + $docEntries) | Where-Object { $_.Name.Contains("LICENSE") }
+          $hasException = @($rootEntries + $docEntries) | Where-Object { $_.Name.Contains("EXCEPTION") }
+          if (!$includeDir -or !$libDir -or !$hasOcctMarker -or !$hasLicense -or !$hasException) {
+            throw "Built OCCT install does not satisfy cadrum find_occt_whitelist; refusing to publish an unusable cache."
           }
+          Write-Host "Validated cadrum OCCT layout: include=$includeDir; lib=$libDir"
           $releaseExists = $false
           try {
             $headers = @{
