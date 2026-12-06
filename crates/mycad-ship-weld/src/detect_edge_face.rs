@@ -89,7 +89,9 @@ fn collect_direction(
         for edge in source_face.iter_edge() {
             report.edges_examined += 1;
             let mut samples = edge.approximation_segments(tessellation);
-            if samples.is_empty() { samples = vec![edge.start_point(), edge.end_point()]; }
+            // A one-point approximation is unusable as a path too; preserve
+            // the exact B-Rep endpoints just as the edge-edge detector does.
+            if samples.len() < 2 { samples = vec![edge.start_point(), edge.end_point()]; }
             samples.retain(|point| point.is_finite());
             samples = evenly_sample(samples, config.max_samples_per_edge);
             if samples.len() < 2 { continue; }
