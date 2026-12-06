@@ -1,6 +1,6 @@
 //! Chainage-based intermittent weld planning with explicit terminal-segment policy.
 use cadrum::Solid;
-use crate::{build_fillet_weld_solid, build_reviewed_curved_fillet, trim_weld_bead_against_members, CurvedWeldSweepPlan, FilletFrame, JointType, MemberId, ReviewStatus, ReviewedCurvedBuildError, ReviewedCurvedWeldGeometry, Solid as _UnusedSolid, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
+use crate::{build_fillet_weld_solid, build_reviewed_curved_fillet, trim_weld_bead_against_members, CurvedWeldSweepPlan, FilletFrame, JointType, MemberId, ReviewStatus, ReviewedCurvedBuildError, ReviewedCurvedWeldGeometry, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntermittentEndPolicy {
