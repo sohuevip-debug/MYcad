@@ -64,6 +64,7 @@ pub fn find_edge_face_paths(solid_a: &Solid, solid_b: &Solid, config: EdgeFaceCo
     // one geometric path per edge/target face/direction, independent of face order.
     let mut seen = std::collections::BTreeSet::new();
     report.paths.retain(|path| seen.insert(path_signature(path)));
+    merge_adjacent_seam_paths(&mut report.paths, config.tolerance_mm);
     report.paths.sort_by(|a, b| a.source_is_solid_a.cmp(&b.source_is_solid_a)
         .then_with(|| a.source_edge_topology_id.cmp(&b.source_edge_topology_id))
         .then_with(|| a.target_face_topology_id.cmp(&b.target_face_topology_id))
@@ -128,6 +129,68 @@ fn collect_direction(
     }
 }
 
+fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm: f64) {
+    if paths.len() < 2 || !tolerance_mm.is_finite() || tolerance_mm <= 0.0 { return; }
+    let endpoint_tolerance = (tolerance_mm * 2.0).max(0.05);
+    let min_direction_dot = 5.0_f64.to_radians().cos();
+    loop {
+        let mut merged = false;
+        'search: for i in 0..paths.len() {
+            for j in (i + 1)..paths.len() {
+                let a_meta = &paths[i];
+                let b_meta = &paths[j];
+                if a_meta.source_is_solid_a != b_meta.source_is_solid_a
+                    || a_meta.target_face_topology_id != b_meta.target_face_topology_id
+                    || (a_meta.dihedral_angle_deg - b_meta.dihedral_angle_deg).abs() > 3.0
+                    || (a_meta.mean_separation_mm - b_meta.mean_separation_mm).abs() > tolerance_mm * 0.5
+                    || a_meta.path_points_mm.len() < 2 || b_meta.path_points_mm.len() < 2
+                { continue; }
+                let mut a = a_meta.path_points_mm.clone();
+                let mut b = b_meta.path_points_mm.clone();
+                let joins = [
+                    (point(*a.last().unwrap()).distance(point(b[0])), false, false),
+                    (point(*a.last().unwrap()).distance(point(*b.last().unwrap())), false, true),
+                    (point(a[0]).distance(point(b[0])), true, false),
+                    (point(a[0]).distance(point(*b.last().unwrap())), true, true),
+                ];
+                let Some((_, reverse_a, reverse_b)) = joins.into_iter()
+                    .filter(|(d, _, _)| *d <= endpoint_tolerance)
+                    .min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+                if reverse_a { a.reverse(); }
+                if reverse_b { b.reverse(); }
+                let da = point(*a.last().unwrap()) - point(a[a.len() - 2]);
+                let db = point(b[1]) - point(b[0]);
+                let denom = da.length() * db.length();
+                if !denom.is_finite() || denom <= 1.0e-18 { continue; }
+                if da.dot(db) / denom < min_direction_dot { continue; }
+                a.extend(b.into_iter().skip(1));
+                let length = polyline_length(&a);
+                if !length.is_finite() || length <= 0.0 { continue; }
+                let left = paths[i].matched_samples.max(1) as f64;
+                let right = paths[j].matched_samples.max(1) as f64;
+                let total = left + right;
+                paths[i].mean_separation_mm =
+                    (paths[i].mean_separation_mm * left + paths[j].mean_separation_mm * right) / total;
+                paths[i].dihedral_angle_deg =
+                    (paths[i].dihedral_angle_deg * left + paths[j].dihedral_angle_deg * right) / total;
+                paths[i].matched_samples += paths[j].matched_samples;
+                paths[i].path_points_mm = a;
+                paths[i].path_length_mm = length;
+                paths.remove(j);
+                merged = true;
+                break 'search;
+            }
+        }
+        if !merged { break; }
+    }
+}
+
+fn point(p: [f64; 3]) -> DVec3 { DVec3::new(p[0], p[1], p[2]) }
+
+fn polyline_length(points: &[[f64; 3]]) -> f64 {
+    points.windows(2).map(|pair| point(pair[0]).distance(point(pair[1]))).sum()
+}
+
 fn path_signature(path: &EdgeFacePathEvidence) -> (bool, u64, u64, Vec<[i64;  3]>) {
     let mut points: Vec<[i64; 3]> = path.path_points_mm.iter().map(|p| [
         (p[0] * 1000.0).round() as i64,
@@ -178,6 +241,46 @@ fn polyline_length(points: &[DVec3]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merges_collinear_adjacent_topological_edges_into_one_seam() {
+        let make = |edge_id, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
+            source_face_topology_id: 1, target_face_topology_id: 2,
+            source_edge_topology_id: edge_id, source_is_solid_a: true,
+            path_length_mm: polyline_length(&points), matched_samples: 5,
+            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
+        };
+        let mut paths = vec![
+            make(10, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
+            make(11, vec![[10.02,0.0,0.0],[20.0,0.0,0.0]]),
+        ];
+        merge_adjacent_seam_paths(&mut paths, 0.5);
+        assert_eq!(paths.len(), 1);
+        assert!((paths[0].path_length_mm - 20.0).abs() < 0.1);
+        assert_eq!(paths[0].matched_samples, 10);
+    }
+
+    #[test]
+    fn keeps_corner_and_opposite_direction_seams_separate() {
+        let make = |edge_id, source_a, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
+            source_face_topology_id: 1, target_face_topology_id: 2,
+            source_edge_topology_id: edge_id, source_is_solid_a: source_a,
+            path_length_mm: polyline_length(&points), matched_samples: 5,
+            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
+        };
+        let mut corner = vec![
+            make(10, true, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
+            make(11, true, vec![[10.0,0.0,0.0],[10.0,10.0,0.0]]),
+        ];
+        merge_adjacent_seam_paths(&mut corner, 0.5);
+        assert_eq!(corner.len(), 2);
+        let mut directions = vec![
+            make(12, true, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
+            make(13, false, vec![[10.0,0.0,0.0],[20.0,0.0,0.0]]),
+        ];
+        merge_adjacent_seam_paths(&mut directions, 0.5);
+        assert_eq!(directions.len(), 2);
+    }
 
     #[test]
     fn dihedral_angle_is_orientation_independent() {
