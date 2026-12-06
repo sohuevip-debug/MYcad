@@ -19,6 +19,7 @@ pub enum TransportFrameError {
     InvalidSamplingConfig,
     FaceNormalUnavailable,
     EdgeSamplingFailed,
+    TooManySamples,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,7 +179,7 @@ pub struct BrepEdgeSamplingConfig {
     pub deflection_linear_mm: f64,
     /// Angular tessellation deflection in radians.
     pub deflection_angular_rad: f64,
-    /// Hard cap on retained centreline samples (endpoints are preserved).
+    /// Hard cap on accepted centreline samples; exceeding it is rejected rather than decimated.
     pub max_samples: usize,
 }
 
@@ -241,8 +242,11 @@ fn normalize_edge_samples(
     }
     if points.len() < 2 { return Err(TransportFrameError::EdgeSamplingFailed); }
     if points.len() > maximum {
-        let last = points.len() - 1;
-        points = (0..maximum).map(|i| points[i * last / (maximum - 1)]).collect();
+        // Uniform decimation can erase a short high-curvature turn or a cusp,
+        // making the transported section frame appear smoother than the
+        // source B-Rep. Fail closed; callers may explicitly raise the cap or
+        // request a tighter OCCT approximation.
+        return Err(TransportFrameError::TooManySamples);
     }
     if length(sub(points[0], *points.last().expect("two samples checked"))) <= 1.0e-9 {
         return Err(TransportFrameError::ClosedPathRequiresHolonomyPolicy);
