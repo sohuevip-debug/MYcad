@@ -7,6 +7,7 @@
 pub mod detection;
 pub mod role_inference;
 pub mod detect_occt;
+pub mod thickness;
 pub mod detect_edge_face;
 pub mod classify;
 pub mod candidate_records;
@@ -24,6 +25,7 @@ pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2
 pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
 pub use detection::{detect_candidates, members_from_imported_models, DetectionError, DetectionOptions, JointCandidate, SpatialRelation};
 pub use classify::{classify_edge_face_candidates, ClassifiedJointCandidate, EvidenceStrength};
+pub use thickness::{infer_plate_thickness, ThicknessConfig, ThicknessPairEvidence, ThicknessReport, ThicknessStatus};
 pub use candidate_records::{records_from_classified_candidates, CandidateConversionError};
 
 use std::fmt;
