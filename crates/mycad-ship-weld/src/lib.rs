@@ -40,7 +40,7 @@ pub use mitre::{plan_weld_mitre, MitreBisector, MitrePlanError, MitrePointSide, 
 pub mod occt_weld;
 pub mod reviewed_build;
 pub mod geometry_artifact;
-pub use geometry_artifact::{build_and_persist_reviewed_straight_fillet, load_weld_geometry_artifact, load_weld_geometry_artifact_for_model, manifest_from_reviewed_straight_fillet, save_weld_geometry_artifact, LoadedWeldGeometryArtifact, PersistedReviewedWeldGeometry, ReviewedGeometryPersistenceError, WeldGeometryArtifactError, WeldGeometryArtifactManifest, WeldGeometryRestoreError, WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION};
+pub use geometry_artifact::{build_and_persist_reviewed_straight_fillet, load_weld_geometry_artifact, load_weld_geometry_artifact_for_model, validate_loaded_weld_geometry_artifact_for_model, manifest_from_reviewed_straight_fillet, save_weld_geometry_artifact, LoadedWeldGeometryArtifact, PersistedReviewedWeldGeometry, ReviewedGeometryPersistenceError, WeldGeometryArtifactError, WeldGeometryArtifactManifest, WeldGeometryRestoreError, WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION};
 pub mod reviewed_curved_build;
 pub use reviewed_curved_build::{build_reviewed_curved_fillet, ReviewedCurvedBuildError, ReviewedCurvedWeldGeometry};
 pub use reviewed_build::{build_reviewed_straight_fillet, ReviewedBuildError, ReviewedWeldGeometry};
