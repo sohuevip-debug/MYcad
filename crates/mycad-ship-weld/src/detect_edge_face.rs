@@ -101,10 +101,36 @@ fn collect_direction(
                 let mut runs: Vec<Vec<(DVec3, f64, f64)>> = Vec::new();
                 for point in &samples {
                     let matched = safe_project(target_face, *point).and_then(|(projected, target_normal)| {
-                        let separation = projected.distance(*point);
+                        let separation_vector = *point - projected;
+                        let separation = separation_vector.length();
+                        let target_normal_length = target_normal.length();
+                        if !separation.is_finite() || !target_normal_length.is_finite()
+                            || target_normal_length <= 1.0e-12
+                            || separation > config.tolerance_mm
+                        {
+                            return None;
+                        }
+                        // Face::project is trim-aware: when the orthogonal hit falls
+                        // outside the bounded face (including a hole), OCCT returns
+                        // the closest point on its boundary. Reject a boundary clamp
+                        // whose residual has a material in-plane component. This
+                        // prevents a nearby but non-overlapping edge from being
+                        // mistaken for a seam merely because the infinite support
+                        // plane is close.
+                        let unit_target_normal = target_normal / target_normal_length;
+                        let normal_offset = separation_vector.dot(unit_target_normal);
+                        let tangential_residual =
+                            (separation_vector - unit_target_normal * normal_offset).length();
+                        let trim_domain_tolerance = (config.tolerance_mm * 0.1).max(1.0e-5);
+                        if !tangential_residual.is_finite()
+                            || tangential_residual > trim_domain_tolerance
+                        {
+                            return None;
+                        }
                         let angle = dihedral_angle_deg(source_normal, target_normal)?;
-                        if separation.is_finite() && separation <= config.tolerance_mm
-                            && angle >= config.min_dihedral_angle_deg && angle <= config.max_dihedral_angle_deg {
+                        if angle >= config.min_dihedral_angle_deg
+                            && angle <= config.max_dihedral_angle_deg
+                        {
                             Some(((*point + projected) * 0.5, separation, angle))
                         } else { None }
                     });
@@ -143,7 +169,11 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
             for j in (i + 1)..paths.len() {
                 let a_meta = &paths[i];
                 let b_meta = &paths[j];
+                // Only join fragments known to belong to the same bounded
+                // source and target faces. Coincident endpoints alone are not
+                // enough: separate joints can meet at a corner or crossing.
                 if a_meta.source_is_solid_a != b_meta.source_is_solid_a
+                    || a_meta.source_face_topology_id != b_meta.source_face_topology_id
                     || a_meta.target_face_topology_id != b_meta.target_face_topology_id
                     || (a_meta.dihedral_angle_deg - b_meta.dihedral_angle_deg).abs() > 3.0
                     || (a_meta.mean_separation_mm - b_meta.mean_separation_mm).abs() > tolerance_mm * 0.5
@@ -310,6 +340,22 @@ mod tests {
         ];
         merge_adjacent_seam_paths(&mut directions, 0.5);
         assert_eq!(directions.len(), 2);
+    }
+
+    #[test]
+    fn does_not_merge_paths_from_distinct_source_faces() {
+        let make = |edge_id, source_face_id, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
+            source_face_topology_id: source_face_id, target_face_topology_id: 2,
+            source_edge_topology_id: edge_id, source_is_solid_a: true,
+            path_length_mm: polyline_length_array(&points), matched_samples: 5,
+            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
+        };
+        let mut paths = vec![
+            make(30, 1, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
+            make(31, 3, vec![[10.0,0.0,0.0],[20.0,0.0,0.0]]),
+        ];
+        merge_adjacent_seam_paths(&mut paths, 0.5);
+        assert_eq!(paths.len(), 2);
     }
 
     #[test]
