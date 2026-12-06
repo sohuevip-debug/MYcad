@@ -125,3 +125,70 @@ pub fn build_reviewed_curved_fillet(
         trimmed_volume_mm3, parent_overlap_fraction,
     })
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CurvedSweepEndTreatment, CurvedSweepPlanStatus, DetectionMethod, WeldId, WeldPath,
+    };
+
+    fn record() -> WeldRecord {
+        WeldRecord {
+            id: WeldId("curved-review-test".into()),
+            weld_number: "CW-001".into(),
+            member_a: MemberId("A".into()),
+            member_b: Some(MemberId("B".into())),
+            joint_type: JointType::Fillet,
+            path: WeldPath { points_mm: vec![[0.0,0.0,0.0],[10.0,0.0,0.0]], closed: false },
+            size: WeldSize::FilletLeg { leg_mm: 3.0 },
+            side: WeldSide::Arrow,
+            continuity: WeldContinuity::Continuous,
+            confidence: 0.9,
+            detection_method: DetectionMethod::Manual,
+            review_status: ReviewStatus::NeedsReview,
+            process: None, position: None, quality_level: None, wps_id: None,
+        }
+    }
+
+    fn empty_plan() -> CurvedWeldSweepPlan {
+        CurvedWeldSweepPlan {
+            sign_a: 1, sign_b: 1, total_length_mm: 10.0, sections: Vec::new(),
+            status: CurvedSweepPlanStatus::ReadyForOcctPipeShell,
+            solid_generated: false,
+            end_treatment: CurvedSweepEndTreatment::SquarePlanarCaps,
+        }
+    }
+
+    #[test]
+    fn curved_builder_refuses_unreviewed_record_before_geometry_work() {
+        let r = record();
+        let p = empty_plan();
+        let parent = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        assert_eq!(
+            build_reviewed_curved_fillet(
+                &r, &p, &WeldSide::Arrow,
+                &MemberId("A".into()), &MemberId("B".into()),
+                &parent, &parent, 0.1, 1.0e-8,
+            ).err(),
+            Some(ReviewedCurvedBuildError::ReviewNotAccepted)
+        );
+    }
+
+    #[test]
+    fn curved_builder_requires_explicit_side_confirmation() {
+        let mut r = record();
+        r.review_status = ReviewStatus::Accepted;
+        let p = empty_plan();
+        let parent = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        assert_eq!(
+            build_reviewed_curved_fillet(
+                &r, &p, &WeldSide::Other,
+                &MemberId("A".into()), &MemberId("B".into()),
+                &parent, &parent, 0.1, 1.0e-8,
+            ).err(),
+            Some(ReviewedCurvedBuildError::SideConfirmationMismatch)
+        );
+    }
+}
