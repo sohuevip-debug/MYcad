@@ -62,15 +62,25 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
         .iter().any(|value| value.trim().is_empty()) {
         return Err(WeldGeometryArtifactError::EmptyIdentity);
     }
+    let axis_a = cadrum::DVec3::from_array(manifest.frame_leg_a_direction);
+    let axis_b = cadrum::DVec3::from_array(manifest.frame_leg_b_direction);
+    let overlap_fraction = if manifest.nominal_volume_mm3 > 0.0 {
+        (manifest.nominal_volume_mm3 - manifest.retained_volume_mm3)
+            / manifest.nominal_volume_mm3
+    } else { f64::NAN };
     if manifest.nominal_solid_count != 1 || manifest.trimmed_fragment_count == 0
-        || !manifest.frame_leg_a_direction.iter().all(|v| v.is_finite())
-        || !manifest.frame_leg_b_direction.iter().all(|v| v.is_finite())
+        || !axis_a.is_finite() || !axis_b.is_finite()
+        || (axis_a.length() - 1.0).abs() > 1.0e-4
+        || (axis_b.length() - 1.0).abs() > 1.0e-4
+        || axis_a.dot(axis_b).abs() > 1.0e-4
+        || !matches!(manifest.confirmed_side.as_str(), "Arrow" | "Other")
         || !manifest.weld_leg_mm.is_finite() || manifest.weld_leg_mm <= 0.0
         || !manifest.nominal_volume_mm3.is_finite() || manifest.nominal_volume_mm3 <= 0.0
         || !manifest.retained_volume_mm3.is_finite() || manifest.retained_volume_mm3 <= 0.0
         || manifest.retained_volume_mm3 >= manifest.nominal_volume_mm3
         || !manifest.parent_overlap_fraction.is_finite()
-        || !(0.0..1.0).contains(&manifest.parent_overlap_fraction) {
+        || !(0.0..1.0).contains(&manifest.parent_overlap_fraction)
+        || (manifest.parent_overlap_fraction - overlap_fraction).abs() > 1.0e-5 {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
     }
     let name = Path::new(&manifest.brep_file);
@@ -161,4 +171,52 @@ pub fn load_weld_geometry_artifact(
         return Err(WeldGeometryArtifactError::InvalidGeometry);
     }
     Ok(LoadedWeldGeometryArtifact { manifest, nominal_bead, trimmed_fragments })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_manifest() -> WeldGeometryArtifactManifest {
+        WeldGeometryArtifactManifest {
+            schema_version: WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION,
+            artifact_id: "artifact-001".into(),
+            weld_id: "weld-001".into(),
+            model_revision: "sha256:model-revision".into(),
+            member_a_id: "member-a".into(),
+            member_b_id: "member-b".into(),
+            confirmed_side: "Arrow".into(),
+            frame_leg_a_direction: [0.0, 1.0, 0.0],
+            frame_leg_b_direction: [0.0, 0.0, 1.0],
+            weld_leg_mm: 4.0,
+            nominal_volume_mm3: 100.0,
+            retained_volume_mm3: 75.0,
+            parent_overlap_fraction: 0.25,
+            nominal_solid_count: 1,
+            trimmed_fragment_count: 1,
+            brep_file: "artifact-001.brep".into(),
+        }
+    }
+
+    #[test]
+    fn manifest_requires_explicit_side_and_orthogonal_frame() {
+        let mut manifest = valid_manifest();
+        assert_eq!(validate_manifest(&manifest), Ok(()));
+        manifest.confirmed_side = "NotSpecified".into();
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidMetadata));
+        manifest = valid_manifest();
+        manifest.frame_leg_b_direction = [0.0, 1.0, 0.0];
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidMetadata));
+    }
+
+    #[test]
+    fn manifest_rejects_path_traversal_and_volume_drift() {
+        let mut manifest = valid_manifest();
+        manifest.brep_file = "../outside.brep".into();
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidBrepFileName));
+        manifest = valid_manifest();
+        manifest.parent_overlap_fraction = 0.5;
+        assert_eq!(validate_manifest(&manifest), Err(WeldGeometryArtifactError::InvalidMetadata));
+    }
 }
