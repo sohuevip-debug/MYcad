@@ -85,7 +85,7 @@ pub fn classify_edge_face_candidates(
         } else if joint_type == JointType::Tee {
             evidence.push("plate-to-stiffening-member geometry supports a T-joint hypothesis".into());
         }
-        ClassifiedJointCandidate {
+        Some(ClassifiedJointCandidate {
             joint_type,
             review_status: ReviewStatus::NeedsReview,
             path: WeldPath { points_mm: path.path_points_mm.clone(), closed: false },
@@ -99,7 +99,7 @@ pub fn classify_edge_face_candidates(
             source_edge_topology_id: path.source_edge_topology_id,
             evidence_strength,
             evidence,
-        }
+        })
     }).collect()
 }
 
