@@ -187,15 +187,18 @@ pub fn save_weld_geometry_artifact(
     trimmed_fragments: &[Solid],
 ) -> Result<(PathBuf, PathBuf), WeldGeometryArtifactError> {
     validate_manifest(manifest)?;
+    let nominal_volume = nominal_bead.volume();
     if trimmed_fragments.len() != manifest.trimmed_fragment_count
         || !nominal_bead.is_valid()
-        || (nominal_bead.volume() - manifest.nominal_volume_mm3).abs()
+        || !nominal_volume.is_finite() || nominal_volume <= 0.0
+        || (nominal_volume - manifest.nominal_volume_mm3).abs()
             > manifest.nominal_volume_mm3.max(1.0) * 1.0e-6 {
         return Err(WeldGeometryArtifactError::InvalidGeometry);
     }
     let retained_volume: f64 = trimmed_fragments.iter().map(Solid::volume).sum();
     if trimmed_fragments.iter().any(|solid| !solid.is_valid()
         || !solid.volume().is_finite() || solid.volume() <= 0.0)
+        || !retained_volume.is_finite() || retained_volume <= 0.0
         || (retained_volume - manifest.retained_volume_mm3).abs()
             > manifest.retained_volume_mm3.max(1.0) * 1.0e-5 {
         return Err(WeldGeometryArtifactError::InvalidGeometry);
@@ -321,11 +324,16 @@ pub fn load_weld_geometry_artifact(
     }
     let nominal_bead = solids.remove(0);
     let trimmed_fragments = solids;
-    if !nominal_bead.is_valid() || trimmed_fragments.iter().any(|solid| !solid.is_valid()) {
+    let nominal_volume = nominal_bead.volume();
+    if !nominal_bead.is_valid() || !nominal_volume.is_finite() || nominal_volume <= 0.0
+        || trimmed_fragments.iter().any(|solid| {
+            !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 0.0
+        }) {
         return Err(WeldGeometryArtifactError::InvalidGeometry);
     }
     let retained_volume: f64 = trimmed_fragments.iter().map(Solid::volume).sum();
-    if (nominal_bead.volume() - manifest.nominal_volume_mm3).abs()
+    if !retained_volume.is_finite() || retained_volume <= 0.0
+        || (nominal_volume - manifest.nominal_volume_mm3).abs()
             > manifest.nominal_volume_mm3.max(1.0) * 1.0e-6
         || (retained_volume - manifest.retained_volume_mm3).abs()
             > manifest.retained_volume_mm3.max(1.0) * 1.0e-5 {
