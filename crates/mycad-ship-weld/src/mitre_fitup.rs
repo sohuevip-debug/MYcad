@@ -56,7 +56,7 @@ pub struct MitreFitupMeasurement {
     pub maximum_lateral_offset_mm: f64,
     pub normal_gap_spread_mm: f64,
     pub status: MitreFitupStatus,
-    pub reasons: Vec<&'static str>,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -559,7 +559,7 @@ mod tests {
         ];
         let result = measure_mitre_fitup(&samples, MitreFitupConfig::default()).unwrap();
         assert_eq!(result.status, MitreFitupStatus::RequiresReview);
-        assert!(result.reasons.contains(&"lateral_offset_exceeds_limit"));
+        assert!(result.reasons.iter().any(|reason| reason == "lateral_offset_exceeds_limit"));
     }
 
     #[test]
