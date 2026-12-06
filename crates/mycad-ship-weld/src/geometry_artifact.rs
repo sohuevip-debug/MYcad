@@ -143,9 +143,10 @@ pub fn manifest_from_reviewed_straight_fillet(
         WeldSize::FilletLeg { leg_mm } => *leg_mm,
         _ => return Err(WeldGeometryArtifactError::InvalidMetadata),
     };
+    let artifact_id = artifact_id.into();
     let manifest = WeldGeometryArtifactManifest {
         schema_version: WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION,
-        artifact_id: artifact_id.into(),
+        artifact_id: artifact_id.clone(),
         weld_id: record.id.0.clone(),
         model_revision: model_revision.into(),
         member_a_id: record.member_a.0.clone(),
@@ -159,7 +160,7 @@ pub fn manifest_from_reviewed_straight_fillet(
         parent_overlap_fraction: geometry.parent_overlap_fraction,
         nominal_solid_count: 1,
         trimmed_fragment_count: geometry.trimmed_fragments.len(),
-        brep_file: format!("{}.brep", record.id.0),
+        brep_file: format!("{artifact_id}.brep"),
         brep_sha256: String::new(),
     };
     let mut manifest = manifest;
