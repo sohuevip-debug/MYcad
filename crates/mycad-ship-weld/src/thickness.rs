@@ -171,7 +171,7 @@ fn trimmed_projection_coverage(
         let Ok((projected, normal)) = projection else { continue };
         if !projected.is_finite() || unit(normal).is_none() { continue; }
         let actual = projected.distance(*point);
-        let plane_distance = (point - target_surface.origin).dot(target_normal).abs();
+        let plane_distance = (*point - target_surface.origin).dot(target_normal).abs();
         if actual.is_finite()
             && plane_distance.is_finite()
             && (actual - plane_distance).abs() <= config.sample_tolerance_mm
