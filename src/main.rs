@@ -1001,7 +1001,38 @@ impl MyCadApp {
             });
         }
 
-        let members: Vec<MemberRef> = grouped.into_values().collect();
+        let mut members: Vec<MemberRef> = grouped.into_values().collect();
+        // Infer thickness only from a complete single-solid member B-Rep. Fragmented
+        // members are left unresolved rather than combining unrelated face pairs.
+        let mut thickness_notes = Vec::new();
+        for member in &mut members {
+            if !matches!(&member.kind, MemberKind::Plate) { continue; }
+            let matching_solids = self.models.iter().enumerate().filter_map(|(index, model)| {
+                let document = source_document_for_model(model, self.current_file.as_ref());
+                let key = if model.hierarchy_keys.is_empty() {
+                    format!("{document}/unkeyed-primitive:{index}:{}", model.name)
+                } else {
+                    format!("{document}/{}", model.hierarchy_keys.join("/"))
+                };
+                let mut hash = 0xcbf29ce484222325_u64;
+                for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+                (format!("member-{hash:016x}") == member.id.0).then_some(model)
+            }).filter_map(|model| model.solid.as_ref()).collect::<Vec<_>>();
+            if matching_solids.len() == 1 {
+                let (enriched, report) = mycad_ship_weld::enrich_member_from_brep_mm(
+                    member, matching_solids[0], mycad_ship_weld::ThicknessConfig::default(),
+                );
+                if let Some(thickness) = report.thickness.estimate_mm {
+                    thickness_notes.push(format!(
+                        "板材厚度证据：{} · {:.3} mm",
+                        member.display_name, thickness
+                    ));
+                }
+                *member = enriched;
+            }
+        }
+        for note in thickness_notes { self.log(note); }
+
         match detect_candidates(&members, DetectionOptions {
             proximity_tolerance_mm: 1.0,
             minimum_overlap_mm: 0.5,
