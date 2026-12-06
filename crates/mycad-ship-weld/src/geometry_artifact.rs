@@ -111,7 +111,8 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
     if manifest.brep_sha256.len() != 64
         || !manifest.brep_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
-    }\n    let name = Path::new(&manifest.brep_file);
+    }
+    let name = Path::new(&manifest.brep_file);
     if name.components().count() != 1
         || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
         || !manifest.brep_file.ends_with(".brep") {
