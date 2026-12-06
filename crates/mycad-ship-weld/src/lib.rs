@@ -23,6 +23,8 @@ pub mod path;
 pub mod intermittent;
 pub use intermittent::{build_reviewed_curved_intermittent_fillet, build_reviewed_straight_intermittent_fillet, plan_intermittent_weld, plan_reviewed_intermittent_fillet, IntermittentCurvedWeldGeometrySegment, IntermittentEndPolicy, IntermittentPlanError, IntermittentWeldGeometrySegment, IntermittentWeldPlan, IntermittentWeldSegment};
 pub mod iso2553;
+pub mod mitre;
+pub use mitre::{plan_weld_mitre, MitreBisector, MitrePlanError, MitrePointSide, PlaneOrientation, RetainedHalfSpace, WeldMitrePlane, WeldMitreRequest};
 pub mod occt_weld;
 pub mod reviewed_build;
 pub mod reviewed_curved_build;
