@@ -316,6 +316,24 @@ mod tests {
     }
 
     #[test]
+    fn merges_continuous_seam_across_split_target_face_patches() {
+        let make = |edge_id, target_face, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
+            source_face_topology_id: 1, target_face_topology_id: target_face,
+            source_edge_topology_id: edge_id, source_is_solid_a: true,
+            path_length_mm: polyline_length_array(&points), matched_samples: 5,
+            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
+        };
+        let mut paths = vec![
+            make(30, 200, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
+            make(31, 201, vec![[10.02,0.0,0.0],[20.0,0.0,0.0]]),
+        ];
+        merge_adjacent_seam_paths(&mut paths, 0.5);
+        assert_eq!(paths.len(), 1);
+        assert!((paths[0].path_length_mm - 20.0).abs() < 0.1);
+        assert_eq!(paths[0].matched_samples, 10);
+    }
+
+    #[test]
     fn dihedral_angle_is_orientation_independent() {
         assert!((dihedral_angle_deg(DVec3::Z, -DVec3::X).unwrap() - 90.0).abs() < 1.0e-9);
         assert!((dihedral_angle_deg(DVec3::Z, DVec3::Z).unwrap()).abs() < 1.0e-9);
