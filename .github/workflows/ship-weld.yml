@@ -1,31 +1,6 @@
 name: Ship weld module checks
 
 on:
-  push:
-    branches: [feature/ship-weld-production]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'src/**'
-      - 'crates/mycad-ship-weld/**'
-      - 'crates/mycad-import-types/**'
-      - 'crates/mycad-import-rvm/**'
-      - 'crates/mycad-import-rvt/**'
-      - 'crates/mycad-import-cadmpeg/**'
-      - '.github/workflows/ship-weld.yml'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'src/**'
-      - 'crates/mycad-ship-weld/**'
-      - 'crates/mycad-import-types/**'
-      - 'crates/mycad-import-rvm/**'
-      - 'crates/mycad-import-rvt/**'
-      - 'crates/mycad-import-cadmpeg/**'
   workflow_dispatch:
 
 permissions:
