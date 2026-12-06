@@ -337,6 +337,44 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_fragment_labels_do_not_assign_an_arbitrary_member_role() {
+        use cadrum::{DVec3, Mesh};
+        let make = |name: &str, x: f64| mycad_import_types::ImportedModel {
+            hierarchy: vec!["ship.step".into(), "Part_001".into()],
+            hierarchy_keys: vec!["root".into(), "node:7".into()],
+            name: name.into(),
+            bounds: [DVec3::new(x, 0.0, 0.0), DVec3::new(x + 10.0, 10.0, 10.0)],
+            mesh: Mesh { vertices: vec![DVec3::ZERO, DVec3::X, DVec3::Y],
+                normals: vec![DVec3::Z; 3], indices: vec![0, 1, 2], face_ids: vec![0],
+                colormap: std::collections::HashMap::new(), edges: Vec::new() },
+            brep: None, brep_error: None,
+        };
+        let models = vec![make("Plate", 0.0), make("Stiffener", 10.0)];
+        let members = members_from_imported_models(&models);
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].kind, MemberKind::Other("Unclassified".into()));
+    }
+
+    #[test]
+    fn explicit_fragment_role_survives_generic_fragments_of_same_node() {
+        use cadrum::{DVec3, Mesh};
+        let make = |name: &str, x: f64| mycad_import_types::ImportedModel {
+            hierarchy: vec!["ship.step".into(), "Part_002".into()],
+            hierarchy_keys: vec!["root".into(), "node:8".into()],
+            name: name.into(),
+            bounds: [DVec3::new(x, 0.0, 0.0), DVec3::new(x + 10.0, 10.0, 10.0)],
+            mesh: Mesh { vertices: vec![DVec3::ZERO, DVec3::X, DVec3::Y],
+                normals: vec![DVec3::Z; 3], indices: vec![0, 1, 2], face_ids: vec![0],
+                colormap: std::collections::HashMap::new(), edges: Vec::new() },
+            brep: None, brep_error: None,
+        };
+        let models = vec![make("Body", 0.0), make("DeckPlate", 10.0)];
+        let members = members_from_imported_models(&models);
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].kind, MemberKind::Plate);
+    }
+
+    #[test]
     fn identical_node_keys_in_different_documents_are_not_merged() {
         use cadrum::{DVec3, Mesh};
         let make = |doc: &str, x: f64| mycad_import_types::ImportedModel {
@@ -344,7 +382,8 @@ mod tests {
             hierarchy_keys: vec!["root".into(), "node:42".into()], name: "Body".into(),
             bounds: [DVec3::new(x,0.0,0.0), DVec3::new(x+1.0,1.0,1.0)],
             mesh: Mesh { vertices: vec![DVec3::ZERO,DVec3::X,DVec3::Y], normals: vec![DVec3::Z;3],
-                indices: vec![0,1,2], face_ids: vec![0], colormap: std::collections::HashMap::new(), edges: Vec::new() }
+                indices: vec![0,1,2], face_ids: vec![0], colormap: std::collections::HashMap::new(), edges: Vec::new() },
+            brep: None, brep_error: None
         };
         let members=members_from_imported_models(&[make("a.step",0.0),make("b.step",10.0)]);
         assert_eq!(members.len(),2);
