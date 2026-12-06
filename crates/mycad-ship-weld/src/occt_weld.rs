@@ -247,12 +247,20 @@ pub fn trim_weld_bead_batch_overlaps(
     if beads.is_empty() {
         return Err(WeldSolidError::NoParentMembers);
     }
-    let mut output = Vec::with_capacity(beads.len());
-    for (index, bead) in beads.iter().enumerate() {
-        let prior = &beads[..index];
-        output.push(trim_weld_bead_against_prior_beads(
-            bead, prior, minimum_fragment_volume_mm3,
-        )?);
+    let mut output: Vec<Vec<Solid>> = Vec::with_capacity(beads.len());
+    // Keep the actual retained fragments as the ownership set. A later bead
+    // must not be cut by a region that an earlier bead itself already lost.
+    let mut retained_prior: Vec<Solid> = Vec::new();
+    for bead in beads {
+        let prior_refs: Vec<&Solid> = retained_prior.iter().collect();
+        let fragments = trim_weld_bead_against_prior_beads(
+            bead, &prior_refs, minimum_fragment_volume_mm3,
+        )?;
+        if fragments.is_empty() {
+            return Err(WeldSolidError::EmptyTrimResult);
+        }
+        retained_prior.extend(fragments.iter().cloned());
+        output.push(fragments);
     }
     Ok(output)
 }
@@ -341,6 +349,18 @@ mod tests {
         assert_eq!(trimmed.len(), 2);
         assert!((trimmed[0].iter().map(Solid::volume).sum::<f64>() - 8.0).abs() < 1.0e-6);
         assert!((trimmed[1].iter().map(Solid::volume).sum::<f64>() - 4.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn overlap_batch_uses_previously_retained_fragments_as_ownership() {
+        let first = Solid::cube(DVec3::ZERO, DVec3::new(2.0, 2.0, 2.0));
+        let second = Solid::cube(DVec3::new(1.0, 0.0, 0.0), DVec3::new(3.0, 2.0, 2.0));
+        let third = Solid::cube(DVec3::new(2.0, 0.0, 0.0), DVec3::new(4.0, 2.0, 2.0));
+        let result = trim_weld_bead_batch_overlaps(&[&first, &second, &third], 1.0e-8).unwrap();
+        assert_eq!(result.len(), 3);
+        assert!((result[0].iter().map(Solid::volume).sum::<f64>() - 8.0).abs() < 1.0e-6);
+        assert!((result[1].iter().map(Solid::volume).sum::<f64>() - 4.0).abs() < 1.0e-6);
+        assert!((result[2].iter().map(Solid::volume).sum::<f64>() - 4.0).abs() < 1.0e-6);
     }
 
     #[test]
