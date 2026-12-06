@@ -57,7 +57,9 @@ pub fn fillet_frame_hypotheses(
         let segment = normalize(sub(pair[1], pair[0])).ok_or(WeldFrameError::InvalidPath)?;
         // This frame is intentionally fixed along the path. Curved paths need
         // a transported frame (and torsion control) before bead sweeping.
-        if dot(segment, tangent).abs() < 1.0 - 1.0e-6 {
+        // A 180-degree reversal is not a straight open seam: accepting it
+        // would sweep the same section back over itself.
+        if dot(segment, tangent) < 1.0 - 1.0e-6 {
             return Err(WeldFrameError::PathRequiresTransportedFrame);
         }
     }
@@ -146,6 +148,17 @@ mod tests {
         assert_eq!(
             fillet_frame_hypotheses(
                 &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]],
+                [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+            ).err(),
+            Some(WeldFrameError::PathRequiresTransportedFrame)
+        );
+    }
+
+    #[test]
+    fn rejects_backtracking_path_even_when_collinear() {
+        assert_eq!(
+            fillet_frame_hypotheses(
+                &[[0.0,0.0,0.0],[10.0,0.0,0.0],[2.0,0.0,0.0]],
                 [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
             ).err(),
             Some(WeldFrameError::PathRequiresTransportedFrame)
