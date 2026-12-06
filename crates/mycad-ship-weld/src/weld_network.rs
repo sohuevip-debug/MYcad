@@ -631,8 +631,8 @@ mod tests {
             (WeldId("W2".into()), &b),
             (WeldId("W3".into()), &c),
         ];
-        let left = WeldMitreOrientedWindow { origin_mm: [-4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 1.0, 0.0], axis_z: [0.0, 0.0, 1.0], half_extents_mm: [2.0, 2.0, 2.0] };
-        let right = WeldMitreOrientedWindow { origin_mm: [4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 1.0, 0.0], axis_z: [0.0, 0.0, 1.0], half_extents_mm: [2.0, 2.0, 2.0] };
+        let left = WeldMitreOrientedWindow { origin_mm: [-4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 0.7071067811865476, 0.7071067811865476], axis_z: [0.0, -0.7071067811865476, 0.7071067811865476], half_extents_mm: [2.0, 3.0, 3.0] };
+        let right = WeldMitreOrientedWindow { origin_mm: [4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 0.7071067811865476, 0.7071067811865476], axis_z: [0.0, -0.7071067811865476, 0.7071067811865476], half_extents_mm: [2.0, 3.0, 3.0] };
         let windows = vec![
             (WeldId("W1".into()), WeldId("W2".into()), left),
             (WeldId("W1".into()), WeldId("W3".into()), right),
