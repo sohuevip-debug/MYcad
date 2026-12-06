@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(build_fillet_weld_solid(
             &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]], 5.0,
             FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}
-        ).err(), Some(WeldSolidError::InvalidJointFrame));
+        ).err(), Some(WeldSolidError::InvalidPath));
     }
     #[test] fn builds_real_occt_fillet_bead_solid() {
         let solid = build_fillet_weld_solid(&[[0.0,0.0,0.0],[100.0,0.0,0.0]],6.0,
