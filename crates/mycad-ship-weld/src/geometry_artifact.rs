@@ -105,6 +105,10 @@ pub fn manifest_from_reviewed_straight_fillet(
     selected_frame: FilletFrame,
     geometry: &ReviewedWeldGeometry,
 ) -> Result<WeldGeometryArtifactManifest, WeldGeometryArtifactError> {
+    record.validate().map_err(|_| WeldGeometryArtifactError::InvalidMetadata)?;
+    if record.review_status != crate::ReviewStatus::Accepted {
+        return Err(WeldGeometryArtifactError::InvalidMetadata);
+    }
     let side = match &record.side {
         WeldSide::Arrow => "Arrow",
         WeldSide::Other => "Other",
