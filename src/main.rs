@@ -1367,6 +1367,85 @@ impl MyCadApp {
         });
     }
 
+    fn refresh_weld_model_revision(&mut self) {
+        let Some(source_path) = self.current_file.clone() else {
+            self.current_model_revision = None;
+            self.status = "当前没有已加载的源模型，无法生成生产报告版本指纹".into();
+            self.log(self.status.clone());
+            return;
+        };
+        // Bump this identity whenever importer behavior, unit normalization,
+        // B-Rep restoration or recognition/build tolerances change.
+        let geometry_configuration = b"mycad-import-geometry-config-v1;units=mm;brep=occt-restored;recognition=ship-weld-v1";
+        match mycad_ship_weld::compute_model_revision_from_file(
+            &self.weld_project, &source_path, geometry_configuration,
+        ) {
+            Ok(revision) => {
+                let changed = self.current_model_revision.as_ref().is_some_and(|old| old != &revision);
+                self.current_model_revision = Some(revision.clone());
+                self.status = format!(
+                    "模型修订指纹已更新：{}…{}{}",
+                    &revision[..revision.len().min(36)],
+                    if revision.len() > 36 { &revision[revision.len()-8..] } else { "" },
+                    if changed { "（模型/工程内容已变化，旧报告将标记过期）" } else { "" }
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.current_model_revision = None;
+                self.status = format!("模型修订指纹生成失败：{error:?}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn save_weld_report_archive(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("MYcad_weld_production_reports.json")
+            .add_filter("焊缝生产报告归档", &["json"])
+            .save_file()
+        else { return; };
+        match mycad_ship_weld::save_weld_production_report_archive_json(&self.weld_report_archive) {
+            Ok(json) => match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.status = format!("焊缝生产报告归档已保存：{}（{} 条历史报告）", path.display(), self.weld_report_archive.entries.len());
+                    self.log(self.status.clone());
+                }
+                Err(error) => {
+                    self.status = format!("报告归档写入失败：{error}");
+                    self.log(self.status.clone());
+                }
+            },
+            Err(error) => {
+                self.status = format!("报告归档校验失败：{error:?}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn open_weld_report_archive(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("焊缝生产报告归档", &["json"])
+            .pick_file()
+        else { return; };
+        match std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|json| mycad_ship_weld::load_weld_production_report_archive_json(&json)
+                .map_err(|error| format!("{error:?}")))
+        {
+            Ok(archive) => {
+                let count = archive.entries.len();
+                self.weld_report_archive = archive;
+                self.status = format!("已载入 {count} 条焊缝生产报告历史：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("报告归档载入失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn save_weld_project_json(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_file_name("MYcad_weld_project.json")
