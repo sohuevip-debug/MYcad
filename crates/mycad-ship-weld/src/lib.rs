@@ -32,7 +32,7 @@ pub mod production;
 pub mod project_io;
 pub use project_io::{load_project_json, save_project_json, ProjectIoError};
 pub use production::{accepted_welds_csv, ProductionExportError};
-pub use occt_weld::{build_curved_fillet_weld_solid, build_fillet_weld_solid, FilletFrame, WeldSolidError};
+pub use occt_weld::{build_curved_fillet_weld_solid, build_fillet_weld_solid, trim_weld_bead_against_members, FilletFrame, WeldSolidError};
 pub use path::WeldPathError;
 pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2553WeldSymbol, SymbolValidationError};
 pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
