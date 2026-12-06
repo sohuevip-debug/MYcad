@@ -6,7 +6,7 @@
 use cadrum::{DVec3, Face, Solid, SurfaceKind, Tessellation};
 use crate::mitre::WeldMitrePlane;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct MitreFitupSample {
     pub point_a_mm: [f64; 3],
     pub point_b_mm: [f64; 3],
@@ -14,7 +14,7 @@ pub struct MitreFitupSample {
     pub a_to_b_direction: [f64; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct MitreFitupConfig {
     pub maximum_absolute_normal_gap_mm: f64,
     pub maximum_lateral_offset_mm: f64,
@@ -39,13 +39,13 @@ impl Default for MitreFitupConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MitreFitupStatus {
     WithinConfiguredLimits,
     RequiresReview,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct MitreFitupMeasurement {
     pub sample_count: usize,
     /// Positive means clearance; negative means overlap along A-to-B.
@@ -157,7 +157,7 @@ pub fn measure_mitre_fitup(
 /// Search one Boolean result for planar faces that plausibly correspond to
 /// the requested mitre plane. The caller supplies the expected outward normal
 /// of the retained solid (normally opposite the retained half-space normal).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct MitreFaceCandidateConfig {
     pub maximum_plane_deviation_mm: f64,
     pub minimum_face_area_mm2: f64,
@@ -174,7 +174,7 @@ impl Default for MitreFaceCandidateConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct MitreFaceCandidate {
     pub face_id: u64,
     pub area_mm2: f64,
