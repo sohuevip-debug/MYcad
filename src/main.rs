@@ -1913,7 +1913,14 @@ impl MyCadApp {
         // Production weld identity must include the exact in-memory OCCT
         // geometry, not only the source file. Refuse a revision if any displayed
         // component lacks its exact B-Rep; a mesh-only import is not sufficient.
-        let solids = self.models.iter().map(|model| {
+        let source_models = self.models.iter()
+            .filter(|model| !model.hierarchy_keys.first()
+                .is_some_and(|key| key == "mycad-weld-artifact"))
+            .collect::<Vec<_>>();
+        if source_models.is_empty() {
+            return Err("当前没有源模型实体；不能仅用已恢复的焊缝实体建立模型指纹".into());
+        }
+        let solids = source_models.iter().map(|model| {
             model.solid.as_ref().ok_or_else(|| format!("构件 {} 缺少精确 B-Rep", model.name))
         }).collect::<Result<Vec<_>, _>>()?;
         let mut brep_bytes = Vec::new();
@@ -1927,7 +1934,7 @@ impl MyCadApp {
         // length-prefixed input by model_revision's component hashing.
         let mut geometry_configuration =
             b"mycad-import-geometry-config-v2;units=mm;brep=exact-in-memory;recognition=ship-weld-v2;cadrum-occt-adapter=loft-v1".to_vec();
-        geometry_configuration.extend_from_slice(&(self.models.len() as u64).to_be_bytes());
+        geometry_configuration.extend_from_slice(&(source_models.len() as u64).to_be_bytes());
         geometry_configuration.extend_from_slice(&brep_bytes);
         mycad_ship_weld::compute_model_revision_from_file(
             &self.weld_project, source_path, &geometry_configuration,
