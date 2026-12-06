@@ -1,5 +1,5 @@
 //! Chainage-based intermittent weld planning with explicit terminal-segment policy.
-use crate::{WeldPath, WeldPathError};
+use crate::{JointType, ReviewStatus, WeldContinuity, WeldPath, WeldRecord, WeldSide, WeldSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntermittentEndPolicy {
@@ -36,6 +36,12 @@ pub enum IntermittentPlanError {
     ClosedPathUnsupported,
     InvalidSourcePath,
     EmptyPlan,
+    RecordInvalid,
+    ReviewNotAccepted,
+    UnsupportedJoint,
+    UnsupportedSide,
+    UnsupportedSize,
+    UnsupportedContinuity,
 }
 
 pub fn plan_intermittent_weld(
@@ -96,6 +102,32 @@ pub fn plan_intermittent_weld(
     })
 }
 
+/// Derive an intermittent segment schedule from an explicitly accepted
+/// weld record. This creates a path plan only; it does not create B-Rep solids.
+pub fn plan_reviewed_intermittent_fillet(
+    record: &WeldRecord,
+    end_policy: IntermittentEndPolicy,
+) -> Result<IntermittentWeldPlan, IntermittentPlanError> {
+    record.validate().map_err(|_| IntermittentPlanError::RecordInvalid)?;
+    if record.review_status != ReviewStatus::Accepted {
+        return Err(IntermittentPlanError::ReviewNotAccepted);
+    }
+    if !matches!(&record.joint_type, JointType::Fillet | JointType::Tee | JointType::Corner) {
+        return Err(IntermittentPlanError::UnsupportedJoint);
+    }
+    if !matches!(&record.side, WeldSide::Arrow | WeldSide::Other) {
+        return Err(IntermittentPlanError::UnsupportedSide);
+    }
+    if !matches!(&record.size, WeldSize::FilletLeg { .. }) {
+        return Err(IntermittentPlanError::UnsupportedSize);
+    }
+    let (length, pitch) = match record.continuity {
+        WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => (segment_length_mm, pitch_mm),
+        WeldContinuity::Continuous => return Err(IntermittentPlanError::UnsupportedContinuity),
+    };
+    plan_intermittent_weld(&record.path, length, pitch, end_policy)
+}
+
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((b[0]-a[0]).powi(2)+(b[1]-a[1]).powi(2)+(b[2]-a[2]).powi(2)).sqrt()
 }
@@ -129,6 +161,7 @@ fn extract_chainage_interval(points: &[[f64;3]], start: f64, end: f64) -> WeldPa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{DetectionMethod, MemberId, WeldId};
     fn source() -> WeldPath {
         WeldPath { points_mm: vec![[0.0,0.0,0.0],[25.0,0.0,0.0],[25.0,0.0,75.0]], closed:false }
     }
@@ -154,4 +187,25 @@ mod tests {
         assert_eq!(plan_intermittent_weld(&p,20.0,30.0,IntermittentEndPolicy::AllowShortFinalSegment),Err(IntermittentPlanError::ClosedPathUnsupported));
         assert_eq!(plan_intermittent_weld(&source(),30.0,20.0,IntermittentEndPolicy::AllowShortFinalSegment),Err(IntermittentPlanError::InvalidParameters));
     }
+    #[test]
+    fn reviewed_adapter_requires_acceptance() {
+        let mut record = WeldRecord {
+            id: WeldId("intermittent-plan".into()), weld_number: "IW-1".into(),
+            member_a: MemberId("A".into()), member_b: Some(MemberId("B".into())),
+            joint_type: JointType::Fillet, path: source(),
+            size: WeldSize::FilletLeg { leg_mm: 4.0 },
+            side: WeldSide::Arrow,
+            continuity: WeldContinuity::Intermittent { segment_length_mm: 30.0, pitch_mm: 40.0 },
+            confidence: 1.0, detection_method: DetectionMethod::Manual,
+            review_status: ReviewStatus::NeedsReview,
+            process: None, position: None, quality_level: None, wps_id: None,
+        };
+        assert_eq!(
+            plan_reviewed_intermittent_fillet(&record, IntermittentEndPolicy::AllowShortFinalSegment).err(),
+            Some(IntermittentPlanError::ReviewNotAccepted)
+        );
+        record.review_status = ReviewStatus::Accepted;
+        assert!(plan_reviewed_intermittent_fillet(&record, IntermittentEndPolicy::AllowShortFinalSegment).is_ok());
+    }
+
 }
