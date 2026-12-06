@@ -3,7 +3,9 @@
 //! This module converts transported B-Rep seam frames into an explicit,
 //! reviewable section schedule for the OCCT multi-profile PipeShell adapter.
 //! The plan itself is not a solid; `occt_weld` consumes it to build and validate
-//! a separate B-Rep bead. Parent-member trimming and fusion remain separate.
+//! a separate B-Rep bead. `reviewed_curved_build` gates that operation on an
+//! Accepted weld record and explicit side confirmation, then trims parent
+//! intersections. Parent fusion remains separate.
 use crate::transport_frame::{TransportFrameError, TransportedFrameHypothesis};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,7 +87,7 @@ pub struct CurvedWeldSweepPlan {
     pub total_length_mm: f64,
     pub sections: Vec<CurvedSweepSection>,
     pub status: CurvedSweepPlanStatus,
-    /// Always false: this crate currently has no multi-section PipeShell call.
+    /// Always false: a plan is input data, not an already generated OCCT solid.
     pub solid_generated: bool,
     pub end_treatment: CurvedSweepEndTreatment,
 }
