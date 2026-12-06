@@ -1358,14 +1358,15 @@ impl MyCadApp {
         let Some(manifest_path) = rfd::FileDialog::new()
             .add_filter("MYcad 焊缝几何清单", &["json"])
             .pick_file() else { return; };
-        let metadata = match mycad_ship_weld::load_weld_geometry_artifact(&manifest_path) {
-            Ok(loaded) => loaded.manifest,
+        let loaded = match mycad_ship_weld::load_weld_geometry_artifact(&manifest_path) {
+            Ok(loaded) => loaded,
             Err(error) => {
                 self.status = format!("焊缝几何清单/B-Rep 校验失败：{error:?}");
                 self.log(self.status.clone());
                 return;
             }
         };
+        let metadata = &loaded.manifest;
         let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == metadata.weld_id) else {
             self.status = format!("当前焊缝工程不存在归档记录：{}", metadata.weld_id);
             self.log(self.status.clone());
@@ -1389,16 +1390,13 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
-        let loaded = match mycad_ship_weld::load_weld_geometry_artifact_for_model(
-            &manifest_path, &revision, &record.id.0, &record.member_a.0, &member_b.0,
+        if let Err(error) = mycad_ship_weld::validate_loaded_weld_geometry_artifact_for_model(
+            &loaded, &revision, &record.id.0, &record.member_a.0, &member_b.0,
         ) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.status = format!("焊缝实体恢复被安全门禁拒绝：{error:?}");
-                self.log(self.status.clone());
-                return;
-            }
-        };
+            self.status = format!("焊缝实体恢复被安全门禁拒绝：{error:?}");
+            self.log(self.status.clone());
+            return;
+        }
         let artifact_id = loaded.manifest.artifact_id.clone();
         if self.models.iter().any(|model| model.hierarchy_keys.get(1) == Some(&artifact_id)) {
             self.status = format!("该焊缝归档已经在当前视口中：{artifact_id}");
