@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   group: ship-weld-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -66,13 +66,58 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Prepare OCCT source build directory
+      - name: Install OCCT 8.0.1 rev4 prebuilt libraries
         shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: |
-          New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
-          Write-Host "OCCT source build is provided by the pinned cadrum source feature."
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
+          $extract = Join-Path $env:RUNNER_TEMP "occt-rev4-extract"
+          $url = "https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev4/occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedHash = "3239e3d740be45cffe22652474312bb97e893a6d2755745ecd7e8b3e3bfd622e"
+          if ($actualHash -ne $expectedHash) { throw "OCCT rev4 archive SHA256 mismatch: $actualHash" }
+          New-Item -ItemType Directory -Force -Path $extract, $env:OCCT_ROOT | Out-Null
+          tar -xf $archive -C $extract
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract OCCT rev4 archive: $LASTEXITCODE" }
+
+          $header = Get-ChildItem -Path $extract -Filter "Standard.hxx" -File -Recurse | Select-Object -First 1
+          $library = Get-ChildItem -Path $extract -Filter "TKernel.lib" -File -Recurse | Select-Object -First 1
+          $license = Get-ChildItem -Path $extract -Filter "*LICENSE*" -File -Recurse | Select-Object -First 1
+          $exception = Get-ChildItem -Path $extract -Filter "*EXCEPTION*" -File -Recurse | Select-Object -First 1
+          $occtMarker = Get-ChildItem -Path $extract -Filter "OCCT-*" -Recurse | Select-Object -First 1
+          if (-not $header -or -not $library -or -not $license -or -not $exception -or -not $occtMarker) {
+            throw "OCCT rev4 archive is missing required headers, libraries, or license metadata."
+          }
+
+          $headerDir = $header.Directory
+          if ($headerDir.Name -eq "opencascade") {
+            $includeTarget = Join-Path $env:OCCT_ROOT "include/opencascade"
+          } elseif ($headerDir.Name -eq "inc") {
+            $includeTarget = Join-Path $env:OCCT_ROOT "inc"
+          } else {
+            $includeTarget = Join-Path $env:OCCT_ROOT "include"
+          }
+          New-Item -ItemType Directory -Force -Path $includeTarget, (Join-Path $env:OCCT_ROOT "lib") | Out-Null
+          Copy-Item -Path (Join-Path $headerDir.FullName "*") -Destination $includeTarget -Recurse -Force
+          Copy-Item -Path (Join-Path $library.Directory.FullName "*.lib") -Destination (Join-Path $env:OCCT_ROOT "lib") -Force
+          Copy-Item -Path $license.FullName -Destination $env:OCCT_ROOT -Force
+          Copy-Item -Path $exception.FullName -Destination $env:OCCT_ROOT -Force
+          if ($occtMarker.PSIsContainer) {
+            Copy-Item -Path $occtMarker.FullName -Destination $env:OCCT_ROOT -Recurse -Force
+          } else {
+            Copy-Item -Path $occtMarker.FullName -Destination $env:OCCT_ROOT -Force
+          }
+
+          if (-not (Test-Path (Join-Path $env:OCCT_ROOT "include/opencascade/Standard.hxx")) -and
+              -not (Test-Path (Join-Path $env:OCCT_ROOT "inc/Standard.hxx")) -and
+              -not (Test-Path (Join-Path $env:OCCT_ROOT "include/Standard.hxx"))) {
+            throw "Staged OCCT headers do not match cadrum's supported include layouts."
+          }
+          if (-not (Test-Path (Join-Path $env:OCCT_ROOT "lib/TKernel.lib"))) { throw "Staged OCCT TKernel.lib is missing." }
+          Write-Host "Using prebuilt OCCT 8.0.1 rev4; SHA256 verified."
 
       - name: Check weld crate
         env:
