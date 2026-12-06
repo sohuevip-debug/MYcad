@@ -376,14 +376,25 @@ pub fn network_mitre_evidence_for_weld(
         findings.push("no_network_mitre_junction_found_for_weld".to_string());
     }
     for (index, junction) in matching {
-        let side = if junction.weld_a.weld_id == *weld_id { &junction.weld_a } else { &junction.weld_b };
+        let (side, reason_prefix) = if junction.weld_a.weld_id == *weld_id {
+            (&junction.weld_a, "weld_a_")
+        } else {
+            (&junction.weld_b, "weld_b_")
+        };
         input_volume += side.input_volume_mm3;
         retained_volume += side.retained_volume_mm3;
         maximum_removed_fraction = maximum_removed_fraction.max(side.removed_fraction);
         maximum_fragment_count = maximum_fragment_count.max(side.fragment_count);
-        if junction.status == crate::weld_network::WeldNetworkMitreAuditStatus::RequiresReview {
+        // Junction status is an aggregate over both welds. Attribute only
+        // findings belonging to this weld's side; otherwise a defect on its
+        // neighbour incorrectly contaminates this weld's production report.
+        let side_findings = junction.reasons.iter()
+            .filter(|reason| reason.starts_with(reason_prefix))
+            .collect::<Vec<_>>();
+        if !side_findings.is_empty() {
             requires_review = true;
-            findings.extend(junction.reasons.iter().map(|reason| format!("junction_{index}:{reason}")));
+            findings.extend(side_findings.into_iter()
+                .map(|reason| format!("junction_{index}:{reason}")));
         }
     }
     metrics.insert("input_volume_mm3".into(), input_volume);
