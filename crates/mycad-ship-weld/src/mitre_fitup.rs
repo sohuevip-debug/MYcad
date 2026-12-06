@@ -1,9 +1,9 @@
 //! Measured fit-up evidence for two actual mitre end faces.
 //!
+//! The OCCT adapter provides corresponding points sampled from the trimmed
+//! B-Rep end faces. This module validates and aggregates those pairs.
+//!
 use cadrum::{DVec3, Face, SurfaceKind};
-//! The OCCT adapter must provide corresponding points sampled from the
-//! trimmed B-Rep end faces. This module validates and aggregates those pairs;
-//! it does not discover closest-point correspondences by itself.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MitreFitupSample {
