@@ -1572,7 +1572,7 @@ impl MyCadApp {
                                 "方向证据：两平面夹角 {:.2}°；请选择截面方向，不会自动选取",
                                 frame_evidence.included_angle_deg,
                             ));
-                            let selected = self.weld_frame_selections.entry(weld.id.0.clone()).or_insert(0);
+                            let selected = self.weld_frame_selections.entry(weld.id.0.clone()).or_insert(usize::MAX);
                             let selection_label = if *selected < frame_evidence.hypotheses.len() {
                                 format!("方向假设 {}", *selected + 1)
                             } else {
