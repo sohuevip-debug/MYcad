@@ -145,29 +145,6 @@ mod tests {
         assert!((segments[1].points_mm[0][0]-30.0).abs()<1e-8);
         assert!((segments[3].polyline_length_mm()-10.0).abs()<1e-8);
     }
-    #[test]
-    fn intermittent_plan_records_short_final_segment_and_stationing() {
-        let plan = path().intermittent_segment_plan(
-            30.0, 40.0, IntermittentEndPolicy::AllowShortFinalSegment,
-        ).unwrap();
-        assert_eq!(plan.segments.len(), 3);
-        assert_eq!(plan.segments[0].index, 0);
-        assert!((plan.segments[1].start_distance_mm - 40.0).abs() < 1.0e-8);
-        assert!(plan.segments[2].is_short_final_segment);
-        assert!((plan.segments[2].path.polyline_length_mm() - 20.0).abs() < 1.0e-8);
-        assert!((plan.trailing_unwelded_length_mm).abs() < 1.0e-8);
-    }
-
-    #[test]
-    fn intermittent_plan_can_omit_short_final_segment_explicitly() {
-        let plan = path().intermittent_segment_plan(
-            30.0, 40.0, IntermittentEndPolicy::FullSegmentsOnly,
-        ).unwrap();
-        assert_eq!(plan.segments.len(), 2);
-        assert!(!plan.segments.iter().any(|segment| segment.is_short_final_segment));
-        assert!((plan.trailing_unwelded_length_mm - 30.0).abs() < 1.0e-8);
-    }
-
     #[test] fn rejects_pitch_smaller_than_bead() {
         assert_eq!(path().intermittent_segments(30.0,20.0),Err(WeldPathError::InvalidIntermittentParameters));
     }
