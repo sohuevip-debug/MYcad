@@ -39,7 +39,7 @@ pub struct RootContinuityMeasurement {
     pub maximum_uncovered_run_mm: f64,
     pub total_uncovered_length_mm: f64,
     pub status: RootContinuityStatus,
-    pub reasons: Vec<&'static str>,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +170,7 @@ mod tests {
         let result = measure_root_continuity(&samples, 10.0, RootContinuityConfig::default()).unwrap();
         assert_eq!(result.status, RootContinuityStatus::RequiresReview);
         assert_eq!(result.total_uncovered_length_mm, 10.0);
-        assert!(result.reasons.contains(&"missing_bead_correspondence"));
+        assert!(result.reasons.iter().any(|reason| reason == "missing_bead_correspondence"));
     }
     #[test]
     fn rejects_samples_that_extend_past_the_path_end() {
@@ -192,6 +192,6 @@ mod tests {
         }, sample(10.0, true)];
         let result = measure_root_continuity(&samples, 10.0, RootContinuityConfig::default()).unwrap();
         assert_eq!(result.status, RootContinuityStatus::RequiresReview);
-        assert!(result.reasons.contains(&"root_deviation_exceeds_limit"));
+        assert!(result.reasons.iter().any(|reason| reason == "root_deviation_exceeds_limit"));
     }
 }
