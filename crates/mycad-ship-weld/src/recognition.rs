@@ -2,7 +2,7 @@
 
 use cadrum::Solid;
 use crate::{
-    classify_edge_edge_candidates, classify_edge_face_candidates,
+    classify_edge_edge_candidates, classify_edge_face_candidates, classify_lap_candidates,
     detect_edge_edge::{find_edge_edge_paths, EdgeEdgeConfig, EdgeEdgeReport},
     detect_edge_face::{find_edge_face_paths, EdgeFaceConfig, EdgeFaceReport},
     ClassifiedJointCandidate, MemberRef,
@@ -10,15 +10,19 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JointRecognitionReport {
+    /// Edge-to-face seams at the configured angular range (normally T/angle joints).
     pub edge_face: EdgeFaceReport,
+    /// Near-parallel edge-to-face seams used as lap-boundary hypotheses.
+    pub lap_edge_face: EdgeFaceReport,
     pub edge_edge: EdgeEdgeReport,
     pub candidates: Vec<ClassifiedJointCandidate>,
 }
 
-/// Run the current narrow-phase recognizers against native OCCT B-Rep solids.
+/// Run T/angle, lap and butt narrow-phase recognizers against native OCCT B-Rep solids.
 ///
-/// T/angle candidates come from edge-to-planar-face seams; butt candidates come
-/// from paired plate boundary edges. Unsupported families remain Unknown.
+/// Lap recognition is a distinct near-parallel pass: a boundary edge of one plate
+/// lies on the broad face of the other. The edge/edge pass handles aligned butt
+/// boundaries. Every result is a review hypothesis, not production acceptance.
 pub fn recognize_member_pair_joints(
     member_a: &MemberRef,
     solid_a: &Solid,
@@ -28,9 +32,14 @@ pub fn recognize_member_pair_joints(
     edge_edge_config: EdgeEdgeConfig,
 ) -> JointRecognitionReport {
     let edge_face = find_edge_face_paths(solid_a, solid_b, edge_face_config);
+    let mut lap_config = edge_face_config;
+    lap_config.min_dihedral_angle_deg = 0.0;
+    lap_config.max_dihedral_angle_deg = 10.0;
+    let lap_edge_face = find_edge_face_paths(solid_a, solid_b, lap_config);
     let edge_edge = find_edge_edge_paths(solid_a, solid_b, edge_edge_config);
 
     let mut candidates = classify_edge_face_candidates(member_a, member_b, &edge_face);
+    candidates.extend(classify_lap_candidates(member_a, member_b, &lap_edge_face, 10.0));
     candidates.extend(classify_edge_edge_candidates(member_a, member_b, &edge_edge));
 
     // Deterministic ordering makes the same assembly produce the same review list.
@@ -46,7 +55,7 @@ pub fn recognize_member_pair_joints(
             && path_signature_distance(&a.path.points_mm, &b.path.points_mm) <= 0.5
     });
 
-    JointRecognitionReport { edge_face, edge_edge, candidates }
+    JointRecognitionReport { edge_face, lap_edge_face, edge_edge, candidates }
 }
 
 fn path_signature_distance(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
