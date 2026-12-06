@@ -115,8 +115,14 @@ pub fn measure_root_gap(
             sample.point_b_mm[2] - sample.point_a_mm[2],
         ];
         let projected = dot(delta, sample.direction_a_to_b);
+        let lateral = [
+            delta[0] - sample.direction_a_to_b[0] * projected,
+            delta[1] - sample.direction_a_to_b[1] * projected,
+            delta[2] - sample.direction_a_to_b[2] * projected,
+        ];
         let consistency = (projected - sample.signed_gap_mm).abs()
-            .max((norm(delta) - sample.point_distance_mm).abs());
+            .max((norm(delta) - sample.point_distance_mm).abs())
+            .max(norm(lateral));
         if !consistency.is_finite() {
             return Err(RootGapError::NonFiniteSample);
         }
@@ -235,6 +241,17 @@ mod tests {
     fn rejects_inconsistent_paired_surface_samples() {
         let mut data = samples(2.0);
         data[1].point_b_mm[1] = 2.2;
+        assert_eq!(
+            measure_root_gap(WeldId("W".into()), "A", "B", data, RootGapMeasurementConfig::default()).err(),
+            Some(RootGapError::PairDistanceMismatch),
+        );
+    }
+
+    #[test]
+    fn rejects_pairs_with_excessive_lateral_offset() {
+        let mut data = samples(2.0);
+        data[1].point_b_mm = [1.0, 2.0, 0.2];
+        data[1].point_distance_mm = (4.04_f64).sqrt();
         assert_eq!(
             measure_root_gap(WeldId("W".into()), "A", "B", data, RootGapMeasurementConfig::default()).err(),
             Some(RootGapError::PairDistanceMismatch),
