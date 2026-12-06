@@ -20,7 +20,7 @@ pub struct CurvedSweepConfig {
 impl Default for CurvedSweepConfig {
     fn default() -> Self {
         Self {
-            max_section_turn_deg: 25.0,
+            max_section_turn_deg: 50.0,
             distance_tolerance_mm: 0.05,
             minimum_step_mm: 1.0e-6,
         }
