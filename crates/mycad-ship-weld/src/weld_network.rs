@@ -129,10 +129,6 @@ pub fn execute_weld_network_mitres_local(
             return Err(WeldNetworkExecutionError::DuplicateWindow);
         }
     }
-    if window_map.len() != plan.junctions.len() {
-        return Err(WeldNetworkExecutionError::MissingWindow);
-    }
-
     let mut used_pairs = HashSet::new();
     for junction in &plan.junctions {
         if junction.weld_a_priority >= plan.priority.len()
@@ -296,10 +292,6 @@ pub fn execute_weld_network_mitres_oriented_local(
             return Err(WeldNetworkExecutionError::DuplicateWindow);
         }
     }
-    if window_map.len() != plan.junctions.len() {
-        return Err(WeldNetworkExecutionError::MissingWindow);
-    }
-
     let mut used_pairs = HashSet::new();
     for junction in &plan.junctions {
         if junction.weld_a_priority >= plan.priority.len()
