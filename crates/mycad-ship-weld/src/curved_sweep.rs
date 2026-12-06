@@ -1,10 +1,9 @@
 //! Curved fillet-weld sweep planning.
 //!
 //! This module converts transported B-Rep seam frames into an explicit,
-//! reviewable section schedule for a future OCCT PipeShell adapter. It does
-//! NOT claim to create a solid. A plan is only geometry input; production
-//! geometry requires a real OCCT sweep plus topology/volume/self-intersection
-//! checks in the host adapter.
+//! reviewable section schedule for the OCCT multi-profile PipeShell adapter.
+//! The plan itself is not a solid; `occt_weld` consumes it to build and validate
+//! a separate B-Rep bead. Parent-member trimming and fusion remain separate.
 use crate::transport_frame::{TransportFrameError, TransportedFrameHypothesis};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
