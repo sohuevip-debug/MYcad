@@ -198,9 +198,18 @@ pub fn save_weld_geometry_artifact(
     std::fs::write(&brep_temp, &brep_bytes).map_err(|_| WeldGeometryArtifactError::Io)?;
     let json = serde_json::to_vec_pretty(&durable_manifest)
         .map_err(|_| WeldGeometryArtifactError::ManifestEncoding)?;
-    std::fs::write(&manifest_temp, json).map_err(|_| WeldGeometryArtifactError::Io)?;
-    std::fs::rename(&brep_temp, &brep_path).map_err(|_| WeldGeometryArtifactError::Io)?;
-    if let Err(_) = std::fs::rename(&manifest_temp, &manifest_path) {
+    if std::fs::write(&manifest_temp, json).is_err() {
+        let _ = std::fs::remove_file(&brep_temp);
+        let _ = std::fs::remove_file(&manifest_temp);
+        return Err(WeldGeometryArtifactError::Io);
+    }
+    if std::fs::rename(&brep_temp, &brep_path).is_err() {
+        let _ = std::fs::remove_file(&brep_temp);
+        let _ = std::fs::remove_file(&manifest_temp);
+        return Err(WeldGeometryArtifactError::Io);
+    }
+    if std::fs::rename(&manifest_temp, &manifest_path).is_err() {
+        let _ = std::fs::remove_file(&manifest_temp);
         let _ = std::fs::remove_file(&brep_path);
         return Err(WeldGeometryArtifactError::Io);
     }
