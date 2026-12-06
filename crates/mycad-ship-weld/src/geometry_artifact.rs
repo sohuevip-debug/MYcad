@@ -5,11 +5,12 @@
 //! identities and the model revision that the geometry was built against.
 use cadrum::Solid;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use crate::{FilletFrame, ReviewedWeldGeometry, WeldRecord, WeldSide, WeldSize};
 
-pub const WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION: u32 = 1;
+pub const WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WeldGeometryArtifactManifest {
@@ -53,6 +54,23 @@ pub enum WeldGeometryArtifactError {
     UnexpectedSolidCount,
 }
 
+
+fn serialize_weld_solids(
+    nominal_bead: &Solid,
+    trimmed_fragments: &[Solid],
+) -> Result<Vec<u8>, ()> {
+    let mut solids = Vec::with_capacity(1 + trimmed_fragments.len());
+    solids.push(nominal_bead.clone());
+    solids.extend(trimmed_fragments.iter().cloned());
+    let mut bytes = Cursor::new(Vec::new());
+    Solid::write_brep(solids.iter(), &mut bytes).map_err(|_| ())?;
+    Ok(bytes.into_inner())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), WeldGeometryArtifactError> {
     if manifest.schema_version != WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION {
         return Err(WeldGeometryArtifactError::UnsupportedSchemaVersion);
@@ -87,7 +105,7 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
     if manifest.artifact_id.len() > 96 || !manifest.artifact_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || manifest.weld_id.len() > 128 || !manifest.weld_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
     }
-    let name = Path::new(&manifest.brep_file);
+    if manifest.brep_sha256.len() != 64\n        || !manifest.brep_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {\n        return Err(WeldGeometryArtifactError::InvalidMetadata);\n    }\n    let name = Path::new(&manifest.brep_file);
     if name.components().count() != 1
         || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
         || !manifest.brep_file.ends_with(".brep") {
@@ -171,14 +189,14 @@ pub fn save_weld_geometry_artifact(
     let manifest_temp = directory.join(format!("{}.json.tmp", manifest.artifact_id));
     if brep_path.exists() || manifest_path.exists() || brep_temp.exists() || manifest_temp.exists() { return Err(WeldGeometryArtifactError::Io); }
 
-    let mut solids = Vec::with_capacity(1 + trimmed_fragments.len());
-    solids.push(nominal_bead.clone());
-    solids.extend(trimmed_fragments.iter().cloned());
-    let mut bytes = Cursor::new(Vec::new());
-    Solid::write_brep(solids.iter(), &mut bytes)
+    let brep_bytes = serialize_weld_solids(nominal_bead, trimmed_fragments)
         .map_err(|_| WeldGeometryArtifactError::BRepEncoding)?;
-    std::fs::write(&brep_temp, bytes.into_inner()).map_err(|_| WeldGeometryArtifactError::Io)?;
-    let json = serde_json::to_vec_pretty(manifest)
+    if sha256_hex(&brep_bytes) != manifest.brep_sha256 {
+        return Err(WeldGeometryArtifactError::BRepChecksumMismatch);
+    }
+    let mut durable_manifest = manifest.clone();
+    std::fs::write(&brep_temp, &brep_bytes).map_err(|_| WeldGeometryArtifactError::Io)?;
+    let json = serde_json::to_vec_pretty(&durable_manifest)
         .map_err(|_| WeldGeometryArtifactError::ManifestEncoding)?;
     std::fs::write(&manifest_temp, json).map_err(|_| WeldGeometryArtifactError::Io)?;
     std::fs::rename(&brep_temp, &brep_path).map_err(|_| WeldGeometryArtifactError::Io)?;
@@ -327,7 +345,7 @@ mod tests {
             parent_overlap_fraction: 0.25,
             nominal_solid_count: 1,
             trimmed_fragment_count: 1,
-            brep_file: "artifact-001.brep".into(),
+            brep_file: "artifact-001.brep".into(),\n            brep_sha256: "0".repeat(64),
         }
     }
 
