@@ -83,12 +83,18 @@ pub fn fillet_frame_hypotheses(
         return Err(WeldFrameError::UnsupportedIncludedAngle);
     }
 
-    let to_array = |v: [f64; 3]| v;
+    // A face normal is perpendicular to its plate surface, not a weld-leg
+    // direction. Rotate each normal into the plate's in-plane cross-section
+    // direction by crossing it with the seam tangent. All four sign choices
+    // remain explicit because B-Rep face orientation does not identify the
+    // material side.
+    let leg_a = normalize(cross(tangent, a)).ok_or(WeldFrameError::InvalidNormal)?;
+    let leg_b = normalize(cross(tangent, b)).ok_or(WeldFrameError::InvalidNormal)?;
     let hypotheses = [
-        FilletFrame { leg_a_direction: to_array(a), leg_b_direction: to_array(b) },
-        FilletFrame { leg_a_direction: to_array(a), leg_b_direction: to_array(scale(b, -1.0)) },
-        FilletFrame { leg_a_direction: to_array(scale(a, -1.0)), leg_b_direction: to_array(b) },
-        FilletFrame { leg_a_direction: to_array(scale(a, -1.0)), leg_b_direction: to_array(scale(b, -1.0)) },
+        FilletFrame { leg_a_direction: leg_a, leg_b_direction: leg_b },
+        FilletFrame { leg_a_direction: leg_a, leg_b_direction: scale(leg_b, -1.0) },
+        FilletFrame { leg_a_direction: scale(leg_a, -1.0), leg_b_direction: leg_b },
+        FilletFrame { leg_a_direction: scale(leg_a, -1.0), leg_b_direction: scale(leg_b, -1.0) },
     ];
     Ok(WeldFrameEvidence {
         tangent,
@@ -99,6 +105,13 @@ pub fn fillet_frame_hypotheses(
     })
 }
 
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1]*b[2] - a[2]*b[1],
+        a[2]*b[0] - a[0]*b[2],
+        a[0]*b[1] - a[1]*b[0],
+    ]
+}
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 }
@@ -124,6 +137,10 @@ mod tests {
         ).unwrap();
         assert_eq!(evidence.hypotheses.len(), 4);
         assert!((evidence.included_angle_deg - 90.0).abs() < 1.0e-9);
+        // Face normals are Y and Z; weld legs lie in the respective
+        // plate planes, so the first frame must be Z and -Y, not Y and Z.
+        assert_eq!(evidence.hypotheses[0].leg_a_direction, [0.0, 0.0, 1.0]);
+        assert_eq!(evidence.hypotheses[0].leg_b_direction, [0.0, -1.0, 0.0]);
         for frame in evidence.hypotheses {
             let a = frame.leg_a_direction;
             let b = frame.leg_b_direction;
