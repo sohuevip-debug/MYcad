@@ -1973,8 +1973,10 @@ impl MyCadApp {
     }
 
     fn refresh_weld_model_revision(&mut self) {
-        let Some(source_path) = self.current_file.clone() else {
+        let Some(_) = self.current_file.as_ref() else {
             self.current_model_revision = None;
+            self.weld_frame_evidence.clear();
+            self.weld_frame_selections.clear();
             self.status = "当前没有已加载的源模型，无法生成生产报告版本指纹".into();
             self.log(self.status.clone());
             return;
@@ -1997,6 +1999,8 @@ impl MyCadApp {
             }
             Err(error) => {
                 self.current_model_revision = None;
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
                 self.status = format!("模型修订指纹生成失败：{error:?}");
                 self.log(self.status.clone());
             }
