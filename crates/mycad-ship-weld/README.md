@@ -271,3 +271,8 @@ The host can create the manifest with `manifest_from_reviewed_straight_fillet` d
 
 
 The host-side one-call adapter `build_and_persist_reviewed_straight_fillet` now combines the existing Accepted-only builder with manifest creation and B-Rep persistence. The host must still resolve exactly the intended A/B parent solids from stable member identities and explicitly supply the selected frame and current model revision. The adapter will not choose a frame, merge fragmented member solids, or overwrite an existing artifact. It returns artifact paths and measured volume/fragment metadata for the UI to report.
+
+
+### Weld B-Rep artifact integrity (schema v2)
+
+The geometry artifact manifest now stores the SHA-256 digest of the exact serialized B-Rep stream. The digest is computed from the nominal bead plus retained fragments in their persisted order; save recomputes and compares it before committing files, and load checks it before asking OCCT to decode the B-Rep. A checksum mismatch is a hard restore error, even if a replacement shape happens to have the same solid count and volume. Schema v2 intentionally rejects older schema-v1 manifests rather than silently treating artifacts without a digest as verified. Temporary-file cleanup is attempted on write/rename failures; the two-file commit is rollback-protected but is not a filesystem-wide atomic transaction.
