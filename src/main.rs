@@ -71,7 +71,7 @@ fn point_segment_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     let ap = [point[0]-a[0], point[1]-a[1], point[2]-a[2]];
     let denom = ab.iter().map(|v| v*v).sum::<f64>();
     let t = if denom <= 1.0e-18 { 0.0 } else {
-        (ap.iter().zip(ab).map(|(x,y)| x*y).sum::<f64>() / denom).clamp(0.0, 1.0)
+        (ap.iter().zip(ab.iter()).map(|(x,y)| x*y).sum::<f64>() / denom).clamp(0.0, 1.0)
     };
     ((point[0]-(a[0]+ab[0]*t)).powi(2)
         +(point[1]-(a[1]+ab[1]*t)).powi(2)
@@ -1063,6 +1063,9 @@ impl MyCadApp {
         // rescanning and re-hashing every imported primitive for every candidate pair.
         let mut model_indices_by_member: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (index, model) in self.models.iter().enumerate() {
+            if model.hierarchy_keys.first().is_some_and(|key| key == "mycad-weld-artifact") {
+                continue;
+            }
             let document = source_document_for_model(model, self.current_file.as_ref());
             let key = if model.hierarchy_keys.is_empty() {
                 format!("{document}/unkeyed-primitive:{index}:{}", model.name)
