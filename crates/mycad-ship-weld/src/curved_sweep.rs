@@ -213,7 +213,7 @@ pub fn plan_curved_fillet_sweep(
         sections,
         status: CurvedSweepPlanStatus::ReadyForOcctPipeShell,
         solid_generated: false,
-        end_treatment: CurvedSweepEndTreatment::OpenSquareEnds,
+        end_treatment: CurvedSweepEndTreatment::SquarePlanarCaps,
     })
 }
 
