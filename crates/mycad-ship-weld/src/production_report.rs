@@ -484,6 +484,25 @@ mod scoped_network_tests {
     }
 
     #[test]
+    fn side_scoped_evidence_does_not_inherit_neighbour_weld_findings() {
+        let audit = WeldNetworkMitreAudit {
+            junctions: vec![WeldNetworkMitreJunctionAudit {
+                weld_a: side("W1", 100.0, 90.0),
+                weld_b: side("W2", 80.0, 20.0),
+                status: WeldNetworkMitreAuditStatus::RequiresReview,
+                reasons: vec!["weld_b_removal_exceeds_limit"],
+            }],
+            status: WeldNetworkMitreAuditStatus::RequiresReview,
+        };
+        let w1 = network_mitre_evidence_for_weld(&WeldId("W1".into()), "network.json", &audit);
+        let w2 = network_mitre_evidence_for_weld(&WeldId("W2".into()), "network.json", &audit);
+        assert_eq!(w1.status, WeldAuditStatus::WithinConfiguredLimits);
+        assert!(w1.findings.is_empty());
+        assert_eq!(w2.status, WeldAuditStatus::RequiresReview);
+        assert_eq!(w2.findings, vec!["junction_0:weld_b_removal_exceeds_limit"]);
+    }
+
+    #[test]
     fn missing_weld_junction_is_explicitly_reviewed() {
         let audit = WeldNetworkMitreAudit {
             junctions: vec![],
