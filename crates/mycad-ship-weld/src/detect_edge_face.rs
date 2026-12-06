@@ -141,13 +141,8 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
             for j in (i + 1)..paths.len() {
                 let a_meta = &paths[i];
                 let b_meta = &paths[j];
-                // A target planar face may be split into several coplanar
-                // B-Rep patches by seams, trims or import healing. Do not make
-                // target topology identity a continuity requirement: geometric
-                // endpoint, direction, dihedral and separation checks below are
-                // the continuity gate. Keep source direction fixed so paths
-                // discovered from opposite members are never stitched together.
                 if a_meta.source_is_solid_a != b_meta.source_is_solid_a
+                    || a_meta.target_face_topology_id != b_meta.target_face_topology_id
                     || (a_meta.dihedral_angle_deg - b_meta.dihedral_angle_deg).abs() > 3.0
                     || (a_meta.mean_separation_mm - b_meta.mean_separation_mm).abs() > tolerance_mm * 0.5
                     || a_meta.path_points_mm.len() < 2 || b_meta.path_points_mm.len() < 2
@@ -313,24 +308,6 @@ mod tests {
         ];
         merge_adjacent_seam_paths(&mut directions, 0.5);
         assert_eq!(directions.len(), 2);
-    }
-
-    #[test]
-    fn merges_continuous_seam_across_split_target_face_patches() {
-        let make = |edge_id, target_face, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
-            source_face_topology_id: 1, target_face_topology_id: target_face,
-            source_edge_topology_id: edge_id, source_is_solid_a: true,
-            path_length_mm: polyline_length_array(&points), matched_samples: 5,
-            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
-        };
-        let mut paths = vec![
-            make(30, 200, vec![[0.0,0.0,0.0],[10.0,0.0,0.0]]),
-            make(31, 201, vec![[10.02,0.0,0.0],[20.0,0.0,0.0]]),
-        ];
-        merge_adjacent_seam_paths(&mut paths, 0.5);
-        assert_eq!(paths.len(), 1);
-        assert!((paths[0].path_length_mm - 20.0).abs() < 0.1);
-        assert_eq!(paths[0].matched_samples, 10);
     }
 
     #[test]
