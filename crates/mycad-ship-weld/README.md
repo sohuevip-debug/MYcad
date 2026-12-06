@@ -238,3 +238,10 @@ The desktop weld panel now owns an in-memory production-report archive, can load
 The current desktop integration is intentionally conservative: it does not fabricate audit sections or create a “passed” production report. A report can only be appended once the host has real root-continuity, parent-interference, mitre-fitup and network-mitre audit results. The UI currently provides archive persistence and history/freshness display; automatic report generation and live execution of those four audits remain follow-up integration work.
 
 For archive lookup, the desktop currently scopes entries by archive ID and the full loaded source path. Projects that need portable cross-machine identity should replace this host-level scope with a persisted project UUID and a stable source-document identity.
+
+
+### Revision-gated production report creation and audit detail UI
+
+The host can now call `append_weld_production_report_from_geometry_audits` with the four typed audit results and both the revision measured by those audits and the host's current model revision. The operation rejects empty or mismatched revisions before building the report, then appends only after report and archive validation succeed. It is transactional with respect to the archive: a stale-evidence rejection or report/archive error does not append a partial entry.
+
+The desktop review panel expands the latest report into its individual audit sections, numeric metrics, evidence references, findings and missing required sections. It still does not synthesize root samples, parent B-Rep intersections, reviewed mitre face correspondences or network execution results. Those must be produced by the real geometry workflow and supplied to the typed append API; until then no report is generated or marked as passed.
