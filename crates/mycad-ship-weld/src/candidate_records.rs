@@ -116,17 +116,24 @@ fn sample_identity_path(path: &WeldPath, requested_spacing_mm: f64) -> Option<Ve
     if !path.closed { stations.push(total); }
     if stations.is_empty() { return None; }
     let mut samples=Vec::with_capacity(stations.len());
+    let mut segment_index=0usize;
+    let mut segment_start=0.0f64;
     for station in stations {
-        let mut remaining=station; let mut point=None;
-        for (i,length) in lengths.iter().copied().enumerate() {
-            if remaining<=length || i+1==lengths.len() {
-                let a=path.points_mm[i]; let b=path.points_mm[(i+1)%path.points_mm.len()];
-                let t=if length<=1.0e-12 {0.0} else {(remaining/length).clamp(0.0,1.0)};
-                point=Some([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]); break;
-            }
-            remaining-=length;
+        while segment_index+1<lengths.len()
+            && station>segment_start+lengths[segment_index] {
+            segment_start+=lengths[segment_index];
+            segment_index+=1;
         }
-        samples.push(point?);
+        let length=lengths[segment_index];
+        let a=path.points_mm[segment_index];
+        let b=path.points_mm[(segment_index+1)%path.points_mm.len()];
+        let t=if length<=1.0e-12 {0.0}
+            else {((station-segment_start)/length).clamp(0.0,1.0)};
+        samples.push([
+            a[0]+(b[0]-a[0])*t,
+            a[1]+(b[1]-a[1])*t,
+            a[2]+(b[2]-a[2])*t,
+        ]);
     }
     Some(samples)
 }

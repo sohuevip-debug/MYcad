@@ -55,7 +55,6 @@ pub fn classify_edge_face_candidates(
             || !path.mean_separation_mm.is_finite() || path.mean_separation_mm < 0.0
             || !path.dihedral_angle_deg.is_finite()
             || !report.tolerance_mm.is_finite() || report.tolerance_mm <= 0.0
-            || (report.tolerance_mm == 0.0 && path.mean_separation_mm > 0.0)
         {
             return None;
         }
