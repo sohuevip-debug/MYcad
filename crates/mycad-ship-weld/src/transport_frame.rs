@@ -6,7 +6,7 @@
 //! a separate adapter task. Closed loops and cusp/reversal vertices are
 //! rejected rather than receiving an arbitrary seam twist.
 
-use crate::occt_weld::FilletFrame;
+use crate::occt_weld::FilletFrame;\n
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransportFrameError {
@@ -15,8 +15,7 @@ pub enum TransportFrameError {
     InvalidNormal,
     UnsupportedIncludedAngle,
     CuspOrReversal,
-    InvalidTolerance,
-}
+    InvalidTolerance,\n    InvalidSamplingConfig,\n    FaceNormalUnavailable,\n    EdgeSamplingFailed,\n}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransportedFrame {
@@ -165,6 +164,81 @@ pub fn transported_fillet_frame_hypotheses(
         }).collect(),
     };
     Ok([make(1.0,1.0), make(1.0,-1.0), make(-1.0,1.0), make(-1.0,-1.0)])
+}
+
+
+/// Sampling controls for converting an OCCT B-Rep edge into a centreline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrepEdgeSamplingConfig {
+    /// Linear tessellation deflection in millimetres.
+    pub deflection_linear_mm: f64,
+    /// Angular tessellation deflection in radians.
+    pub deflection_angular_rad: f64,
+    /// Hard cap on retained centreline samples (endpoints are preserved).
+    pub max_samples: usize,
+}
+
+impl Default for BrepEdgeSamplingConfig {
+    fn default() -> Self {
+        Self { deflection_linear_mm: 0.1, deflection_angular_rad: 0.08, max_samples: 2048 }
+    }
+}
+
+/// Sample a real B-Rep edge and derive review-only transported section frames
+/// from the two adjacent planar face normals. This is the bridge between
+/// topology-based seam evidence and the polyline transport implementation.
+pub fn transported_fillet_frames_for_brep_edge(
+    edge: &cadrum::Edge,
+    face_a: &cadrum::Face,
+    face_b: &cadrum::Face,
+    sampling: BrepEdgeSamplingConfig,
+    angular_tolerance_deg: f64,
+) -> Result<[TransportedFrameHypothesis; 4], TransportFrameError> {
+    if !sampling.deflection_linear_mm.is_finite()
+        || sampling.deflection_linear_mm <= 0.0
+        || !sampling.deflection_angular_rad.is_finite()
+        || sampling.deflection_angular_rad <= 0.0
+        || sampling.deflection_angular_rad > std::f64::consts::PI
+        || sampling.max_samples < 2
+    {
+        return Err(TransportFrameError::InvalidSamplingConfig);
+    }
+    let normal_a = face_a.surface().ok_or(TransportFrameError::FaceNormalUnavailable)?.axis_z;
+    let normal_b = face_b.surface().ok_or(TransportFrameError::FaceNormalUnavailable)?.axis_z;
+    let tessellation = cadrum::Tessellation {
+        deflection_linear: sampling.deflection_linear_mm,
+        deflection_angular: sampling.deflection_angular_rad,
+        relative_linear: false,
+    };
+    let raw = edge.approximation_segments(tessellation);
+    let points = normalize_edge_samples(raw, sampling.max_samples)?;
+    transported_fillet_frame_hypotheses(
+        &points, normal_a.to_array(), normal_b.to_array(), angular_tolerance_deg,
+    )
+}
+
+fn normalize_edge_samples(
+    raw: Vec<cadrum::DVec3>,
+    maximum: usize,
+) -> Result<Vec<[f64; 3]>, TransportFrameError> {
+    if maximum < 2 { return Err(TransportFrameError::InvalidSamplingConfig); }
+    let mut points: Vec<[f64; 3]> = Vec::with_capacity(raw.len());
+    for point in raw {
+        if !point.is_finite() { continue; }
+        let value = point.to_array();
+        if points.last().is_none_or(|last| length(sub(value, *last)) > 1.0e-8) {
+            points.push(value);
+        }
+    }
+    if points.len() < 2 { return Err(TransportFrameError::EdgeSamplingFailed); }
+    if points.len() > maximum {
+        let last = points.len() - 1;
+        points = (0..maximum).map(|i| points[i * last / (maximum - 1)]).collect();
+    }
+    if length(sub(points[0], *points.last().expect("two samples checked"))) <= 1.0e-9 {
+        return Err(TransportFrameError::ClosedPathRequiresHolonomyPolicy);
+    }
+    Ok(points)
 }
 
 fn dot(a: [f64;3], b: [f64;3]) -> f64 { a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
