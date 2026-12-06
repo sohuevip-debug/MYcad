@@ -245,3 +245,23 @@ For archive lookup, the desktop currently scopes entries by archive ID and the f
 The host can now call `append_weld_production_report_from_geometry_audits` with the four typed audit results and both the revision measured by those audits and the host's current model revision. The operation rejects empty or mismatched revisions before building the report, then appends only after report and archive validation succeed. It is transactional with respect to the archive: a stale-evidence rejection or report/archive error does not append a partial entry.
 
 The desktop review panel expands the latest report into its individual audit sections, numeric metrics, evidence references, findings and missing required sections. It still does not synthesize root samples, parent B-Rep intersections, reviewed mitre face correspondences or network execution results. Those must be produced by the real geometry workflow and supplied to the typed append API; until then no report is generated or marked as passed.
+
+
+### Persistent reviewed weld B-Rep artifacts
+
+The `geometry_artifact` module persists the actual OCCT geometry returned by a
+review-gated build: one nominal bead followed by every retained fragment after
+parent-member clearance trimming. A JSON manifest records the weld ID, stable
+parent-member IDs, model revision, explicitly confirmed side, selected frame
+axes, leg size, volume audit values, fragment count, and B-Rep filename.
+Loading restores the nominal bead and trimmed fragments in that exact order
+and rechecks B-Rep validity, solid count, and recorded volumes.
+
+The manifest deliberately does not persist OCCT face/edge indices. Those are
+session-local topology details, not stable identities. Artifact filenames are
+validated as single path components to prevent a manifest from escaping its
+artifact directory. A geometry artifact is not a manufacturing approval and
+must be treated as stale whenever its recorded model revision differs from
+the current source model revision. The host application still needs to provide
+a user-reviewed frame/side and explicitly invoke the save/load API; this
+storage layer does not infer weld orientation or silently regenerate geometry.
