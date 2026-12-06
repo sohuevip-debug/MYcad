@@ -11,6 +11,7 @@ pub mod thickness;
 pub mod detect_edge_face;
 pub mod detect_edge_edge;
 pub mod classify_edge_edge;
+pub mod classify_lap;
 pub mod recognition;
 pub mod member_geometry;
 pub mod classify;
@@ -31,6 +32,7 @@ pub use detection::{detect_candidates, members_from_imported_models, DetectionEr
 pub use classify::{classify_edge_face_candidates, ClassifiedJointCandidate, EvidenceStrength};
 pub use detect_edge_edge::{find_edge_edge_paths, EdgeEdgeConfig, EdgeEdgePathEvidence, EdgeEdgeReport};
 pub use classify_edge_edge::classify_edge_edge_candidates;
+pub use classify_lap::classify_lap_candidates;
 pub use recognition::{recognize_member_pair_joints, JointRecognitionReport};
 pub use member_geometry::{enrich_member_from_brep_mm, MemberGeometryReport};
 pub use thickness::{infer_plate_thickness, ThicknessConfig, ThicknessPairEvidence, ThicknessReport, ThicknessStatus};
