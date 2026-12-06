@@ -51,17 +51,17 @@ pub fn build_reviewed_straight_fillet(
     if record.review_status != ReviewStatus::Accepted {
         return Err(ReviewedBuildError::ReviewNotAccepted);
     }
-    if !matches!(record.joint_type, JointType::Fillet | JointType::Tee | JointType::Corner) {
+    if !matches!(&record.joint_type, JointType::Fillet | JointType::Tee | JointType::Corner) {
         return Err(ReviewedBuildError::UnsupportedJoint);
     }
-    if !matches!(record.side, WeldSide::Arrow | WeldSide::Other) {
+    if !matches!(&record.side, WeldSide::Arrow | WeldSide::Other) {
         return Err(ReviewedBuildError::WeldSideNotSelected);
     }
     if record.continuity != WeldContinuity::Continuous {
         return Err(ReviewedBuildError::UnsupportedContinuity);
     }
-    let leg_mm = match record.size {
-        WeldSize::FilletLeg { leg_mm } => leg_mm,
+    let leg_mm = match &record.size {
+        WeldSize::FilletLeg { leg_mm } => *leg_mm,
         _ => return Err(ReviewedBuildError::UnsupportedWeldSize),
     };
     if record.path.closed {
