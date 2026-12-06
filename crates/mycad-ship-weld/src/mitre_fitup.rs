@@ -72,6 +72,25 @@ pub enum MitreFitupError {
 /// Aggregate corresponding points sampled from two already-trimmed mitre
 /// end faces. Positive normal gap is clearance; negative is overlap.
 /// A fit-up within configured limits is not a weld-code or strength approval.
+fn validate_mitre_fitup_sampling_config(config: MitreFitupConfig) -> Result<(), MitreFitupError> {
+    if config.minimum_samples == 0
+        || !config.maximum_absolute_normal_gap_mm.is_finite()
+        || config.maximum_absolute_normal_gap_mm < 0.0
+        || !config.maximum_lateral_offset_mm.is_finite()
+        || config.maximum_lateral_offset_mm < 0.0
+        || !config.maximum_normal_gap_spread_mm.is_finite()
+        || config.maximum_normal_gap_spread_mm < 0.0
+        || !config.edge_sampling_deflection_mm.is_finite()
+        || config.edge_sampling_deflection_mm <= 0.0
+        || !config.edge_sampling_angular_rad.is_finite()
+        || config.edge_sampling_angular_rad <= 0.0
+        || config.edge_sampling_angular_rad > std::f64::consts::PI
+    {
+        return Err(MitreFitupError::InvalidTolerance);
+    }
+    Ok(())
+}
+
 pub fn measure_mitre_fitup(
     samples: &[MitreFitupSample],
     config: MitreFitupConfig,
@@ -413,6 +432,7 @@ pub fn measure_mitre_end_faces(
     face_b: &Face,
     config: MitreFitupConfig,
 ) -> Result<MitreFitupMeasurement, MitreFitupError> {
+    validate_mitre_fitup_sampling_config(config)?;
     let surface_a = face_a.surface().ok_or(MitreFitupError::UnsupportedSurface)?;
     let surface_b = face_b.surface().ok_or(MitreFitupError::UnsupportedSurface)?;
     if !matches!(surface_a.kind, SurfaceKind::Plane)
@@ -686,6 +706,15 @@ pub fn validate_mitre_junction_review_records(
         }
         if !keys.insert(record.junction_key.as_str()) {
             return Err(MitreReviewStoreError::DuplicateJunctionKey);
+        }
+        let normal_a = DVec3::from_array(record.face_a_signature.outward_normal);
+        let normal_b = DVec3::from_array(record.face_b_signature.outward_normal);
+        if !normal_a.is_finite() || !normal_b.is_finite()
+            || (normal_a.length() - 1.0).abs() > 1.0e-6
+            || (normal_b.length() - 1.0).abs() > 1.0e-6
+            || normal_a.dot(normal_b) > -0.98
+        {
+            return Err(MitreReviewStoreError::InvalidRecord);
         }
         for signature in [record.face_a_signature, record.face_b_signature] {
             let normal = DVec3::from_array(signature.outward_normal);
