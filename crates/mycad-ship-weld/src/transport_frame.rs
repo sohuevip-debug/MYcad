@@ -215,7 +215,12 @@ pub fn transported_fillet_frames_for_brep_edge(
         deflection_angular: sampling.deflection_angular_rad,
         relative_linear: false,
     };
-    let raw = edge.approximation_segments(tessellation);
+    let mut raw = edge.approximation_segments(tessellation);
+    // OCCT may return fewer than two approximation samples for a linear or
+    // very short edge. Match the edge-edge detector's endpoint fallback.
+    if raw.len() < 2 {
+        raw = vec![edge.start_point(), edge.end_point()];
+    }
     let points = normalize_edge_samples(raw, sampling.max_samples)?;
     transported_fillet_frame_hypotheses(
         &points, normal_a.to_array(), normal_b.to_array(), angular_tolerance_deg,
