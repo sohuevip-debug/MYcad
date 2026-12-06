@@ -164,3 +164,12 @@ Serialization makes the evidence storable; it does not itself add a project sche
 OCCT `Face::id()` is explicitly session/topology-local and must not be persisted as the only face reference. The fit-up adapter now exposes `mitre_face_signature(face)` to capture a serializable planar-face signature (trimmed area, projected centre, outward normal, and plane origin), and `find_faces_matching_mitre_signature(solid, signature, config)` to search a rebuilt B-Rep. Matching checks centre displacement, relative area change, plane deviation, and outward-normal alignment.
 
 The resolver returns all matches in stable topology-ID order. Zero matches means the reviewed face could not be re-established; multiple matches mean the reference is ambiguous. Both cases require review. Even a unique match is a geometric heuristic, not a persistent topological naming guarantee; the host should retain the original review decision and record the re-resolution result.
+
+
+### Persistent mitre-junction face review references
+
+`MitreJunctionReviewRecord` binds a stable junction key and the two stable weld IDs to geometric signatures captured from the reviewer-selected planar cut faces. The record can be serialized with Serde and may include the latest fit-up measurement and a reviewer note. OCCT topology IDs are deliberately excluded from the durable record.
+
+After a Boolean rebuild or file reload, `resolve_mitre_junction_review_faces` re-resolves both signatures against their respective final solids. It returns explicit missing, ambiguous, or unique-pair states. Only a unique match on each side exposes session-local face IDs; all other states return no selected IDs and require renewed reviewer action. The opposed-normal condition is checked again. This is a geometry-signature heuristic, not persistent topological naming, and a unique match does not imply fit-up acceptance.
+
+`create_mitre_junction_review_record` captures the selected faces and weld/junction identity without accepting the weld. The caller remains responsible for persisting the record alongside its project data, refreshing the measurement after geometry changes, and retaining human approval separately. The existing `WeldProject` schema is intentionally unchanged in this step to avoid silently invalidating existing project files; host integration can add a versioned project extension in a dedicated migration.
