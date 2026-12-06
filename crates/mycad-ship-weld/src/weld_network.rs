@@ -154,7 +154,6 @@ pub fn execute_weld_network_mitres_local(
         let mut plane_a = junction.plane.clone();
         let original_a = bead_map.get(weld_a).ok_or(WeldNetworkExecutionError::MissingBead)?;
         let input_a: f64 = original_a.iter().map(Solid::volume).sum();
-        let count_a_before = original_a.len();
         let mut output_a = Vec::new();
         for fragment in original_a {
             let trimmed = trim_weld_bead_by_local_mitre_window(
@@ -220,7 +219,6 @@ pub fn execute_weld_network_mitres_local(
             priority_b: junction.weld_b_priority,
             pair,
         });
-        let _ = count_a_before;
     }
     Ok(WeldNetworkMitreExecution { junctions: results })
 }
@@ -338,6 +336,50 @@ mod tests {
             priority: vec![WeldId("W1".into()), WeldId("W2".into()), WeldId("W3".into())],
             junctions,
         }
+    }
+
+    fn local_plane(a: &str, b: &str, x: f64) -> WeldMitrePlane {
+        WeldMitrePlane {
+            weld_a: WeldId(a.into()),
+            weld_b: WeldId(b.into()),
+            point_mm: [x, 0.0, 0.0],
+            normal: [1.0, 0.0, 0.0],
+            offset_mm: x,
+            bisector: MitreBisector::Difference,
+            retained_side: RetainedHalfSpace::Positive,
+            linear_tolerance_mm: 1.0e-6,
+        }
+    }
+
+    #[test]
+    fn local_execution_sequentially_trims_shared_weld_only_near_each_junction() {
+        let plan = WeldNetworkMitrePlan {
+            priority: vec![WeldId("W1".into()), WeldId("W2".into()), WeldId("W3".into())],
+            junctions: vec![
+                PlannedWeldMitre { weld_a_priority: 0, weld_b_priority: 1, plane: local_plane("W1", "W2", -4.0) },
+                PlannedWeldMitre { weld_a_priority: 0, weld_b_priority: 2, plane: local_plane("W1", "W3", 4.0) },
+            ],
+        };
+        let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let c = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let beads = vec![
+            (WeldId("W1".into()), &a),
+            (WeldId("W2".into()), &b),
+            (WeldId("W3".into()), &c),
+        ];
+        let left = WeldMitreWindow { min_mm: [-6.0, -2.0, -2.0], max_mm: [-2.0, 2.0, 2.0] };
+        let right = WeldMitreWindow { min_mm: [2.0, -2.0, -2.0], max_mm: [6.0, 2.0, 2.0] };
+        let windows = vec![
+            (WeldId("W1".into()), WeldId("W2".into()), left),
+            (WeldId("W1".into()), WeldId("W3".into()), right),
+        ];
+        let result = execute_weld_network_mitres_local(&plan, &beads, &windows, 1.0e-8).unwrap();
+        assert_eq!(result.junctions.len(), 2);
+        let second_w1 = &result.junctions[1].pair.trimmed_a;
+        assert!((second_w1.nominal_volume_mm3 - 304.0).abs() < 1.0e-5);
+        assert!((second_w1.retained_volume_mm3 - 288.0).abs() < 1.0e-5);
+        assert!(second_w1.fragments.iter().all(Solid::is_valid));
     }
 
     #[test]
