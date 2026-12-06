@@ -213,3 +213,10 @@ The adapter preserves each source audit's status and does not soften a `Requires
 ### Per-weld network audit attribution
 
 Use `build_weld_production_report_for_weld` when producing a report for an individual `WeldId`. Network-mitre evidence is filtered to junction sides that actually reference that weld; a failing, unrelated junction elsewhere in the network no longer contaminates this weld's report. Conversely, a weld with no matching network junction is explicitly marked `RequiresReview` rather than silently inheriting the network's global status. The adapter records only that weld-side volume/removal/fragment metrics and retains junction-indexed reasons for its matching junctions. Junction indices refer to the source audit ordering, not persistent junction identifiers.
+
+
+### Immutable production-report archive and model freshness
+
+The report sidecar now has a versioned archive envelope (`WeldProductionReportArchive`) that associates each immutable report snapshot with a project ID and source document while preserving the editable `WeldProject` schema. Append rejects duplicate report IDs and duplicate project/document/weld/model-revision snapshots; existing entries are never overwritten. JSON save/load validates every nested report and the archive schema.
+
+Before displaying or using a historical report, call `weld_production_report_freshness(report, current_model_revision)`. Only an exact non-empty revision match is `Current`; changed or unavailable revisions become `StaleRequiresReview`. The archive deliberately does not calculate the model hash: the host must supply a deterministic revision derived from the actual source model and relevant geometry/configuration inputs. A filename or modification timestamp alone is not a safe geometry revision. This is a history/freshness boundary, not a manufacturing release.
