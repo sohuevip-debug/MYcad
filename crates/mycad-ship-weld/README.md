@@ -117,3 +117,10 @@ Both network executors now return `WeldNetworkMitreExecution.final_welds` in the
 `execute_weld_network_mitres_oriented_local` applies one such oriented window per planned weld pair, preserving the same deterministic sequential-fragment semantics as the axis-aligned executor. The oriented-window regression fixture includes two spatially separated junctions on one continuous weld. Window sizing and frame selection remain explicit engineering inputs; this API does not infer a safe window from path curvature or adjacent-member geometry.
 
 The axis-aligned implementation was also corrected to pass the actual `min_mm` and `max_mm` corners to `Solid::cube`. In cadrum, that constructor accepts two opposite corners, not a centre and size vector. The regression fixture now places the continuous bead across both junction locations, so each local cut is spatially meaningful.
+
+
+### Junction execution audit (geometry-only)
+
+`audit_weld_network_mitre_execution` produces deterministic per-junction and per-side metrics from the actual Boolean results: input volume, retained volume, removed-volume fraction, and retained fragment count. The caller supplies a maximum removed fraction and maximum fragment count. A no-op cut, excessive removed fraction, or excessive fragmentation is marked `RequiresReview`; the API never marks a junction as manufacturing-approved. It also verifies that reported retained volume agrees with the sum of the returned B-Rep fragment volumes.
+
+This audit intentionally does **not** claim to measure the physical gap between the two mitre end faces, their positional deviation, residual face overlap, parent-member interference, weld throat, or ISO 2553 compliance. Those require explicit OCCT face/surface distance and intersection analysis, and remain separate work items. The configurable limits are review thresholds only, not code-based acceptance criteria.
