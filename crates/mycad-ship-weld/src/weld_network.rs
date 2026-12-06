@@ -581,6 +581,7 @@ pub enum WeldNetworkExecutionError {
     MissingWindow,
     DuplicateWindow,
     UnexpectedWindow,
+    InvalidAuditConfig,
     Geometry(WeldSolidError),
 }
 
