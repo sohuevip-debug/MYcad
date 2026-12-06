@@ -423,3 +423,64 @@ pub fn build_weld_production_report_for_weld(
     }
     build_weld_production_report(report_id, weld_id.0.clone(), model_revision, audits)
 }
+
+
+#[cfg(test)]
+mod scoped_network_tests {
+    use super::*;
+    use crate::weld_network::{
+        WeldNetworkMitreAudit, WeldNetworkMitreAuditStatus,
+        WeldNetworkMitreJunctionAudit, WeldNetworkMitreSideAudit,
+    };
+    use crate::WeldId;
+
+    fn side(id: &str, input: f64, retained: f64) -> WeldNetworkMitreSideAudit {
+        WeldNetworkMitreSideAudit {
+            weld_id: WeldId(id.to_string()),
+            input_volume_mm3: input,
+            retained_volume_mm3: retained,
+            removed_fraction: if input > 0.0 { (input - retained) / input } else { 0.0 },
+            fragment_count: 1,
+        }
+    }
+
+    #[test]
+    fn network_evidence_is_scoped_to_requested_weld() {
+        let audit = WeldNetworkMitreAudit {
+            junctions: vec![
+                WeldNetworkMitreJunctionAudit {
+                    weld_a: side("W1", 100.0, 90.0),
+                    weld_b: side("W2", 80.0, 70.0),
+                    status: WeldNetworkMitreAuditStatus::WithinConfiguredLimits,
+                    reasons: vec![],
+                },
+                WeldNetworkMitreJunctionAudit {
+                    weld_a: side("W3", 60.0, 10.0),
+                    weld_b: side("W4", 50.0, 20.0),
+                    status: WeldNetworkMitreAuditStatus::RequiresReview,
+                    reasons: vec!["unrelated_junction_review"],
+                },
+            ],
+            // Global review must not contaminate W1's scoped result.
+            status: WeldNetworkMitreAuditStatus::RequiresReview,
+        };
+        let evidence = network_mitre_evidence_for_weld(&WeldId("W1".into()), "network.json", &audit);
+        assert_eq!(evidence.status, WeldAuditStatus::WithinConfiguredLimits);
+        assert_eq!(evidence.metrics["junction_count"], 1.0);
+        assert_eq!(evidence.metrics["input_volume_mm3"], 100.0);
+        assert_eq!(evidence.metrics["retained_volume_mm3"], 90.0);
+        assert!(evidence.findings.is_empty());
+    }
+
+    #[test]
+    fn missing_weld_junction_is_explicitly_reviewed() {
+        let audit = WeldNetworkMitreAudit {
+            junctions: vec![],
+            status: WeldNetworkMitreAuditStatus::WithinConfiguredLimits,
+        };
+        let evidence = network_mitre_evidence_for_weld(&WeldId("W-not-found".into()), "network.json", &audit);
+        assert_eq!(evidence.status, WeldAuditStatus::RequiresReview);
+        assert_eq!(evidence.metrics["junction_count"], 0.0);
+        assert!(evidence.findings.iter().any(|item| item == "no_network_mitre_junction_found_for_weld"));
+    }
+}
