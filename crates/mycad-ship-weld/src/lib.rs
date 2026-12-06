@@ -23,6 +23,8 @@ pub mod path;
 pub mod iso2553;
 pub mod occt_weld;
 pub mod reviewed_build;
+pub mod reviewed_curved_build;
+pub use reviewed_curved_build::{build_reviewed_curved_fillet, ReviewedCurvedBuildError, ReviewedCurvedWeldGeometry};
 pub use reviewed_build::{build_reviewed_straight_fillet, ReviewedBuildError, ReviewedWeldGeometry};
 pub mod weld_frame;
 pub use weld_frame::{fillet_frame_hypotheses, WeldFrameError, WeldFrameEvidence};
