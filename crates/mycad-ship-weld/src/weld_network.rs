@@ -3,6 +3,8 @@
 //! A caller-supplied weld order defines ownership/priority. This module plans
 //! pairwise mitres only; it never edits solids or guesses junction topology.
 use std::collections::{HashMap, HashSet};
+use cadrum::Solid;
+use crate::occt_weld::{trim_weld_pair_at_mitre_plane, WeldMitrePairTrimResult, WeldSolidError};
 use crate::mitre::{plan_weld_mitre, MitrePlanError, WeldMitrePlane, WeldMitreRequest};
 use crate::WeldId;
 
@@ -84,6 +86,96 @@ pub fn plan_weld_network_mitres(
     })
 }
 
+
+/// Geometry execution result for one explicitly planned pair.
+#[derive(Debug)]
+pub struct WeldNetworkMitreJunctionResult {
+    pub weld_a: WeldId,
+    pub weld_b: WeldId,
+    pub priority_a: usize,
+    pub priority_b: usize,
+    pub pair: WeldMitrePairTrimResult,
+}
+
+/// All pairwise mitres executed successfully. Results remain separate solids;
+/// this executor neither fuses beads nor silently drops small fragments.
+#[derive(Debug)]
+pub struct WeldNetworkMitreExecution {
+    pub junctions: Vec<WeldNetworkMitreJunctionResult>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldNetworkExecutionError {
+    EmptyJunctions,
+    DuplicateBeadId,
+    MissingBead,
+    InvalidPriorityReference,
+    SharedWeldMultipleJunctionsUnsupported,
+    Geometry(WeldSolidError),
+}
+
+/// Execute a network plan against supplied nominal bead B-Reps. To avoid
+/// globally clipping one continuous bead at several spatially distinct
+/// junctions, this first executor deliberately accepts only disjoint pairs.
+/// A shared weld requires a bounded/local mitre tool before it can be handled
+/// safely. The function returns no partial result if any pair operation fails.
+pub fn execute_weld_network_mitres(
+    plan: &WeldNetworkMitrePlan,
+    beads: &[(WeldId, &Solid)],
+    minimum_fragment_volume_mm3: f64,
+) -> Result<WeldNetworkMitreExecution, WeldNetworkExecutionError> {
+    if plan.junctions.is_empty() {
+        return Err(WeldNetworkExecutionError::EmptyJunctions);
+    }
+    let mut bead_map: HashMap<&WeldId, &Solid> = HashMap::with_capacity(beads.len());
+    for (id, solid) in beads {
+        if bead_map.insert(id, *solid).is_some() {
+            return Err(WeldNetworkExecutionError::DuplicateBeadId);
+        }
+    }
+    let mut used = HashSet::new();
+    for junction in &plan.junctions {
+        if junction.weld_a_priority >= plan.priority.len()
+            || junction.weld_b_priority >= plan.priority.len()
+            || junction.weld_a_priority >= junction.weld_b_priority
+            || plan.priority[junction.weld_a_priority] != junction.plane.weld_a
+            || plan.priority[junction.weld_b_priority] != junction.plane.weld_b
+        {
+            return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+        }
+        if !used.insert(junction.plane.weld_a.clone())
+            || !used.insert(junction.plane.weld_b.clone())
+        {
+            return Err(WeldNetworkExecutionError::SharedWeldMultipleJunctionsUnsupported);
+        }
+        if !bead_map.contains_key(&junction.plane.weld_a)
+            || !bead_map.contains_key(&junction.plane.weld_b)
+        {
+            return Err(WeldNetworkExecutionError::MissingBead);
+        }
+    }
+
+    let mut results = Vec::with_capacity(plan.junctions.len());
+    for junction in &plan.junctions {
+        let weld_a = &plan.priority[junction.weld_a_priority];
+        let weld_b = &plan.priority[junction.weld_b_priority];
+        let bead_a = bead_map.get(weld_a).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let bead_b = bead_map.get(weld_b).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let pair = trim_weld_pair_at_mitre_plane(
+            weld_a, bead_a, weld_b, bead_b, &junction.plane,
+            minimum_fragment_volume_mm3,
+        ).map_err(WeldNetworkExecutionError::Geometry)?;
+        results.push(WeldNetworkMitreJunctionResult {
+            weld_a: weld_a.clone(),
+            weld_b: weld_b.clone(),
+            priority_a: junction.weld_a_priority,
+            priority_b: junction.weld_b_priority,
+            pair,
+        });
+    }
+    Ok(WeldNetworkMitreExecution { junctions: results })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +200,44 @@ mod tests {
             priority: vec![WeldId("W1".into()), WeldId("W2".into()), WeldId("W3".into())],
             junctions,
         }
+    }
+
+    #[test]
+    fn execution_rejects_a_weld_used_at_multiple_global_mitre_planes() {
+        let plan = plan_weld_network_mitres(&request(vec![
+            pair("W1", "W2"), pair("W1", "W3"),
+        ])).unwrap();
+        let a = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let b = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let c = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let beads = vec![
+            (WeldId("W1".into()), &a),
+            (WeldId("W2".into()), &b),
+            (WeldId("W3".into()), &c),
+        ];
+        assert_eq!(
+            execute_weld_network_mitres(&plan, &beads, 1.0e-8).err(),
+            Some(WeldNetworkExecutionError::SharedWeldMultipleJunctionsUnsupported),
+        );
+    }
+
+    #[test]
+    fn execution_rejects_missing_or_duplicate_bead_identity() {
+        let plan = plan_weld_network_mitres(&request(vec![pair("W1", "W2")])).unwrap();
+        let a = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let b = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        assert_eq!(
+            execute_weld_network_mitres(&plan, &[(WeldId("W1".into()), &a)], 0.0).err(),
+            Some(WeldNetworkExecutionError::MissingBead),
+        );
+        assert_eq!(
+            execute_weld_network_mitres(&plan, &[
+                (WeldId("W1".into()), &a),
+                (WeldId("W1".into()), &a),
+                (WeldId("W2".into()), &b),
+            ], 0.0).err(),
+            Some(WeldNetworkExecutionError::DuplicateBeadId),
+        );
     }
 
     #[test]
