@@ -183,3 +183,12 @@ The review records also have dedicated `save_mitre_junction_reviews_json` and `l
 `audit_weld_bead_parent_interference` measures OCCT Boolean common volume between a nominal weld bead and each explicitly identified parent-member B-Rep. It reports per-member intersection volume and the fraction of nominal bead volume, with caller-configurable review thresholds. Duplicate/blank member keys, invalid solids, malformed thresholds, and Boolean failures are rejected rather than interpreted as zero interference.
 
 This measurement is deliberately performed on the nominal bead before parent subtraction. A conventional fillet weld may intentionally penetrate the parent members so that subsequent subtraction exposes the intended external bead surface; therefore a non-zero common volume is not automatically a defect. The result only flags values outside the supplied limits and never declares a weld acceptable. Pairwise volumes are reported independently; their sum can double-count regions where parent members overlap and is not the volume of a parent-solid union. The audit does not measure root gap, weld throat, lack of fusion, or surface contact quality.
+
+
+### Sampled weld-root continuity audit
+
+The `root_continuity` module aggregates paired root-line probes from the final retained weld B-Rep and the reviewed parent-member root line. Each probe carries path chainage, an expected root point, and an optional corresponding point found on the actual bead. Missing correspondence is explicit; it is never replaced with a zero-distance sample.
+
+`measure_root_continuity` checks monotonic chainage, finite coordinates, endpoint coverage, maximum root deviation, total uncovered length, and longest uncovered run. An interval is conservatively classified uncovered if either endpoint has no bead correspondence or either endpoint exceeds the deviation threshold. Unsampled leading/trailing path lengths are also counted as uncovered. The report is a sampled geometric indicator, not a mathematical proof that no sub-sample crack exists.
+
+The geometry adapter must obtain expected/observed point pairs from the actual B-Rep using a documented projection/closest-point policy and a sampling density appropriate to local curvature and bead dimensions. A result within configured limits does not prove fusion, penetration quality, weld throat, or code compliance; all thresholds remain caller-defined engineering review limits.
