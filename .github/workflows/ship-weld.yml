@@ -171,6 +171,77 @@ jobs:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo test -p mycad --no-run --features cadrum/source
 
+      - name: Build MYcad release executable
+        shell: pwsh
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --bin mycad --features cadrum/source
+          if ($LASTEXITCODE -ne 0) { throw "MYcad release build failed with exit code $LASTEXITCODE" }
+          $exe = Join-Path $env:GITHUB_WORKSPACE "target/release/mycad.exe"
+          if (!(Test-Path $exe -PathType Leaf)) { throw "Release executable was not produced: $exe" }
+
+      - name: Package MYcad Windows x64 delivery
+        shell: pwsh
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
+        run: |
+          $ErrorActionPreference = "Stop"
+          $shortSha = $env:GITHUB_SHA.Substring(0, 12)
+          $packageName = "MYcad-windows-x64-$shortSha"
+          $packageDir = Join-Path $env:RUNNER_TEMP $packageName
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "target/release/mycad.exe") $packageDir
+
+          # cadrum links OCCT as static libraries; include the MSVC CRT DLLs
+          # needed by the /MD build when they are present on the hosted runner.
+          $systemDir = Join-Path $env:WINDIR "System32"
+          foreach ($pattern in @("vcruntime*.dll", "msvcp*.dll", "concrt*.dll", "vcomp*.dll")) {
+            Get-ChildItem -Path (Join-Path $systemDir $pattern) -ErrorAction SilentlyContinue |
+              ForEach-Object { Copy-Item $_.FullName $packageDir -Force }
+          }
+
+          $licensePath = Join-Path $env:GITHUB_WORKSPACE "LICENSE"
+          if (Test-Path $licensePath) { Copy-Item $licensePath $packageDir }
+          $occtLicense = Get-ChildItem -Path $env:OCCT_ROOT -File |
+            Where-Object { $_.Name -match "LICENSE" } | Select-Object -First 1
+          $occtException = Get-ChildItem -Path $env:OCCT_ROOT -File |
+            Where-Object { $_.Name -match "EXCEPTION" } | Select-Object -First 1
+          if ($occtLicense) { Copy-Item $occtLicense.FullName $packageDir }
+          if ($occtException) { Copy-Item $occtException.FullName $packageDir }
+
+          @"
+          MYcad Windows x64
+          Build commit: $env:GITHUB_SHA
+
+          Run MYcad.exe to start the application.
+          Keep the included DLL files in the same directory as MYcad.exe.
+          Startup diagnostics, if needed: %TEMP%\\MYcad-startup.log
+
+          This is a CI release build. GPU driver and Windows system components
+          are supplied by the host operating system.
+          "@ | Set-Content -Path (Join-Path $packageDir "README-运行说明.txt") -Encoding UTF8
+
+          $zip = Join-Path $env:RUNNER_TEMP "$packageName.zip"
+          Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zip -CompressionLevel Optimal
+          if (!(Test-Path $zip -PathType Leaf) -or (Get-Item $zip).Length -le 0) {
+            throw "MYcad delivery archive was not created."
+          }
+          "MYCAD_PACKAGE=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MYCAD_PACKAGE_NAME=$packageName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Packaged MYcad delivery: $zip"
+
+      - name: Publish MYcad Windows x64 release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "mycad-ship-weld-$($env:GITHUB_SHA.Substring(0, 12))"
+          gh release create $tag "$env:MYCAD_PACKAGE#MYcad Windows x64" --repo ${{ github.repository }} --target $env:GITHUB_SHA --title "MYcad Windows x64 ($($env:GITHUB_SHA.Substring(0, 12)))" --notes "Automated Windows x64 release build. Includes MYcad.exe, available MSVC runtime DLLs, and applicable license files. Source commit: $env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish MYcad Windows x64 release." }
+
   runner-probe:
     runs-on: ubuntu-latest
     timeout-minutes: 5
