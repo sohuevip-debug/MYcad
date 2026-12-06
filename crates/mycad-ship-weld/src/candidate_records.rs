@@ -57,23 +57,66 @@ pub fn records_from_classified_candidates(
 }
 
 fn stable_weld_id(member_a: &str, member_b: &str, path: &WeldPath) -> String {
-    let mut points: Vec<[i64; 3]> = path.points_mm.iter().map(|p| [
-        (p[0] * 1000.0).round() as i64,
-        (p[1] * 1000.0).round() as i64,
-        (p[2] * 1000.0).round() as i64,
+    // Sample at fixed cumulative arc-length stations. Sampling each input segment
+    // independently makes IDs depend on importer tessellation density.
+    let mut samples = sample_identity_path(path, 5.0);
+    let reversed: Vec<_> = samples.iter().copied().rev().collect();
+    if reversed < samples { samples = reversed; }
+    // 0.01 mm quantization suppresses insignificant floating-point noise without
+    // making topology IDs or source tessellation part of persistent identity.
+    let points: Vec<[i64; 3]> = samples.iter().map(|p| [
+        (p[0] * 100.0).round() as i64,
+        (p[1] * 100.0).round() as i64,
+        (p[2] * 100.0).round() as i64,
     ]).collect();
-    let reversed: Vec<_> = points.iter().copied().rev().collect();
-    if reversed < points { points = reversed; }
 
     let (a, b) = if member_a <= member_b { (member_a, member_b) } else { (member_b, member_a) };
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in a.bytes().chain([0xff]).chain(b.bytes()).chain([0xfe])
+        .chain(points.len().to_le_bytes())
         .chain(points.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())))
     {
         hash ^= byte as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("weld-{hash:016x}")
+}
+
+/// Deterministic fixed-distance sampling over the complete open/closed polyline.
+fn sample_identity_path(path: &WeldPath, spacing_mm: f64) -> Vec<[f64; 3]> {
+    if path.points_mm.len() < 2 || !spacing_mm.is_finite() || spacing_mm <= 0.0
+        || path.points_mm.iter().flatten().any(|v| !v.is_finite()) {
+        return Vec::new();
+    }
+    let count = if path.closed { path.points_mm.len() } else { path.points_mm.len() - 1 };
+    let lengths: Vec<f64> = (0..count).map(|i| {
+        let a = path.points_mm[i];
+        let b = path.points_mm[(i + 1) % path.points_mm.len()];
+        ((b[0]-a[0]).powi(2) + (b[1]-a[1]).powi(2) + (b[2]-a[2]).powi(2)).sqrt()
+    }).collect();
+    if lengths.iter().any(|v| !v.is_finite()) { return Vec::new(); }
+    let total: f64 = lengths.iter().sum();
+    if !total.is_finite() || total <= 1.0e-9 { return Vec::new(); }
+    let mut stations = Vec::new();
+    let mut distance = 0.0;
+    while distance < total {
+        stations.push(distance);
+        distance += spacing_mm;
+    }
+    stations.push(total);
+    stations.into_iter().map(|station| {
+        let mut remaining = station;
+        for (i, length) in lengths.iter().copied().enumerate() {
+            if remaining <= length || i + 1 == lengths.len() {
+                let a = path.points_mm[i];
+                let b = path.points_mm[(i + 1) % path.points_mm.len()];
+                let t = if length <= 1.0e-12 { 0.0 } else { (remaining / length).clamp(0.0, 1.0) };
+                return [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t];
+            }
+            remaining -= length;
+        }
+        *path.points_mm.last().unwrap()
+    }).collect()
 }
 
 #[cfg(test)]
@@ -100,6 +143,14 @@ mod tests {
             source_edge_topology_id: 30, evidence_strength: EvidenceStrength::Strong,
             evidence: vec!["synthetic test evidence".into()],
         }
+    }
+
+    #[test]
+    fn identity_is_independent_of_collinear_source_sampling_density() {
+        let sparse = WeldPath { points_mm: vec![[0.0,0.0,0.0],[20.0,0.0,0.0],[100.0,0.0,0.0]], closed: false };
+        let dense = WeldPath { points_mm: vec![[0.0,0.0,0.0],[13.0,0.0,0.0],[47.0,0.0,0.0],[100.0,0.0,0.0]], closed: false };
+        assert_eq!(stable_weld_id("plate", "web", &sparse), stable_weld_id("plate", "web", &dense));
+        assert_eq!(stable_weld_id("plate", "web", &sparse), stable_weld_id("web", "plate", &sparse));
     }
 
     #[test]
