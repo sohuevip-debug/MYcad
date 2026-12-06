@@ -98,6 +98,12 @@ pub fn execute_weld_network_mitres_local(
     windows: &[(WeldId, WeldId, WeldMitreWindow)],
     minimum_fragment_volume_mm3: f64,
 ) -> Result<WeldNetworkMitreExecution, WeldNetworkExecutionError> {
+    let mut priority_ids = HashSet::new();
+    for id in &plan.priority {
+        if id.0.trim().is_empty() || !priority_ids.insert(id.clone()) {
+            return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+        }
+    }
     let mut bead_map: HashMap<WeldId, Vec<Solid>> = HashMap::with_capacity(beads.len());
     for (id, solid) in beads {
         if bead_map.contains_key(id) {
