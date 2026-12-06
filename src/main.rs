@@ -1378,7 +1378,8 @@ impl MyCadApp {
                 }
             });
             if changed {
-                self.status = "焊缝审核状态已更新；生产导出只包含已接受记录".into();
+                self.current_model_revision = None;
+                self.status = "焊缝审核状态已更新；模型/工程版本指纹已失效，请刷新后查看报告新鲜度".into();
                 self.log(self.status.clone());
             }
         }
@@ -1513,6 +1514,7 @@ impl MyCadApp {
                 let weld_count = project.welds.len();
                 let member_count = project.members.len();
                 self.weld_project = project;
+                self.current_model_revision = None;
                 self.weld_candidates.clear();
                 self.weld_path_evidence.clear();
                 self.status = format!("焊缝工程已载入：{member_count} 个构件，{weld_count} 条焊缝");
@@ -1570,6 +1572,7 @@ impl MyCadApp {
             return;
         };
 
+        self.current_model_revision = None;
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
             self.open_interchange(path);
@@ -1709,6 +1712,7 @@ impl MyCadApp {
     }
 
     fn open_interchange(&mut self, path: PathBuf) {
+        self.current_model_revision = None;
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
