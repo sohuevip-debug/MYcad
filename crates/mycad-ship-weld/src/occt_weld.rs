@@ -2,7 +2,7 @@
 //! The first production solid builder supports swept fillet beads. The caller
 //! supplies the two joint-leg directions because the correct orientation comes
 //! from the reviewed member contact frame, not from an arbitrary world axis.
-use cadrum::{Boolean, DVec3, Edge, ProfileOrient, Solid};
+use cadrum::{Boolean, DVec3, Edge, Solid};
 use crate::curved_sweep::CurvedWeldSweepPlan;
 use crate::mitre::{RetainedHalfSpace, WeldMitrePlane};
 use crate::WeldId;
@@ -89,13 +89,14 @@ pub fn build_curved_fillet_weld_solid(
     {
         return Err(WeldSolidError::InvalidSweepPlan);
     }
-    let mut profile_edges = Vec::with_capacity(plan.sections.len() * 3);
+    // cadrum::Solid::sweep accepts one profile wire and one spine wire; it
+    // does not accept a sequence of profile wires. Preserve each triangular
+    // section as its own closed wire and use the pinned multi-section loft API.
+    let mut profile_sections = Vec::with_capacity(plan.sections.len());
     let mut recomputed_length = 0.0;
     if !plan.sections[0].distance_mm.is_finite() || plan.sections[0].distance_mm.abs() > 0.05 {
         return Err(WeldSolidError::InvalidSweepPlan);
     }
-    let mut spine_edges = Vec::with_capacity(plan.sections.len() - 1);
-    let mut auxiliary_edges = Vec::with_capacity(plan.sections.len() - 1);
 
     for section in &plan.sections {
         let vertices = section.profile_vertices_mm;
@@ -142,19 +143,13 @@ pub fn build_curved_fillet_weld_solid(
         if loop_edges.len() < 3 {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
-        profile_edges.extend(loop_edges);
+        profile_sections.push(loop_edges);
     }
 
     for pair in plan.sections.windows(2) {
         let a = DVec3::from_array(pair[0].origin_mm);
         let b = DVec3::from_array(pair[1].origin_mm);
-        let guide_a = DVec3::from_array(pair[0].profile_vertices_mm[1]);
-        let guide_b = DVec3::from_array(pair[1].profile_vertices_mm[1]);
-        if !a.is_finite() || !b.is_finite()
-            || (b-a).length() <= 1.0e-8
-            || !guide_a.is_finite() || !guide_b.is_finite()
-            || (guide_b-guide_a).length() <= 1.0e-8
-        {
+        if !a.is_finite() || !b.is_finite() || (b-a).length() <= 1.0e-8 {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
         recomputed_length += (b-a).length();
@@ -163,18 +158,18 @@ pub fn build_curved_fillet_weld_solid(
         {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
-        spine_edges.push(Edge::line(a, b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
-        auxiliary_edges.push(Edge::line(guide_a, guide_b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
     }
 
     if (recomputed_length - plan.total_length_mm).abs() > 0.05 {
         return Err(WeldSolidError::InvalidSweepPlan);
     }
 
-    let solid = Solid::sweep(
-        profile_edges.iter(),
-        spine_edges.iter(),
-        ProfileOrient::Auxiliary(&auxiliary_edges),
+    // Each section is a separate closed triangular wire. Passing all section
+    // edges to Solid::sweep would merge them into one invalid sweep profile.
+    // Solid::loft maps the ordered section wires through the sampled centreline.
+    let solid = Solid::loft(
+        profile_sections.iter().map(|section| section.iter()),
+        false,
     ).map_err(|_| WeldSolidError::CurvedSweepFailed)?;
 
     let volume = solid.volume();
