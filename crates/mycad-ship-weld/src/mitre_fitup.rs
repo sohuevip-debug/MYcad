@@ -182,8 +182,8 @@ pub fn measure_mitre_end_faces(
     }
 
     let mut samples = Vec::new();
-    append_face_correspondences(face_a, face_b, normal_a, &mut samples)?;
-    append_face_correspondences(face_b, face_a, normal_a, &mut samples)?;
+    append_face_correspondences(face_a, face_b, normal_a, true, &mut samples)?;
+    append_face_correspondences(face_b, face_a, normal_a, false, &mut samples)?;
     measure_mitre_fitup(&samples, config)
 }
 
@@ -191,6 +191,7 @@ fn append_face_correspondences(
     source: &Face,
     target: &Face,
     a_to_b: DVec3,
+    source_is_a: bool,
     output: &mut Vec<MitreFitupSample>,
 ) -> Result<(), MitreFitupError> {
     let mut source_points = Vec::new();
@@ -217,10 +218,10 @@ fn append_face_correspondences(
             return Err(MitreFitupError::InvalidDirection);
         }
         // Both directional passes are normalised to the same A -> B ordering.
-        let (point_a, point_b) = if std::ptr::eq(source, target) {
-            return Err(MitreFitupError::InvalidDirection);
-        } else {
+        let (point_a, point_b) = if source_is_a {
             (on_source, on_target)
+        } else {
+            (on_target, on_source)
         };
         let candidate = MitreFitupSample {
             point_a_mm: point_a.to_array(),
