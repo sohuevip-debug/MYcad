@@ -331,6 +331,27 @@ mod tests {
     }
 
     #[test]
+    fn trims_later_bead_against_prior_bead_with_stable_order() {
+        let first = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let second = Solid::cube(DVec3::new(1.0,0.0,0.0), DVec3::new(3.0,2.0,2.0));
+        let unchanged = trim_weld_bead_against_prior_beads(&first, &[], 1.0e-8).unwrap();
+        assert_eq!(unchanged.len(), 1);
+        assert!((unchanged[0].volume() - first.volume()).abs() < 1.0e-8);
+        let trimmed = trim_weld_bead_batch_overlaps(&[&first, &second], 1.0e-8).unwrap();
+        assert_eq!(trimmed.len(), 2);
+        assert!((trimmed[0].iter().map(Solid::volume).sum::<f64>() - 8.0).abs() < 1.0e-6);
+        assert!((trimmed[1].iter().map(Solid::volume).sum::<f64>() - 4.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn overlap_batch_rejects_empty_input() {
+        assert_eq!(
+            trim_weld_bead_batch_overlaps(&[], 0.0).err(),
+            Some(WeldSolidError::NoParentMembers)
+        );
+    }
+
+    #[test]
     fn rejects_trim_without_parent_members() {
         let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
         assert_eq!(
