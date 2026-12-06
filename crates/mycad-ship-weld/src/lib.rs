@@ -12,6 +12,7 @@ pub mod detect_edge_face;
 pub mod detect_edge_edge;
 pub mod classify_edge_edge;
 pub mod recognition;
+pub mod member_geometry;
 pub mod classify;
 pub mod candidate_records;
 pub mod project_validation;
@@ -31,6 +32,7 @@ pub use classify::{classify_edge_face_candidates, ClassifiedJointCandidate, Evid
 pub use detect_edge_edge::{find_edge_edge_paths, EdgeEdgeConfig, EdgeEdgePathEvidence, EdgeEdgeReport};
 pub use classify_edge_edge::classify_edge_edge_candidates;
 pub use recognition::{recognize_member_pair_joints, JointRecognitionReport};
+pub use member_geometry::{enrich_member_from_brep_mm, MemberGeometryReport};
 pub use thickness::{infer_plate_thickness, ThicknessConfig, ThicknessPairEvidence, ThicknessReport, ThicknessStatus};
 pub use candidate_records::{records_from_classified_candidates, CandidateConversionError};
 
