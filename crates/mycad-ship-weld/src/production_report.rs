@@ -484,3 +484,196 @@ mod scoped_network_tests {
         assert!(evidence.findings.iter().any(|item| item == "no_network_mitre_junction_found_for_weld"));
     }
 }
+
+
+/// Sidecar archive for report history. Kept separate from WeldProject so the
+/// editable project schema and older project files remain backward compatible.
+pub const WELD_PRODUCTION_ARCHIVE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeldProductionReportArchiveEntry {
+    pub project_id: String,
+    pub source_document: String,
+    pub report: WeldProductionReport,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeldProductionReportArchive {
+    pub schema_version: u32,
+    pub archive_id: String,
+    pub entries: Vec<WeldProductionReportArchiveEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldProductionReportFreshness {
+    Current,
+    StaleRequiresReview,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldProductionArchiveError {
+    UnsupportedSchemaVersion,
+    EmptyIdentity,
+    DuplicateReportId,
+    DuplicateReportRevision,
+    Report(WeldProductionReportError),
+    JsonEncoding,
+    JsonDecoding,
+}
+
+/// Create an empty report-history archive associated with one project.
+pub fn new_weld_production_report_archive(
+    archive_id: impl Into<String>,
+) -> Result<WeldProductionReportArchive, WeldProductionArchiveError> {
+    let archive_id = archive_id.into();
+    if archive_id.trim().is_empty() {
+        return Err(WeldProductionArchiveError::EmptyIdentity);
+    }
+    Ok(WeldProductionReportArchive {
+        schema_version: WELD_PRODUCTION_ARCHIVE_SCHEMA_VERSION,
+        archive_id,
+        entries: Vec::new(),
+    })
+}
+
+/// Validate all archived reports and enforce unique report IDs and
+/// (project, source document, weld, model revision) snapshots.
+pub fn validate_weld_production_report_archive(
+    archive: &WeldProductionReportArchive,
+) -> Result<(), WeldProductionArchiveError> {
+    if archive.schema_version != WELD_PRODUCTION_ARCHIVE_SCHEMA_VERSION {
+        return Err(WeldProductionArchiveError::UnsupportedSchemaVersion);
+    }
+    if archive.archive_id.trim().is_empty() {
+        return Err(WeldProductionArchiveError::EmptyIdentity);
+    }
+    let mut report_ids = HashSet::with_capacity(archive.entries.len());
+    let mut snapshots = HashSet::with_capacity(archive.entries.len());
+    for entry in &archive.entries {
+        if entry.project_id.trim().is_empty() || entry.source_document.trim().is_empty() {
+            return Err(WeldProductionArchiveError::EmptyIdentity);
+        }
+        validate_weld_production_report(&entry.report).map_err(WeldProductionArchiveError::Report)?;
+        if !report_ids.insert(entry.report.report_id.as_str()) {
+            return Err(WeldProductionArchiveError::DuplicateReportId);
+        }
+        if !snapshots.insert((
+            entry.project_id.as_str(),
+            entry.source_document.as_str(),
+            entry.report.weld_id.as_str(),
+            entry.report.model_revision.as_str(),
+        )) {
+            return Err(WeldProductionArchiveError::DuplicateReportRevision);
+        }
+    }
+    Ok(())
+}
+
+/// Append an immutable report snapshot. Existing history is never overwritten.
+pub fn append_weld_production_report(
+    archive: &mut WeldProductionReportArchive,
+    project_id: impl Into<String>,
+    source_document: impl Into<String>,
+    report: WeldProductionReport,
+) -> Result<(), WeldProductionArchiveError> {
+    validate_weld_production_report_archive(archive)?;
+    let entry = WeldProductionReportArchiveEntry {
+        project_id: project_id.into(),
+        source_document: source_document.into(),
+        report,
+    };
+    if entry.project_id.trim().is_empty() || entry.source_document.trim().is_empty() {
+        return Err(WeldProductionArchiveError::EmptyIdentity);
+    }
+    validate_weld_production_report(&entry.report).map_err(WeldProductionArchiveError::Report)?;
+    if archive.entries.iter().any(|existing| existing.report.report_id == entry.report.report_id) {
+        return Err(WeldProductionArchiveError::DuplicateReportId);
+    }
+    if archive.entries.iter().any(|existing|
+        existing.project_id == entry.project_id
+            && existing.source_document == entry.source_document
+            && existing.report.weld_id == entry.report.weld_id
+            && existing.report.model_revision == entry.report.model_revision
+    ) {
+        return Err(WeldProductionArchiveError::DuplicateReportRevision);
+    }
+    archive.entries.push(entry);
+    Ok(())
+}
+
+/// A report is current only when the caller supplies the current source-model
+/// revision and it exactly matches the archived snapshot.
+pub fn weld_production_report_freshness(
+    report: &WeldProductionReport,
+    current_model_revision: &str,
+) -> WeldProductionReportFreshness {
+    if !current_model_revision.trim().is_empty()
+        && report.model_revision == current_model_revision
+    {
+        WeldProductionReportFreshness::Current
+    } else {
+        WeldProductionReportFreshness::StaleRequiresReview
+    }
+}
+
+pub fn save_weld_production_report_archive_json(
+    archive: &WeldProductionReportArchive,
+) -> Result<String, WeldProductionArchiveError> {
+    validate_weld_production_report_archive(archive)?;
+    serde_json::to_string_pretty(archive).map_err(|_| WeldProductionArchiveError::JsonEncoding)
+}
+
+pub fn load_weld_production_report_archive_json(
+    json: &str,
+) -> Result<WeldProductionReportArchive, WeldProductionArchiveError> {
+    let archive: WeldProductionReportArchive =
+        serde_json::from_str(json).map_err(|_| WeldProductionArchiveError::JsonDecoding)?;
+    validate_weld_production_report_archive(&archive)?;
+    Ok(archive)
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    fn complete_report(id: &str, revision: &str) -> WeldProductionReport {
+        let audits = WeldAuditKind::REQUIRED.iter().map(|kind| WeldAuditEvidence {
+            kind: *kind, status: WeldAuditStatus::WithinConfiguredLimits,
+            evidence_ref: format!("{id}_{kind:?}"),
+            metrics: std::collections::BTreeMap::new(), findings: Vec::new(),
+        }).collect();
+        build_weld_production_report(id, "W-1", revision, audits).unwrap()
+    }
+
+    #[test]
+    fn archive_round_trip_preserves_multiple_model_revisions() {
+        let mut archive = new_weld_production_report_archive("project-archive").unwrap();
+        append_weld_production_report(&mut archive, "project-1", "ship.step", complete_report("r1", "rev-a")).unwrap();
+        append_weld_production_report(&mut archive, "project-1", "ship.step", complete_report("r2", "rev-b")).unwrap();
+        let json = save_weld_production_report_archive_json(&archive).unwrap();
+        assert_eq!(load_weld_production_report_archive_json(&json).unwrap(), archive);
+    }
+
+    #[test]
+    fn changed_model_revision_marks_old_report_stale() {
+        let report = complete_report("r1", "rev-a");
+        assert_eq!(weld_production_report_freshness(&report, "rev-a"), WeldProductionReportFreshness::Current);
+        assert_eq!(weld_production_report_freshness(&report, "rev-b"), WeldProductionReportFreshness::StaleRequiresReview);
+        assert_eq!(weld_production_report_freshness(&report, ""), WeldProductionReportFreshness::StaleRequiresReview);
+    }
+
+    #[test]
+    fn duplicate_report_ids_and_duplicate_snapshots_are_rejected() {
+        let mut archive = new_weld_production_report_archive("project-archive").unwrap();
+        let report = complete_report("r1", "rev-a");
+        append_weld_production_report(&mut archive, "project-1", "ship.step", report.clone()).unwrap();
+        assert_eq!(
+            append_weld_production_report(&mut archive, "project-1", "ship.step", report.clone()).unwrap_err(),
+            WeldProductionArchiveError::DuplicateReportId
+        );
+        assert_eq!(
+            append_weld_production_report(&mut archive, "project-1", "ship.step", complete_report("r2", "rev-a")).unwrap_err(),
+            WeldProductionArchiveError::DuplicateReportRevision
+        );
+    }
+}
