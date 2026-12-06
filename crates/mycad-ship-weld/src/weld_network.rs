@@ -609,6 +609,40 @@ mod tests {
     }
 
     #[test]
+    fn oriented_execution_sequentially_trims_shared_weld_only_near_each_junction() {
+        let plan = WeldNetworkMitrePlan {
+            priority: vec![WeldId("W1".into()), WeldId("W2".into()), WeldId("W3".into())],
+            junctions: vec![
+                PlannedWeldMitre { weld_a_priority: 0, weld_b_priority: 1, plane: local_plane("W1", "W2", -4.0) },
+                PlannedWeldMitre { weld_a_priority: 0, weld_b_priority: 2, plane: local_plane("W1", "W3", 4.0) },
+            ],
+        };
+        let a = Solid::cube(cadrum::DVec3::new(-10.0, -2.0, -2.0), cadrum::DVec3::new(10.0, 2.0, 2.0));
+        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let c = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let beads = vec![
+            (WeldId("W1".into()), &a),
+            (WeldId("W2".into()), &b),
+            (WeldId("W3".into()), &c),
+        ];
+        let left = WeldMitreOrientedWindow { origin_mm: [-4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 1.0, 0.0], axis_z: [0.0, 0.0, 1.0], half_extents_mm: [2.0, 2.0, 2.0] };
+        let right = WeldMitreOrientedWindow { origin_mm: [4.0, 0.0, 0.0], axis_x: [1.0, 0.0, 0.0], axis_y: [0.0, 1.0, 0.0], axis_z: [0.0, 0.0, 1.0], half_extents_mm: [2.0, 2.0, 2.0] };
+        let windows = vec![
+            (WeldId("W1".into()), WeldId("W2".into()), left),
+            (WeldId("W1".into()), WeldId("W3".into()), right),
+        ];
+        let result = execute_weld_network_mitres_oriented_local(&plan, &beads, &windows, 1.0e-8).unwrap();
+        assert_eq!(result.junctions.len(), 2);
+        assert_eq!(result.final_welds.len(), 3);
+        assert_eq!(result.final_welds[0].weld_id, WeldId("W1".into()));
+        assert!(result.final_welds[0].retained_volume_mm3 < result.final_welds[0].nominal_volume_mm3);
+        let second_w1 = &result.junctions[1].pair.trimmed_a;
+        assert!((second_w1.nominal_volume_mm3 - 288.0).abs() < 1.0e-5);
+        assert!((second_w1.retained_volume_mm3 - 256.0).abs() < 1.0e-5);
+        assert!(second_w1.fragments.iter().all(Solid::is_valid));
+    }
+
+    #[test]
     fn execution_rejects_a_weld_used_at_multiple_global_mitre_planes() {
         let plan = plan_weld_network_mitres(&request(vec![
             pair("W1", "W2"), pair("W1", "W3"),
