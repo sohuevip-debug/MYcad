@@ -12,6 +12,7 @@ pub enum WeldFrameError {
     InvalidPath,
     InvalidNormal,
     NormalNotTransverseToSeam,
+    PathRequiresTransportedFrame,
     UnsupportedIncludedAngle,
     InvalidTolerance,
 }
@@ -52,6 +53,14 @@ pub fn fillet_frame_hypotheses(
 
     let delta = sub(path_points_mm[1], path_points_mm[0]);
     let tangent = normalize(delta).ok_or(WeldFrameError::InvalidPath)?;
+    for pair in path_points_mm.windows(2) {
+        let segment = normalize(sub(pair[1], pair[0])).ok_or(WeldFrameError::InvalidPath)?;
+        // This frame is intentionally fixed along the path. Curved paths need
+        // a transported frame (and torsion control) before bead sweeping.
+        if dot(segment, tangent).abs() < 1.0 - 1.0e-6 {
+            return Err(WeldFrameError::PathRequiresTransportedFrame);
+        }
+    }
     let a = normalize(face_normal_a).ok_or(WeldFrameError::InvalidNormal)?;
     let b = normalize(face_normal_b).ok_or(WeldFrameError::InvalidNormal)?;
 
@@ -129,6 +138,17 @@ mod tests {
                 [0.0,1.0,0.0], [0.0,0.5,0.8660254037844386], 2.0,
             ).err(),
             Some(WeldFrameError::UnsupportedIncludedAngle)
+        );
+    }
+
+    #[test]
+    fn rejects_curved_path_until_parallel_transport_is_implemented() {
+        assert_eq!(
+            fillet_frame_hypotheses(
+                &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]],
+                [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+            ).err(),
+            Some(WeldFrameError::PathRequiresTransportedFrame)
         );
     }
 
