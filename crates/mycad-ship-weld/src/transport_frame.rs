@@ -316,6 +316,44 @@ mod tests {
     }
 
     #[test]
+    fn edge_sample_normalization_removes_duplicates_and_preserves_endpoints() {
+        let points = normalize_edge_samples(
+            vec![
+                cadrum::DVec3::new(0.0,0.0,0.0),
+                cadrum::DVec3::new(0.0,0.0,0.0),
+                cadrum::DVec3::new(1.0,0.0,0.0),
+                cadrum::DVec3::new(2.0,0.0,0.0),
+            ],
+            8,
+        ).unwrap();
+        assert_eq!(points.len(),3);
+        assert_eq!(points[0],[0.0,0.0,0.0]);
+        assert_eq!(*points.last().unwrap(),[2.0,0.0,0.0]);
+    }
+
+    #[test]
+    fn edge_sample_cap_keeps_first_and_last_points() {
+        let raw = (0..101).map(|i| cadrum::DVec3::new(i as f64,0.0,0.0)).collect();
+        let points = normalize_edge_samples(raw, 9).unwrap();
+        assert_eq!(points.len(),9);
+        assert_eq!(points[0],[0.0,0.0,0.0]);
+        assert_eq!(*points.last().unwrap(),[100.0,0.0,0.0]);
+    }
+
+    #[test]
+    fn rejects_closed_edge_sample_sequence() {
+        let result = normalize_edge_samples(
+            vec![
+                cadrum::DVec3::new(0.0,0.0,0.0),
+                cadrum::DVec3::new(10.0,0.0,0.0),
+                cadrum::DVec3::new(0.0,0.0,0.0),
+            ],
+            16,
+        );
+        assert_eq!(result.err(),Some(TransportFrameError::ClosedPathRequiresHolonomyPolicy));
+    }
+
+    #[test]
     fn rejects_non_right_angle_section() {
         assert_eq!(
             transported_fillet_frame_hypotheses(
