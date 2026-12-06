@@ -157,3 +157,10 @@ Fit-up configuration, input samples, aggregate measurement/status, and face-cand
 The automatic planar-face pair sampler now requires the two outward normals to be strongly opposed (dot product at most -0.98), rather than accepting broadly angled faces. This rejects many accidental cross-joint pairings before gap aggregation. Candidate discovery also validates the mitre plane tolerance before using it in plane-equation checks.
 
 Serialization makes the evidence storable; it does not itself add a project schema migration or UI persistence workflow. A future persistent reference should use a geometric signature and explicit re-resolution/ambiguity review rather than trusting an old OCCT face ID.
+
+
+### Re-resolving reviewed cut faces after rebuild
+
+OCCT `Face::id()` is explicitly session/topology-local and must not be persisted as the only face reference. The fit-up adapter now exposes `mitre_face_signature(face)` to capture a serializable planar-face signature (trimmed area, projected centre, outward normal, and plane origin), and `find_faces_matching_mitre_signature(solid, signature, config)` to search a rebuilt B-Rep. Matching checks centre displacement, relative area change, plane deviation, and outward-normal alignment.
+
+The resolver returns all matches in stable topology-ID order. Zero matches means the reviewed face could not be re-established; multiple matches mean the reference is ambiguous. Both cases require review. Even a unique match is a geometric heuristic, not a persistent topological naming guarantee; the host should retain the original review decision and record the re-resolution result.
