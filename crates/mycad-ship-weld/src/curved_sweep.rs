@@ -15,6 +15,8 @@ pub struct CurvedSweepConfig {
     pub distance_tolerance_mm: f64,
     /// Minimum allowed distance between consecutive section origins.
     pub minimum_step_mm: f64,
+    /// Reject bends whose estimated centreline radius is below this multiple of the fillet leg.
+    pub minimum_bend_radius_factor: f64,
 }
 
 impl Default for CurvedSweepConfig {
@@ -23,6 +25,7 @@ impl Default for CurvedSweepConfig {
             max_section_turn_deg: 50.0,
             distance_tolerance_mm: 0.05,
             minimum_step_mm: 1.0e-6,
+            minimum_bend_radius_factor: 1.5,
         }
     }
 }
@@ -37,6 +40,8 @@ pub enum CurvedSweepPlanError {
     NonMonotonicDistance,
     DistanceMismatch,
     SectionTurnTooSharp,
+    BendRadiusTooSmall,
+    InconsistentProfileWinding,
     UnsupportedClosedPath,
 }
 
@@ -58,9 +63,19 @@ pub struct CurvedSweepSection {
     /// Three world-space vertices of the right-triangular fillet section.
     /// The section is local to this station and must be lofted by OCCT.
     pub profile_vertices_mm: [[f64; 3]; 3],
+    /// Unit normal of the ordered triangular section (A cross B).
+    pub section_normal: [f64; 3],
+    /// Area of the right-triangular profile in square millimetres.
+    pub profile_area_mm2: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Current plan deliberately leaves both ends open; end caps are not weld geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurvedSweepEndTreatment {
+    OpenSquareEnds,
+}
+
 pub struct CurvedWeldSweepPlan {
     pub sign_a: i8,
     pub sign_b: i8,
@@ -69,6 +84,7 @@ pub struct CurvedWeldSweepPlan {
     pub status: CurvedSweepPlanStatus,
     /// Always false: this crate currently has no multi-section PipeShell call.
     pub solid_generated: bool,
+    pub end_treatment: CurvedSweepEndTreatment,
 }
 
 pub fn plan_curved_fillet_sweep(
@@ -86,6 +102,8 @@ pub fn plan_curved_fillet_sweep(
         || config.distance_tolerance_mm < 0.0
         || !config.minimum_step_mm.is_finite()
         || config.minimum_step_mm <= 0.0
+        || !config.minimum_bend_radius_factor.is_finite()
+        || config.minimum_bend_radius_factor < 0.0
     {
         return Err(CurvedSweepPlanError::InvalidConfig);
     }
@@ -96,6 +114,7 @@ pub fn plan_curved_fillet_sweep(
     let mut sections = Vec::with_capacity(frames.len());
     let mut cumulative = 0.0;
     let mut previous_turn = 0.0;
+    let mut previous_section_normal: Option<[f64; 3]> = None;
     for (index, frame) in frames.iter().enumerate() {
         let values = frame.point_mm.into_iter()
             .chain(frame.tangent)
@@ -130,12 +149,27 @@ pub fn plan_curved_fillet_sweep(
             if angle > config.max_section_turn_deg {
                 return Err(CurvedSweepPlanError::SectionTurnTooSharp);
             }
+            if angle > 1.0e-6 && config.minimum_bend_radius_factor > 0.0 {
+                // Conservative discrete estimate: chord / (2 sin(turn/2)).
+                let estimated_radius = step / (2.0 * (angle.to_radians() * 0.5).sin());
+                if estimated_radius < leg_mm * config.minimum_bend_radius_factor {
+                    return Err(CurvedSweepPlanError::BendRadiusTooSmall);
+                }
+            }
             angle
         };
         if (frame.distance_mm-cumulative).abs() > config.distance_tolerance_mm {
             return Err(CurvedSweepPlanError::DistanceMismatch);
         }
         previous_turn = turn;
+        let section_normal = normalize(cross(frame.leg_a_direction, frame.leg_b_direction))
+            .ok_or(CurvedSweepPlanError::DegenerateSectionFrame)?;
+        if let Some(previous_normal) = previous_section_normal {
+            if dot(previous_normal, section_normal) < 0.5 {
+                return Err(CurvedSweepPlanError::InconsistentProfileWinding);
+            }
+        }
+        previous_section_normal = Some(section_normal);
         let offset_a = scale(frame.leg_a_direction, leg_mm);
         let offset_b = scale(frame.leg_b_direction, leg_mm);
         sections.push(CurvedSweepSection {
@@ -150,6 +184,8 @@ pub fn plan_curved_fillet_sweep(
                 add(frame.point_mm, offset_a),
                 add(frame.point_mm, offset_b),
             ],
+            section_normal,
+            profile_area_mm2: 0.5 * leg_mm * leg_mm,
         });
     }
     Ok(CurvedWeldSweepPlan {
@@ -159,9 +195,17 @@ pub fn plan_curved_fillet_sweep(
         sections,
         status: CurvedSweepPlanStatus::ReadyForOcctPipeShell,
         solid_generated: false,
+        end_treatment: CurvedSweepEndTreatment::OpenSquareEnds,
     })
 }
 
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+}
+fn normalize(v: [f64; 3]) -> Option<[f64; 3]> {
+    let n = dot(v, v).sqrt();
+    if !n.is_finite() || n <= 1.0e-12 { None } else { Some(scale(v, 1.0/n)) }
+}
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 }
@@ -207,6 +251,18 @@ mod tests {
             [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
         ).unwrap();
         assert_eq!(plan_curved_fillet_sweep(&hypotheses[0], 0.0, CurvedSweepConfig::default()).err(), Some(CurvedSweepPlanError::InvalidLegSize));
+    }
+
+    #[test]
+    fn rejects_tight_bend_radius() {
+        let hypotheses = transported_fillet_frame_hypotheses(
+            &[[0.0,0.0,0.0],[1.0,0.0,0.0],[1.0,1.0,0.0]],
+            [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+        ).unwrap();
+        assert_eq!(
+            plan_curved_fillet_sweep(&hypotheses[0], 2.0, CurvedSweepConfig::default()).err(),
+            Some(CurvedSweepPlanError::BendRadiusTooSmall)
+        );
     }
 
     #[test]
