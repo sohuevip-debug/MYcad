@@ -192,3 +192,12 @@ The `root_continuity` module aggregates paired root-line probes from the final r
 `measure_root_continuity` checks monotonic chainage, finite coordinates, endpoint coverage, maximum root deviation, total uncovered length, and longest uncovered run. An interval is conservatively classified uncovered if either endpoint has no bead correspondence or either endpoint exceeds the deviation threshold. Unsampled leading/trailing path lengths are also counted as uncovered. The report is a sampled geometric indicator, not a mathematical proof that no sub-sample crack exists.
 
 The geometry adapter must obtain expected/observed point pairs from the actual B-Rep using a documented projection/closest-point policy and a sampling density appropriate to local curvature and bead dimensions. A result within configured limits does not prove fusion, penetration quality, weld throat, or code compliance; all thresholds remain caller-defined engineering review limits.
+
+
+### Versioned weld production audit report
+
+The `production_report` module defines a version-1 JSON persistence boundary for four required evidence groups: root continuity, nominal bead/parent common volume, mitre face fit-up, and weld-network mitre execution. Each section carries a stable evidence reference, a review-only status, numeric metrics with unit-bearing keys, and textual findings. The report also records the caller-supplied model revision; it does not persist transient OCCT topology IDs as durable identity.
+
+A report is marked `IncompleteRequiresReview` when any required audit group is absent, `RequiresReview` when any supplied group requires review, and `WithinConfiguredLimits` only when all four groups are present and each reports within its own configured limits. There is deliberately no Accepted or ManufacturingApproved state. Validation recomputes the summary on load/save, rejects duplicate sections, empty identities/references/metric keys and non-finite metrics, and rejects unsupported schema versions.
+
+The report is an aggregation/persistence layer: the host must translate actual geometry audit outputs into the corresponding evidence sections and preserve their units and provenance. A complete report does not certify weld strength, fusion, workmanship, ISO 2553 conformance, or manufacturing release. Thresholds remain project engineering settings, not universal code acceptance values.
