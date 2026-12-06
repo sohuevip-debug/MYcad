@@ -4,9 +4,10 @@
 //! from the reviewed member contact frame, not from an arbitrary world axis.
 use cadrum::{Boolean, DVec3, Edge, ProfileOrient, Solid};
 use crate::curved_sweep::CurvedWeldSweepPlan;
+use crate::mitre::{RetainedHalfSpace, WeldMitrePlane};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance, InvalidMitrePlane, MitreClipFailed, EmptyMitreResult }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -185,6 +186,97 @@ pub fn build_curved_fillet_weld_solid(
 }
 
 
+/// Auditable result of clipping one nominal bead to an explicitly reviewed
+/// mitre half-space. All disconnected retained fragments are returned.
+#[derive(Debug)]
+pub struct WeldMitreTrimResult {
+    pub plane: WeldMitrePlane,
+    pub fragments: Vec<Solid>,
+    pub nominal_volume_mm3: f64,
+    pub retained_volume_mm3: f64,
+    pub removed_fraction: f64,
+}
+
+/// Clip a weld bead by an explicitly reviewed mitre plane using OCCT half-space
+/// intersection. cadrum's half-space reference point is plane_origin + normal;
+/// therefore the positive normal side is selected when requested. No plane,
+/// orientation, or retained side is inferred here.
+///
+/// The returned result is still a separate weld solid. This operation does
+/// not fuse the bead to parent members or validate weld-root fit-up.
+pub fn trim_weld_bead_by_mitre_plane(
+    bead: &Solid,
+    plane: &WeldMitrePlane,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<WeldMitreTrimResult, WeldSolidError> {
+    if !minimum_fragment_volume_mm3.is_finite() || minimum_fragment_volume_mm3 < 0.0 {
+        return Err(WeldSolidError::InvalidTrimTolerance);
+    }
+    if !bead.is_valid() || !bead.volume().is_finite() || bead.volume() <= 1.0e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    let point = DVec3::from_array(plane.point_mm);
+    let normal = DVec3::from_array(plane.normal);
+    let normal_length = normal.length();
+    let expected_offset = normal.dot(point);
+    if !point.is_finite()
+        || !normal.is_finite()
+        || !normal_length.is_finite()
+        || (normal_length - 1.0).abs() > 1.0e-6
+        || !plane.offset_mm.is_finite()
+        || !plane.linear_tolerance_mm.is_finite()
+        || plane.linear_tolerance_mm <= 0.0
+        || (expected_offset - plane.offset_mm).abs() > plane.linear_tolerance_mm.max(1.0e-9)
+    {
+        return Err(WeldSolidError::InvalidMitrePlane);
+    }
+    let retained_normal = match plane.retained_side {
+        RetainedHalfSpace::Positive => normal,
+        RetainedHalfSpace::Negative => -normal,
+    };
+    let half_space = Solid::half_space(point, retained_normal);
+    let fragments = (Boolean::from(bead.clone()) * half_space)
+        .build_vec()
+        .map_err(|error| match error {
+            cadrum::Error::NotOne(0) => WeldSolidError::EmptyMitreResult,
+            _ => WeldSolidError::MitreClipFailed,
+        })?;
+    if fragments.is_empty() {
+        return Err(WeldSolidError::EmptyMitreResult);
+    }
+    for fragment in &fragments {
+        let volume = fragment.volume();
+        let area = fragment.area();
+        if !fragment.is_valid()
+            || !volume.is_finite()
+            || volume <= minimum_fragment_volume_mm3.max(1.0e-9)
+            || !area.is_finite()
+            || area <= 1.0e-9
+        {
+            return Err(WeldSolidError::InvalidTrimFragment);
+        }
+    }
+    let nominal_volume_mm3 = bead.volume();
+    let retained_volume_mm3: f64 = fragments.iter().map(Solid::volume).sum();
+    if !retained_volume_mm3.is_finite()
+        || retained_volume_mm3 <= 0.0
+        || retained_volume_mm3 > nominal_volume_mm3 * (1.0 + 1.0e-6)
+    {
+        return Err(WeldSolidError::InvalidTrimFragment);
+    }
+    let removed_fraction = (nominal_volume_mm3 - retained_volume_mm3) / nominal_volume_mm3;
+    if !removed_fraction.is_finite() || !(-1.0e-6..=1.0 + 1.0e-6).contains(&removed_fraction) {
+        return Err(WeldSolidError::InvalidTrimFragment);
+    }
+    Ok(WeldMitreTrimResult {
+        plane: plane.clone(),
+        fragments,
+        nominal_volume_mm3,
+        retained_volume_mm3,
+        removed_fraction: removed_fraction.clamp(0.0, 1.0),
+    })
+}
+
 /// Remove geometric overlap with already accepted beads using deterministic
 /// input-order ownership. Earlier beads retain their volume; each later bead is
 /// differenced against every earlier nominal bead. This avoids double-counted
@@ -326,6 +418,51 @@ mod tests {
     use crate::curved_sweep::{plan_curved_fillet_sweep, CurvedSweepConfig};
     use crate::transport_frame::transported_fillet_frame_hypotheses;
 
+
+    fn sample_mitre_plane(side: RetainedHalfSpace) -> WeldMitrePlane {
+        WeldMitrePlane {
+            weld_a: crate::WeldId("W-A".into()),
+            weld_b: crate::WeldId("W-B".into()),
+            point_mm: [1.0, 0.0, 0.0],
+            normal: [1.0, 0.0, 0.0],
+            offset_mm: 1.0,
+            bisector: crate::mitre::MitreBisector::Difference,
+            retained_side: side,
+            linear_tolerance_mm: 1.0e-6,
+        }
+    }
+
+    #[test]
+    fn mitre_plane_clips_to_explicit_positive_half_space() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let result = trim_weld_bead_by_mitre_plane(
+            &bead, &sample_mitre_plane(RetainedHalfSpace::Positive), 1.0e-8,
+        ).unwrap();
+        assert!(!result.fragments.is_empty());
+        assert!((result.retained_volume_mm3 - 4.0).abs() < 1.0e-5);
+        assert!((result.removed_fraction - 0.5).abs() < 1.0e-5);
+        assert!(result.fragments.iter().all(|s| s.is_valid()));
+    }
+
+    #[test]
+    fn mitre_plane_clips_to_explicit_negative_half_space() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let result = trim_weld_bead_by_mitre_plane(
+            &bead, &sample_mitre_plane(RetainedHalfSpace::Negative), 1.0e-8,
+        ).unwrap();
+        assert!((result.retained_volume_mm3 - 4.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn mitre_plane_rejects_non_unit_normal() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let mut plane = sample_mitre_plane(RetainedHalfSpace::Positive);
+        plane.normal = [2.0, 0.0, 0.0];
+        assert_eq!(
+            trim_weld_bead_by_mitre_plane(&bead, &plane, 0.0).err(),
+            Some(WeldSolidError::InvalidMitrePlane),
+        );
+    }
 
     #[test]
     fn trims_bead_against_parent_solids_and_keeps_valid_fragments() {
