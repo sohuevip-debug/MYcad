@@ -12,6 +12,7 @@ pub struct EdgeFaceConfig {
     pub min_dihedral_angle_deg: f64,
     pub max_dihedral_angle_deg: f64,
     pub min_path_length_mm: f64,
+    /// Maximum samples processed per chunk; all OCCT approximation samples are retained.
     pub max_samples_per_edge: usize,
 }
 
@@ -93,13 +94,19 @@ fn collect_direction(
             // the exact B-Rep endpoints just as the edge-edge detector does.
             if samples.len() < 2 { samples = vec![edge.start_point(), edge.end_point()]; }
             samples.retain(|point| point.is_finite());
-            samples = evenly_sample(samples, config.max_samples_per_edge);
+            // Never uniformly downsample a B-Rep approximation: doing so can
+            // jump over a short valid contact interval or a narrow gap. Process
+            // the complete approximation in bounded overlapping chunks instead.
             if samples.len() < 2 { continue; }
 
             for target_face in &planar_targets {
-                let mut run: Vec<(DVec3, f64, f64)> = Vec::new();
                 let mut runs: Vec<Vec<(DVec3, f64, f64)>> = Vec::new();
-                for point in &samples {
+                let mut chunk_start = 0usize;
+                while chunk_start + 1 < samples.len() {
+                    let chunk_end = (chunk_start + config.max_samples_per_edge).min(samples.len());
+                    let chunk = &samples[chunk_start..chunk_end];
+                    let mut run: Vec<(DVec3, f64, f64)> = Vec::new();
+                    for point in chunk {
                     let matched = safe_project(target_face, *point).and_then(|(projected, target_normal)| {
                         let separation_vector = *point - projected;
                         let separation = separation_vector.length();
@@ -134,10 +141,15 @@ fn collect_direction(
                             Some(((*point + projected) * 0.5, separation, angle))
                         } else { None }
                     });
-                    if let Some(sample) = matched { run.push(sample); }
-                    else if !run.is_empty() { runs.push(std::mem::take(&mut run)); }
+                        if let Some(sample) = matched { run.push(sample); }
+                        else if !run.is_empty() { runs.push(std::mem::take(&mut run)); }
+                    }
+                    if !run.is_empty() { runs.push(run); }
+                    if chunk_end == samples.len() { break; }
+                    // One shared endpoint lets the later consolidation join a
+                    // continuous run without inventing a bridge over a gap.
+                    chunk_start = chunk_end - 1;
                 }
-                if !run.is_empty() { runs.push(run); }
                 for run in runs {
                     if run.len() < 2 { continue; }
                     let points: Vec<DVec3> = run.iter().map(|s| s.0).collect();
@@ -241,13 +253,6 @@ fn path_signature(path: &EdgeFacePathEvidence) -> (bool, u64, u64, Vec<[i64;  3]
     let reverse: Vec<_> = points.iter().copied().rev().collect();
     if reverse < points { points = reverse; }
     (path.source_is_solid_a, path.source_edge_topology_id, path.target_face_topology_id, points)
-}
-
-/// Downsample without truncating the tail: the first and last edge points are retained.
-fn evenly_sample(points: Vec<DVec3>, maximum: usize) -> Vec<DVec3> {
-    if points.len() <= maximum { return points; }
-    let last = points.len() - 1;
-    (0..maximum).map(|i| points[i * last / (maximum - 1)]).collect()
 }
 
 fn valid_config(c: EdgeFaceConfig) -> bool {
@@ -395,12 +400,4 @@ mod tests {
         assert!(reverse.paths.iter().any(|path| path.source_is_solid_a));
     }
 
-    #[test]
-    fn sampling_preserves_both_endpoints() {
-        let pts: Vec<_> = (0..100).map(|i| DVec3::new(i as f64, 0.0, 0.0)).collect();
-        let sampled = evenly_sample(pts, 8);
-        assert_eq!(sampled.len(), 8);
-        assert_eq!(sampled[0], DVec3::ZERO);
-        assert_eq!(*sampled.last().unwrap(), DVec3::new(99.0, 0.0, 0.0));
-    }
 }
