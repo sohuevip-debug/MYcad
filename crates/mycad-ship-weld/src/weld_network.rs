@@ -730,6 +730,14 @@ mod tests {
         assert!((second_w1.nominal_volume_mm3 - 288.0).abs() < 1.0e-5);
         assert!((second_w1.retained_volume_mm3 - 256.0).abs() < 1.0e-5);
         assert!(second_w1.fragments.iter().all(Solid::is_valid));
+        let audit = audit_weld_network_mitre_execution(
+            &result,
+            WeldNetworkMitreAuditConfig { maximum_removed_fraction: 1.0, maximum_fragment_count: 4 },
+        ).unwrap();
+        assert_eq!(audit.junctions.len(), 2);
+        assert_eq!(audit.status, WeldNetworkMitreAuditStatus::WithinConfiguredLimits);
+        assert_eq!(audit.junctions[0].weld_a.weld_id, WeldId("W1".into()));
+        assert!(audit.junctions[0].weld_a.removed_fraction > 0.0);
     }
 
     #[test]
@@ -832,6 +840,25 @@ mod tests {
         assert_eq!(result.junctions[0].weld_b_priority, 2);
         assert_eq!(result.junctions[1].weld_a_priority, 1);
         assert_eq!(result.junctions[1].weld_b_priority, 2);
+    }
+
+    #[test]
+    fn mitre_audit_rejects_invalid_review_thresholds() {
+        let empty = WeldNetworkMitreExecution { junctions: Vec::new(), final_welds: Vec::new() };
+        assert_eq!(
+            audit_weld_network_mitre_execution(
+                &empty,
+                WeldNetworkMitreAuditConfig { maximum_removed_fraction: 1.1, maximum_fragment_count: 1 },
+            ).err(),
+            Some(WeldNetworkExecutionError::InvalidAuditConfig),
+        );
+        assert_eq!(
+            audit_weld_network_mitre_execution(
+                &empty,
+                WeldNetworkMitreAuditConfig { maximum_removed_fraction: 0.5, maximum_fragment_count: 0 },
+            ).err(),
+            Some(WeldNetworkExecutionError::InvalidAuditConfig),
+        );
     }
 
     #[test]
