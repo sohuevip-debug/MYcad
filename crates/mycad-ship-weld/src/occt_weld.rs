@@ -129,7 +129,10 @@ pub fn build_curved_fillet_weld_solid(
             || (normal.length() - 1.0).abs() > 1.0e-4
             || tangent.dot(axis_a).abs() > 1.0e-4
             || tangent.dot(axis_b).abs() > 1.0e-4
-            || tangent.dot(normal).abs() > 1.0e-4
+            // The section normal is A x B and therefore parallel (not
+            // perpendicular) to the path tangent for a valid triangular
+            // fillet section.
+            || (tangent.dot(normal).abs() - 1.0).abs() > 1.0e-4
             || axis_a.dot(axis_b).abs() > 1.0e-4
             || axis_a.dot(leg_a.normalize()) < 0.999
             || axis_b.dot(leg_b.normalize()) < 0.999
@@ -144,6 +147,24 @@ pub fn build_curved_fillet_weld_solid(
             return Err(WeldSolidError::InvalidSweepPlan);
         }
         profile_sections.push(loop_edges);
+    }
+
+    // Defence in depth: the plan validator checks angular continuity against
+    // its configured turn limit. The solid builder independently rejects
+    // sign flips and profile correspondence reversals before calling OCCT.
+    for pair in plan.sections.windows(2) {
+        let previous_a = DVec3::from_array(pair[0].leg_a_direction);
+        let current_a = DVec3::from_array(pair[1].leg_a_direction);
+        let previous_b = DVec3::from_array(pair[0].leg_b_direction);
+        let current_b = DVec3::from_array(pair[1].leg_b_direction);
+        let previous_normal = DVec3::from_array(pair[0].section_normal);
+        let current_normal = DVec3::from_array(pair[1].section_normal);
+        if previous_a.dot(current_a) <= 0.0
+            || previous_b.dot(current_b) <= 0.0
+            || previous_normal.dot(current_normal) <= 0.0
+        {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
     }
 
     for pair in plan.sections.windows(2) {
@@ -943,6 +964,12 @@ pub fn audit_weld_bead_parent_interference(
         summed_pairwise_interference_volume_mm3,
         status: overall,
     })
+}
+
+#[cfg(test)]
+mod parent_interference_audit_tests {
+    use super::*;
+
     #[test]
     fn parent_interference_audit_reports_common_volume_per_member() {
         let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
