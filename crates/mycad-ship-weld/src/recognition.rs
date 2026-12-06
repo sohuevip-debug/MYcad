@@ -1,6 +1,7 @@
 //! Unified B-Rep seam-recognition entry point for a pair of imported members.
 
 use cadrum::Solid;
+use crate::detect_occt::{find_planar_face_contacts, FaceContactConfig, SolidContactReport};
 use crate::{
     classify_edge_edge_candidates, classify_edge_face_candidates, classify_lap_candidates,
     detect_edge_edge::{find_edge_edge_paths, EdgeEdgeConfig, EdgeEdgeReport},
@@ -14,6 +15,8 @@ pub struct JointRecognitionReport {
     pub edge_face: EdgeFaceReport,
     /// Near-parallel edge-to-face seams used as lap-boundary hypotheses.
     pub lap_edge_face: EdgeFaceReport,
+    /// Trimmed planar-face overlap evidence required to classify lap joints.
+    pub planar_face_contacts: SolidContactReport,
     pub edge_edge: EdgeEdgeReport,
     pub candidates: Vec<ClassifiedJointCandidate>,
 }
@@ -36,10 +39,19 @@ pub fn recognize_member_pair_joints(
     lap_config.min_dihedral_angle_deg = 0.0;
     lap_config.max_dihedral_angle_deg = 10.0;
     let lap_edge_face = find_edge_face_paths(solid_a, solid_b, lap_config);
+    let planar_face_contacts = find_planar_face_contacts(
+        solid_a, solid_b,
+        FaceContactConfig {
+            tolerance_mm: edge_face_config.tolerance_mm,
+            min_parallel_dot: 10.0_f64.to_radians().cos(),
+            min_contact_span_mm: 5.0,
+            max_samples_per_face: 128,
+        },
+    );
     let edge_edge = find_edge_edge_paths(solid_a, solid_b, edge_edge_config);
 
     let mut candidates = classify_edge_face_candidates(member_a, member_b, &edge_face);
-    candidates.extend(classify_lap_candidates(member_a, member_b, &lap_edge_face, 10.0));
+    candidates.extend(classify_lap_candidates(member_a, member_b, &lap_edge_face, &planar_face_contacts, 10.0));
     candidates.extend(classify_edge_edge_candidates(member_a, member_b, &edge_edge));
 
     // Deterministic ordering makes the same assembly produce the same review list.
@@ -55,7 +67,7 @@ pub fn recognize_member_pair_joints(
             && path_signature_distance(&a.path.points_mm, &b.path.points_mm) <= 0.5
     });
 
-    JointRecognitionReport { edge_face, lap_edge_face, edge_edge, candidates }
+    JointRecognitionReport { edge_face, lap_edge_face, planar_face_contacts, edge_edge, candidates }
 }
 
 fn path_signature_distance(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
