@@ -24,7 +24,7 @@ pub fn enrich_member_from_brep_mm(
     config: ThicknessConfig,
 ) -> (MemberRef, MemberGeometryReport) {
     let thickness = infer_plate_thickness(solid_mm, config);
-    let explicit_plate = matches!(member.kind, MemberKind::Plate);
+    let explicit_plate = matches!(&member.kind, MemberKind::Plate);
     let mut enriched = member.clone();
     let mut evidence = Vec::new();
 
