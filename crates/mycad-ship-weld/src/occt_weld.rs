@@ -215,8 +215,10 @@ pub fn trim_weld_bead_against_members(
         Boolean::from(bead.clone()),
         |current, parent| current - *parent,
     );
-    let fragments = expression.build_vec()
-        .map_err(|_| WeldSolidError::BooleanTrimFailed)?;
+    let fragments = expression.build_vec().map_err(|error| match error {
+        cadrum::Error::NotOne(0) => WeldSolidError::EmptyTrimResult,
+        _ => WeldSolidError::BooleanTrimFailed,
+    })?;
     if fragments.is_empty() {
         return Err(WeldSolidError::EmptyTrimResult);
     }
