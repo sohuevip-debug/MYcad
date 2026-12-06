@@ -349,3 +349,77 @@ pub fn build_weld_production_report_from_geometry_audits(
     );
     build_weld_production_report(report_id, weld_id, model_revision, audits)
 }
+
+
+/// Build network-mitre evidence scoped to one weld. A network audit is
+/// junction-level, so copying its global status into every weld report would
+/// incorrectly attribute unrelated junction failures. This adapter includes
+/// only junction sides whose stable WeldId matches the requested weld.
+pub fn network_mitre_evidence_for_weld(
+    weld_id: &crate::WeldId,
+    source_ref: impl Into<String>,
+    network: &crate::weld_network::WeldNetworkMitreAudit,
+) -> WeldAuditEvidence {
+    use std::collections::BTreeMap;
+    let matching: Vec<_> = network.junctions.iter().enumerate().filter(|(_, junction)| {
+        junction.weld_a.weld_id == *weld_id || junction.weld_b.weld_id == *weld_id
+    }).collect();
+    let mut metrics = BTreeMap::new();
+    metrics.insert("junction_count".into(), matching.len() as f64);
+    let mut input_volume = 0.0;
+    let mut retained_volume = 0.0;
+    let mut maximum_removed_fraction = 0.0_f64;
+    let mut maximum_fragment_count = 0usize;
+    let mut findings = Vec::new();
+    let mut requires_review = matching.is_empty();
+    if matching.is_empty() {
+        findings.push("no_network_mitre_junction_found_for_weld".to_string());
+    }
+    for (index, junction) in matching {
+        let side = if junction.weld_a.weld_id == *weld_id { &junction.weld_a } else { &junction.weld_b };
+        input_volume += side.input_volume_mm3;
+        retained_volume += side.retained_volume_mm3;
+        maximum_removed_fraction = maximum_removed_fraction.max(side.removed_fraction);
+        maximum_fragment_count = maximum_fragment_count.max(side.fragment_count);
+        if junction.status == crate::weld_network::WeldNetworkMitreAuditStatus::RequiresReview {
+            requires_review = true;
+            findings.extend(junction.reasons.iter().map(|reason| format!("junction_{index}:{reason}")));
+        }
+    }
+    metrics.insert("input_volume_mm3".into(), input_volume);
+    metrics.insert("retained_volume_mm3".into(), retained_volume);
+    metrics.insert("maximum_removed_fraction".into(), maximum_removed_fraction);
+    metrics.insert("maximum_fragment_count".into(), maximum_fragment_count as f64);
+    WeldAuditEvidence {
+        kind: WeldAuditKind::NetworkMitre,
+        status: if requires_review { WeldAuditStatus::RequiresReview } else { WeldAuditStatus::WithinConfiguredLimits },
+        evidence_ref: source_ref.into(),
+        metrics,
+        findings,
+    }
+}
+
+/// Per-weld report builder. Unlike the network-wide convenience adapter, this
+/// scopes junction evidence to weld_id before creating the report.
+pub fn build_weld_production_report_for_weld(
+    report_id: impl Into<String>,
+    weld_id: &crate::WeldId,
+    model_revision: impl Into<String>,
+    root: &crate::root_continuity::RootContinuityMeasurement,
+    root_evidence_ref: impl Into<String>,
+    parent: &crate::occt_weld::WeldParentInterferenceAudit,
+    parent_evidence_ref: impl Into<String>,
+    fitup: &crate::mitre_fitup::MitreFitupMeasurement,
+    fitup_evidence_ref: impl Into<String>,
+    network: &crate::weld_network::WeldNetworkMitreAudit,
+    network_evidence_ref: impl Into<String>,
+) -> Result<WeldProductionReport, WeldProductionReportError> {
+    let mut audits = evidence_from_geometry_audits(
+        root, root_evidence_ref, parent, parent_evidence_ref,
+        fitup, fitup_evidence_ref, network, network_evidence_ref,
+    );
+    if let Some(network_evidence) = audits.iter_mut().find(|item| item.kind == WeldAuditKind::NetworkMitre) {
+        *network_evidence = network_mitre_evidence_for_weld(weld_id, network_evidence.evidence_ref.clone(), network);
+    }
+    build_weld_production_report(report_id, weld_id.0.clone(), model_revision, audits)
+}
