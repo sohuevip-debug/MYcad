@@ -168,7 +168,7 @@ mod tests {
         let unknown = MemberKind::Other("Unclassified".into());
         let result = classify_lap_candidates(
             &member("a", unknown.clone()), &member("b", unknown),
-            &report(1.0), 10.0,
+            &report(1.0), &contacts(), 10.0,
         );
         assert_eq!(result[0].joint_type, JointType::Unknown);
     }
