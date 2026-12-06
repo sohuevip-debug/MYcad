@@ -154,6 +154,136 @@ pub fn measure_mitre_fitup(
 }
 
 
+/// Geometry-based reference for re-resolving a reviewed planar cut face
+/// after a Boolean rebuild or file reload. Unlike Face::id(), this data can be
+/// serialized, but matching remains heuristic and may return multiple faces.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct MitreFaceSignature {
+    pub area_mm2: f64,
+    pub center_mm: [f64; 3],
+    pub outward_normal: [f64; 3],
+    pub plane_origin_mm: [f64; 3],
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct MitreFaceSignatureMatchConfig {
+    pub maximum_center_deviation_mm: f64,
+    pub maximum_relative_area_deviation: f64,
+    pub maximum_plane_deviation_mm: f64,
+    pub minimum_normal_alignment: f64,
+}
+
+impl Default for MitreFaceSignatureMatchConfig {
+    fn default() -> Self {
+        Self {
+            maximum_center_deviation_mm: 0.25,
+            maximum_relative_area_deviation: 0.05,
+            maximum_plane_deviation_mm: 0.05,
+            minimum_normal_alignment: 0.995,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct MitreFaceSignatureMatch {
+    pub face_id: u64,
+    pub center_deviation_mm: f64,
+    pub relative_area_deviation: f64,
+    pub plane_deviation_mm: f64,
+    pub normal_alignment: f64,
+}
+
+/// Capture a serializable geometric signature from a bounded planar OCCT face.
+pub fn mitre_face_signature(face: &Face) -> Result<MitreFaceSignature, MitreFitupError> {
+    let surface = face.surface().ok_or(MitreFitupError::UnsupportedSurface)?;
+    if !matches!(surface.kind, SurfaceKind::Plane) {
+        return Err(MitreFitupError::UnsupportedSurface);
+    }
+    let center = face.center();
+    let (projected_center, outward) = face.project(center);
+    let area = face.area();
+    if !center.is_finite() || !projected_center.is_finite()
+        || !outward.is_finite() || outward.length_squared() < 1.0e-12
+        || !surface.origin.is_finite() || !area.is_finite() || area <= 0.0
+    {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+    Ok(MitreFaceSignature {
+        area_mm2: area,
+        center_mm: projected_center.to_array(),
+        outward_normal: outward.normalize().to_array(),
+        plane_origin_mm: surface.origin.to_array(),
+    })
+}
+
+/// Re-resolve a stored geometric signature against a rebuilt solid. Returns
+/// every match, sorted by topology ID; the caller must handle zero or multiple
+/// matches explicitly instead of silently choosing one.
+pub fn find_faces_matching_mitre_signature(
+    solid: &Solid,
+    signature: MitreFaceSignature,
+    config: MitreFaceSignatureMatchConfig,
+) -> Result<Vec<MitreFaceSignatureMatch>, MitreFitupError> {
+    if !config.maximum_center_deviation_mm.is_finite()
+        || config.maximum_center_deviation_mm < 0.0
+        || !config.maximum_relative_area_deviation.is_finite()
+        || config.maximum_relative_area_deviation < 0.0
+        || !config.maximum_plane_deviation_mm.is_finite()
+        || config.maximum_plane_deviation_mm < 0.0
+        || !config.minimum_normal_alignment.is_finite()
+        || !(0.0..=1.0).contains(&config.minimum_normal_alignment)
+    {
+        return Err(MitreFitupError::InvalidTolerance);
+    }
+    let expected_center = DVec3::from_array(signature.center_mm);
+    let expected_normal = DVec3::from_array(signature.outward_normal);
+    let expected_plane_origin = DVec3::from_array(signature.plane_origin_mm);
+    if !signature.area_mm2.is_finite() || signature.area_mm2 <= 0.0
+        || !expected_center.is_finite() || !expected_normal.is_finite()
+        || (expected_normal.length() - 1.0).abs() > 1.0e-6
+        || !expected_plane_origin.is_finite() || !solid.is_valid()
+    {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+
+    let mut matches = Vec::new();
+    for face in solid.iter_face() {
+        let Some(surface) = face.surface() else { continue };
+        if !matches!(surface.kind, SurfaceKind::Plane) { continue; }
+        let area = face.area();
+        if !area.is_finite() || area <= 0.0 { continue; }
+        let center = face.center();
+        if !center.is_finite() { continue; }
+        let (projected_center, outward) = face.project(center);
+        if !projected_center.is_finite() || !outward.is_finite()
+            || outward.length_squared() < 1.0e-12
+        {
+            continue;
+        }
+        let outward = outward.normalize();
+        let alignment = outward.dot(expected_normal);
+        let center_deviation = projected_center.distance(expected_center);
+        let relative_area_deviation = (area - signature.area_mm2).abs() / signature.area_mm2;
+        let plane_deviation = (projected_center - expected_plane_origin).dot(expected_normal).abs();
+        if alignment < config.minimum_normal_alignment
+            || center_deviation > config.maximum_center_deviation_mm
+            || relative_area_deviation > config.maximum_relative_area_deviation
+            || plane_deviation > config.maximum_plane_deviation_mm
+        {
+            continue;
+        }
+        matches.push(MitreFaceSignatureMatch {
+            face_id: face.id(),
+            center_deviation_mm: center_deviation,
+            relative_area_deviation,
+            plane_deviation_mm: plane_deviation,
+            normal_alignment: alignment,
+        });
+    }
+    matches.sort_by_key(|matched| matched.face_id);
+    Ok(matches)
+}
+
 /// Search one Boolean result for planar faces that plausibly correspond to
 /// the requested mitre plane. The caller supplies the expected outward normal
 /// of the retained solid (normally opposite the retained half-space normal).
