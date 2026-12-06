@@ -166,7 +166,7 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
                 if !denom.is_finite() || denom <= 1.0e-18 { continue; }
                 if da.dot(db) / denom < min_direction_dot { continue; }
                 a.extend(b.into_iter().skip(1));
-                let length = polyline_length(&a);
+                let length = polyline_length_array(&a);
                 if !length.is_finite() || length <= 0.0 { continue; }
                 let left = paths[i].matched_samples.max(1) as f64;
                 let right = paths[j].matched_samples.max(1) as f64;
@@ -196,7 +196,7 @@ fn retain_minimum_seam_length(paths: &mut Vec<EdgeFacePathEvidence>, minimum_mm:
 
 fn point(p: [f64; 3]) -> DVec3 { DVec3::new(p[0], p[1], p[2]) }
 
-fn polyline_length(points: &[[f64; 3]]) -> f64 {
+fn polyline_length_array(points: &[[f64; 3]]) -> f64 {
     points.windows(2).map(|pair| point(pair[0]).distance(point(pair[1]))).sum()
 }
 
@@ -256,7 +256,7 @@ mod tests {
         let make = |edge_id, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
             source_face_topology_id: 1, target_face_topology_id: 2,
             source_edge_topology_id: edge_id, source_is_solid_a: true,
-            path_length_mm: polyline_length(&points), matched_samples: 5,
+            path_length_mm: polyline_length_array(&points), matched_samples: 5,
             mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
         };
         let mut paths = vec![
