@@ -3,9 +3,10 @@
 //! supplies the two joint-leg directions because the correct orientation comes
 //! from the reviewed member contact frame, not from an arbitrary world axis.
 use cadrum::{DVec3, Edge, ProfileOrient, Solid};
+use crate::curved_sweep::CurvedWeldSweepPlan;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, EdgeConstructionFailed, SweepFailed, InvalidResult }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -64,9 +65,109 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
     Ok(solid)
 }
 
+
+/// Build a multi-section curved fillet-weld solid with the pinned cadrum
+/// MakePipeShell adapter. Every triangular profile is placed at its reviewed
+/// transported-frame station; an auxiliary guide follows leg-A to control
+/// section roll instead of relying on the Frenet frame at inflections.
+///
+/// This creates a separate weld solid only. It does not trim/fuse the bead
+/// against either parent member and must not bypass the weld-side review.
+pub fn build_curved_fillet_weld_solid(
+    plan: &CurvedWeldSweepPlan,
+) -> Result<Solid, WeldSolidError> {
+    if plan.sections.len() < 2 || plan.solid_generated {
+        return Err(WeldSolidError::InvalidSweepPlan);
+    }
+    let mut profile_edges = Vec::with_capacity(plan.sections.len() * 3);
+    let mut spine_edges = Vec::with_capacity(plan.sections.len() - 1);
+    let mut auxiliary_edges = Vec::with_capacity(plan.sections.len() - 1);
+
+    for section in &plan.sections {
+        let vertices = section.profile_vertices_mm;
+        if vertices.iter().flatten().any(|v| !v.is_finite())
+            || !section.profile_area_mm2.is_finite()
+            || section.profile_area_mm2 <= 1.0e-12
+        {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
+        let points = vertices.map(DVec3::from_array);
+        let loop_edges = Edge::polygon(points.iter())
+            .map_err(|_| WeldSolidError::EdgeConstructionFailed)?;
+        if loop_edges.len() < 3 {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
+        profile_edges.extend(loop_edges);
+    }
+
+    for pair in plan.sections.windows(2) {
+        let a = DVec3::from_array(pair[0].origin_mm);
+        let b = DVec3::from_array(pair[1].origin_mm);
+        let guide_a = DVec3::from_array(pair[0].profile_vertices_mm[1]);
+        let guide_b = DVec3::from_array(pair[1].profile_vertices_mm[1]);
+        if !a.is_finite() || !b.is_finite()
+            || (b-a).length() <= 1.0e-8
+            || !guide_a.is_finite() || !guide_b.is_finite()
+            || (guide_b-guide_a).length() <= 1.0e-8
+        {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
+        spine_edges.push(Edge::line(a, b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
+        auxiliary_edges.push(Edge::line(guide_a, guide_b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
+    }
+
+    let solid = Solid::sweep(
+        profile_edges.iter(),
+        spine_edges.iter(),
+        ProfileOrient::Auxiliary(&auxiliary_edges),
+    ).map_err(|_| WeldSolidError::CurvedSweepFailed)?;
+
+    let volume = solid.volume();
+    let area = solid.area();
+    if !solid.is_valid()
+        || !volume.is_finite() || volume <= 1.0e-9
+        || !area.is_finite() || area <= 1.0e-9
+        || solid.iter_face().count() < 3
+    {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    Ok(solid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::curved_sweep::{plan_curved_fillet_sweep, CurvedSweepConfig};
+    use crate::transport_frame::transported_fillet_frame_hypotheses;
+
+    #[test]
+    fn builds_curved_multi_section_pipe_shell_solid() {
+        let hypotheses = transported_fillet_frame_hypotheses(
+            &[[0.0,0.0,0.0],[20.0,0.0,0.0],[40.0,10.0,0.0]],
+            [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
+        ).unwrap();
+        let plan = plan_curved_fillet_sweep(
+            &hypotheses[0], 2.0,
+            CurvedSweepConfig { max_section_turn_deg: 50.0, ..CurvedSweepConfig::default() },
+        ).unwrap();
+        let solid = build_curved_fillet_weld_solid(&plan).unwrap();
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+        assert!(solid.area().is_finite() && solid.area() > 0.0);
+    }
+
+    #[test]
+    fn curved_sweep_rejects_a_plan_without_sections() {
+        let plan = CurvedWeldSweepPlan {
+            sign_a: 1, sign_b: 1, total_length_mm: 0.0,
+            sections: Vec::new(),
+            status: crate::curved_sweep::CurvedSweepPlanStatus::ReadyForOcctPipeShell,
+            solid_generated: false,
+            end_treatment: crate::curved_sweep::CurvedSweepEndTreatment::OpenSquareEnds,
+        };
+        assert_eq!(build_curved_fillet_weld_solid(&plan).err(), Some(WeldSolidError::InvalidSweepPlan));
+    }
+
     #[test] fn rejects_invalid_leg_size() {
         assert_eq!(build_fillet_weld_solid(&[[0.0,0.0,0.0],[10.0,0.0,0.0]],0.0,
             FilletFrame {leg_a_direction:[0.0,1.0,0.0],leg_b_direction:[0.0,0.0,1.0]}).err(),Some(WeldSolidError::InvalidLegSize));
