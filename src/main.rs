@@ -1281,8 +1281,10 @@ impl MyCadApp {
         ) {
             Ok(evidence) => {
                 self.weld_frame_evidence.insert(weld_id.to_string(), evidence);
-                self.weld_frame_selections.insert(weld_id.to_string(), 0);
-                self.status = format!("已为 {} 生成 4 种截面方向假设；尚未自动选择", weld_id);
+                // usize::MAX is an explicit "not selected" state. Never default
+                // to the first sign hypothesis for a production weld.
+                self.weld_frame_selections.insert(weld_id.to_string(), usize::MAX);
+                self.status = format!("已为 {} 生成 4 种截面方向假设；等待人工选择", weld_id);
             }
             Err(error) => {
                 self.weld_frame_evidence.remove(weld_id);
@@ -1319,6 +1321,11 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         };
+        if self.weld_frame_selections.get(weld_id) != Some(&frame_index) {
+            self.status = "尚未由用户明确选择该截面方向；拒绝生成实体".into();
+            self.log(self.status.clone());
+            return;
+        }
         let Some(frame) = evidence.hypotheses.get(frame_index).copied() else {
             self.status = "截面方向索引无效".into();
             self.log(self.status.clone());
@@ -1566,8 +1573,13 @@ impl MyCadApp {
                                 frame_evidence.included_angle_deg,
                             ));
                             let selected = self.weld_frame_selections.entry(weld.id.0.clone()).or_insert(0);
+                            let selection_label = if *selected < frame_evidence.hypotheses.len() {
+                                format!("方向假设 {}", *selected + 1)
+                            } else {
+                                "请选择截面方向".to_string()
+                            };
                             egui::ComboBox::from_id_salt(("weld-frame-hypothesis", &weld.id.0))
-                                .selected_text(format!("方向假设 {}", *selected + 1))
+                                .selected_text(selection_label)
                                 .show_ui(ui, |ui| {
                                     for index in 0..frame_evidence.hypotheses.len() {
                                         let frame = frame_evidence.hypotheses[index];
@@ -1581,8 +1593,12 @@ impl MyCadApp {
                                     }
                                 });
                             if weld.review_status == mycad_ship_weld::ReviewStatus::Accepted {
-                                if ui.button("按所选方向生成并归档 B-Rep").clicked() {
-                                    build_frame_requests.push((weld.id.0.clone(), *selected));
+                                if *selected < frame_evidence.hypotheses.len() {
+                                    if ui.button("按所选方向生成并归档 B-Rep").clicked() {
+                                        build_frame_requests.push((weld.id.0.clone(), *selected));
+                                    }
+                                } else {
+                                    ui.label("必须先人工选择四种截面方向之一");
                                 }
                             } else {
                                 ui.label("实体建模门禁：必须先人工接受该焊缝");
