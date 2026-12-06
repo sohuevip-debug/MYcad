@@ -375,6 +375,24 @@ mod tests {
     }
 
     #[test]
+    fn sha256_matches_standard_known_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        );
+    }
+
+    #[test]
+    fn manifest_rejects_malformed_brep_checksum() {
+        let mut manifest = valid_manifest();
+        manifest.brep_sha256 = "not-a-sha256".into();
+        assert_eq!(
+            validate_manifest(&manifest),
+            Err(WeldGeometryArtifactError::InvalidMetadata),
+        );
+    }
+
+    #[test]
     fn manifest_requires_explicit_side_and_orthogonal_frame() {
         let mut manifest = valid_manifest();
         assert_eq!(validate_manifest(&manifest), Ok(()));
