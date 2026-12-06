@@ -189,6 +189,59 @@ pub fn save_weld_geometry_artifact(
     Ok((manifest_path, brep_path))
 }
 
+
+/// Result of one accepted straight-fillet build and durable B-Rep persistence.
+#[derive(Debug)]
+pub struct PersistedReviewedWeldGeometry {
+    pub manifest: WeldGeometryArtifactManifest,
+    pub manifest_path: PathBuf,
+    pub brep_path: PathBuf,
+    pub nominal_volume_mm3: f64,
+    pub retained_volume_mm3: f64,
+    pub fragment_count: usize,
+}
+
+/// End-to-end domain adapter: enforce the review gate, build against the
+/// caller-resolved A/B parent solids, derive the manifest from the actual
+/// result, and persist without overwriting an existing artifact.
+pub fn build_and_persist_reviewed_straight_fillet(
+    record: &WeldRecord,
+    selected_frame: FilletFrame,
+    resolved_member_a: &crate::MemberId,
+    resolved_member_b: &crate::MemberId,
+    parent_a: &Solid,
+    parent_b: &Solid,
+    model_revision: impl Into<String>,
+    artifact_id: impl Into<String>,
+    directory: impl AsRef<Path>,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<PersistedReviewedWeldGeometry, ReviewedGeometryPersistenceError> {
+    let geometry = crate::build_reviewed_straight_fillet(
+        record, selected_frame, resolved_member_a, resolved_member_b,
+        parent_a, parent_b, minimum_fragment_volume_mm3,
+    ).map_err(ReviewedGeometryPersistenceError::Build)?;
+    let manifest = manifest_from_reviewed_straight_fillet(
+        artifact_id, model_revision, record, selected_frame, &geometry,
+    ).map_err(ReviewedGeometryPersistenceError::Artifact)?;
+    let (manifest_path, brep_path) = save_weld_geometry_artifact(
+        directory, &manifest, &geometry.nominal_bead, &geometry.trimmed_fragments,
+    ).map_err(ReviewedGeometryPersistenceError::Artifact)?;
+    Ok(PersistedReviewedWeldGeometry {
+        manifest,
+        manifest_path,
+        brep_path,
+        nominal_volume_mm3: geometry.nominal_volume_mm3,
+        retained_volume_mm3: geometry.trimmed_volume_mm3,
+        fragment_count: geometry.trimmed_fragments.len(),
+    })
+}
+
+#[derive(Debug)]
+pub enum ReviewedGeometryPersistenceError {
+    Build(crate::ReviewedBuildError),
+    Artifact(WeldGeometryArtifactError),
+}
+
 /// Load the B-Rep and restore the exact nominal/trimmed ordering from the manifest.
 pub fn load_weld_geometry_artifact(
     manifest_path: impl AsRef<Path>,
