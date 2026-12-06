@@ -17,7 +17,8 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 - `project_append`: idempotently adds new review records without overwriting existing Accepted/Rejected decisions.
 - `thickness` + `member_geometry`: opposing trimmed planar-face thickness inference and explicit-Plate metadata enrichment; callers must supply millimetre-normalized B-Rep solids.
 - `path`: path normalization, resampling, reversal, and intermittent bead segmentation.
-- `weld_frame`: derives four explicit material-side sign hypotheses from a seam tangent and two B-Rep face normals; it never chooses a weld side automatically.\n- `transport_frame`: computes four discrete parallel-transport frame hypotheses along open spatial polylines, preserving section orthogonality and handedness; cusp/reversal geometry is rejected.
+- `weld_frame`: derives four explicit material-side sign hypotheses from a seam tangent and two B-Rep face normals; it never chooses a weld side automatically.
+- `transport_frame`: computes four discrete parallel-transport frame hypotheses along open spatial polylines, preserving section orthogonality and handedness; cusp/reversal geometry is rejected.
 - `occt_weld`: independent OCCT swept fillet bead B-Rep generation.
 - `iso2553`: ISO 2553-oriented weld-symbol semantics and SVG preview.
 - `project_validation`: schema, source identity, references, geometry metadata, and record checks.
