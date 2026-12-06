@@ -46,7 +46,7 @@ pub mod production;
 pub mod project_io;
 pub use project_io::{load_project_json, save_project_json, ProjectIoError};
 pub use production::{accepted_welds_csv, ProductionExportError};
-pub use occt_weld::{build_curved_fillet_weld_solid, build_fillet_weld_solid, trim_weld_bead_against_members, trim_weld_bead_against_prior_beads, trim_weld_bead_batch_overlaps, trim_weld_bead_by_mitre_plane, trim_weld_bead_by_local_mitre_window, trim_weld_bead_by_oriented_local_mitre_window, trim_weld_pair_at_mitre_plane, FilletFrame, WeldMitrePairTrimResult, WeldMitreTrimResult, WeldMitreWindow, WeldMitreOrientedWindow, WeldSolidError};
+pub use occt_weld::{audit_weld_bead_parent_interference, build_curved_fillet_weld_solid, build_fillet_weld_solid, trim_weld_bead_against_members, trim_weld_bead_against_prior_beads, trim_weld_bead_batch_overlaps, trim_weld_bead_by_mitre_plane, trim_weld_bead_by_local_mitre_window, trim_weld_bead_by_oriented_local_mitre_window, trim_weld_pair_at_mitre_plane, FilletFrame, ParentInterferenceAuditConfig, ParentInterferenceStatus, ParentMemberInterference, WeldParentInterferenceAudit, WeldMitrePairTrimResult, WeldMitreTrimResult, WeldMitreWindow, WeldMitreOrientedWindow, WeldSolidError};
 pub use path::WeldPathError;
 pub use iso2553::{Iso2553System, SymbolSide, WeldSymbolKind, ContourSymbol, Iso2553WeldSymbol, SymbolValidationError};
 pub use project_validation::{validate_project, accepted_production_welds, ProjectValidationIssue, ProjectValidationCode};
