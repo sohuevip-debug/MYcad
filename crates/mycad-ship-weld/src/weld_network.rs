@@ -114,6 +114,9 @@ pub fn execute_weld_network_mitres_local(
         }
         bead_map.insert(id.clone(), vec![(*solid).clone()]);
     }
+    if plan.priority.iter().any(|id| !bead_map.contains_key(id)) {
+        return Err(WeldNetworkExecutionError::MissingBead);
+    }
 
     let mut window_map = HashMap::with_capacity(windows.len());
     for (a, b, window) in windows {
@@ -432,6 +435,9 @@ mod tests {
         ];
         let result = execute_weld_network_mitres_local(&plan, &beads, &windows, 1.0e-8).unwrap();
         assert_eq!(result.junctions.len(), 2);
+        assert_eq!(result.final_welds.len(), 3);
+        assert_eq!(result.final_welds[0].weld_id, WeldId("W1".into()));
+        assert!(result.final_welds[0].retained_volume_mm3 < result.final_welds[0].nominal_volume_mm3);
         let second_w1 = &result.junctions[1].pair.trimmed_a;
         assert!((second_w1.nominal_volume_mm3 - 288.0).abs() < 1.0e-5);
         assert!((second_w1.retained_volume_mm3 - 256.0).abs() < 1.0e-5);
