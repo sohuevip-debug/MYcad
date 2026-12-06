@@ -583,9 +583,9 @@ mod tests {
                 PlannedWeldMitre { weld_a_priority: 0, weld_b_priority: 2, plane: local_plane("W1", "W3", 4.0) },
             ],
         };
-        let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
-        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
-        let c = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::new(20.0, 4.0, 4.0));
+        let a = Solid::cube(cadrum::DVec3::new(-10.0, -2.0, -2.0), cadrum::DVec3::new(10.0, 2.0, 2.0));
+        let b = Solid::cube(cadrum::DVec3::new(-10.0, -2.0, -2.0), cadrum::DVec3::new(10.0, 2.0, 2.0));
+        let c = Solid::cube(cadrum::DVec3::new(-10.0, -2.0, -2.0), cadrum::DVec3::new(10.0, 2.0, 2.0));
         let beads = vec![
             (WeldId("W1".into()), &a),
             (WeldId("W2".into()), &b),
