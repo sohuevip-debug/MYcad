@@ -1282,6 +1282,11 @@ impl MyCadApp {
     }
 
     fn build_and_archive_reviewed_weld(&mut self, weld_id: &str, frame_index: usize) {
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载；请等待精确 B-Rep 恢复完成后再生成焊缝".into();
+            self.log(self.status.clone());
+            return;
+        }
         let Some(revision) = self.current_model_revision.clone() else {
             self.status = "请先刷新当前模型版本指纹，再生成焊缝实体".into();
             self.log(self.status.clone());
@@ -1372,7 +1377,7 @@ impl MyCadApp {
             }
         };
         let metadata = &loaded.manifest;
-        let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == metadata.weld_id) else {
+        let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == metadata.weld_id).cloned() else {
             self.status = format!("当前焊缝工程不存在归档记录：{}", metadata.weld_id);
             self.log(self.status.clone());
             return;
