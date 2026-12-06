@@ -1241,6 +1241,36 @@ impl MyCadApp {
                                     mycad_ship_weld::WeldProductionReportFreshness::StaleRequiresReview => "报告版本：已过期，必须重新审核",
                                 };
                                 ui.label(format!("{label} · 历史 {} 条 · 最新报告 {}", report_history.len(), latest.report.report_id));
+                                ui.collapsing("查看生产报告审计明细", |ui| {
+                                    ui.label(format!("报告编号：{}", latest.report.report_id));
+                                    ui.label(format!("报告模型版本：{}", latest.report.model_revision));
+                                    ui.label(format!("报告结论：{:?}", latest.report.status));
+                                    if !latest.report.missing_required_audits.is_empty() {
+                                        ui.colored_label(
+                                            Color32::YELLOW,
+                                            format!("缺失审计项：{:?}", latest.report.missing_required_audits),
+                                        );
+                                    }
+                                    for audit in &latest.report.audits {
+                                        ui.group(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.strong(format!("{:?}", audit.kind));
+                                                let status = match audit.status {
+                                                    mycad_ship_weld::WeldAuditStatus::WithinConfiguredLimits => "限值内",
+                                                    mycad_ship_weld::WeldAuditStatus::RequiresReview => "需要复核",
+                                                };
+                                                ui.label(status);
+                                            });
+                                            ui.small(format!("证据：{}", audit.evidence_ref));
+                                            for (key, value) in &audit.metrics {
+                                                ui.label(format!("{key}: {value:.6}"));
+                                            }
+                                            for finding in &audit.findings {
+                                                ui.colored_label(Color32::YELLOW, finding);
+                                            }
+                                        });
+                                    }
+                                });
                             } else {
                                 ui.label(format!("尚无生产报告 · 历史 {} 条", report_history.len()));
                             }
