@@ -19,8 +19,9 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 
 1. Open an assembly/model containing multiple members.
 2. Run **焊缝识别**. Bounding boxes create broad-phase candidate pairs.
-3. Where both candidate members retain OCCT B-Rep solids, the narrow-phase edge/face check creates seam path evidence.
-4. Each path is stored as a `WeldRecord` in the in-memory `WeldProject`, linked to its two member IDs and marked `NeedsReview`.
+3. Where both candidate members retain OCCT B-Rep solids, the narrow-phase edge/face check creates seam path evidence in both member directions.
+4. Near-perpendicular (75–90°) seams are retained as T-joint hypotheses even when imported member roles are still unclassified; these role-unknown hypotheses are capped at Moderate evidence strength.
+5. Each path is stored as a `WeldRecord` in the in-memory `WeldProject`, linked to its two member IDs and marked `NeedsReview`.
 5. Review each record. Accepted/rejected are terminal in the ordinary review UI.
 6. **导出已审核焊缝 CSV** validates the whole project and exports only `Accepted` records.
 
@@ -35,6 +36,6 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 
 ## Current implementation boundary
 
-The current narrow-phase recognizer targets planar edge/face seam evidence and is not yet a complete shipyard weld-recognition engine. Automatic joint classification, thickness/size inference, curved/non-planar joints, mesh-only RVM/RVT handling, drawing-sheet integration through OCCT HLR/TechDraw, and native project persistence remain follow-on work.
+The current narrow-phase recognizer targets planar edge/face seam evidence. T-joint classification is a conservative hypothesis: it uses explicit plate/stiffener roles when available, or retains a near-perpendicular edge/face seam as a review-only hypothesis when imported roles are unclassified. It is not yet a complete shipyard weld-recognition engine. Reliable member-role and thickness inference, butt/lap/corner classification, curved/non-planar joints, mesh-only RVM/RVT handling, drawing-sheet integration through OCCT HLR/TechDraw, and native project persistence remain follow-on work.
 
 The fillet bead builder currently supports a straight/segmented path with an explicitly supplied orthogonal joint frame. It keeps the bead as a separate solid; it does not fuse or boolean-trim the bead against parent members.
