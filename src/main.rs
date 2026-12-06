@@ -49,6 +49,52 @@ fn member_kind_from_name(name: &str) -> MemberKind {
     MemberKind::Other("Unclassified".into())
 }
 
+
+/// Stable member key must match detect_weld_candidates() exactly.
+fn member_id_for_model(model: &ModelItem, index: usize, current_file: Option<&PathBuf>) -> String {
+    let document = source_document_for_model(model, current_file);
+    let node_key = if model.hierarchy_keys.is_empty() {
+        format!("{document}/unkeyed-primitive:{index}:{}", model.name)
+    } else {
+        format!("{document}/{}", model.hierarchy_keys.join("/"))
+    };
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in node_key.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("member-{hash:016x}")
+}
+
+fn point_segment_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
+    let ap = [point[0]-a[0], point[1]-a[1], point[2]-a[2]];
+    let denom = ab.iter().map(|v| v*v).sum::<f64>();
+    let t = if denom <= 1.0e-18 { 0.0 } else {
+        (ap.iter().zip(ab).map(|(x,y)| x*y).sum::<f64>() / denom).clamp(0.0, 1.0)
+    };
+    ((point[0]-(a[0]+ab[0]*t)).powi(2)
+        +(point[1]-(a[1]+ab[1]*t)).powi(2)
+        +(point[2]-(a[2]+ab[2]*t)).powi(2)).sqrt()
+}
+
+fn point_polyline_distance(point: [f64; 3], path: &[[f64; 3]]) -> f64 {
+    path.windows(2).map(|pair| point_segment_distance(point, pair[0], pair[1]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn weld_path_matches(a: &[[f64; 3]], b: &[[f64; 3]]) -> bool {
+    if a.len() < 2 || b.len() < 2 { return false; }
+    let length = |points: &[[f64; 3]]| points.windows(2).map(|p| {
+        ((p[1][0]-p[0][0]).powi(2)+(p[1][1]-p[0][1]).powi(2)+(p[1][2]-p[0][2]).powi(2)).sqrt()
+    }).sum::<f64>();
+    let la = length(a); let lb = length(b);
+    if !la.is_finite() || !lb.is_finite() || (la-lb).abs() > la.max(lb).max(1.0)*0.01 { return false; }
+    let directed = |source: &[[f64;3]], target: &[[f64;3]]| source.iter()
+        .map(|point| point_polyline_distance(*point, target)).fold(0.0, f64::max);
+    directed(a,b).max(directed(b,a)) <= 0.5
+}
+
 fn startup_log(message: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("MYcad-startup.log");
@@ -809,6 +855,8 @@ struct MyCadApp {
     weld_project: mycad_ship_weld::WeldProject,
     current_model_revision: Option<String>,
     weld_report_archive: mycad_ship_weld::WeldProductionReportArchive,
+    weld_frame_evidence: std::collections::BTreeMap<String, mycad_ship_weld::WeldFrameEvidence>,
+    weld_frame_selections: std::collections::BTreeMap<String, usize>,
 }
 
 impl MyCadApp {
@@ -863,6 +911,8 @@ impl MyCadApp {
             current_model_revision: None,
             weld_report_archive: mycad_ship_weld::new_weld_production_report_archive("mycad-weld-reports")
                 .expect("static archive identity is valid"),
+            weld_frame_evidence: std::collections::BTreeMap::new(),
+            weld_frame_selections: std::collections::BTreeMap::new(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
