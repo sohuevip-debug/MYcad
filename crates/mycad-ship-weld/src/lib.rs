@@ -22,6 +22,8 @@ pub mod project_validation;
 pub mod path;
 pub mod iso2553;
 pub mod occt_weld;
+pub mod weld_frame;
+pub use weld_frame::{fillet_frame_hypotheses, WeldFrameError, WeldFrameEvidence};
 pub mod production;
 pub mod project_io;
 pub use project_io::{load_project_json, save_project_json, ProjectIoError};
