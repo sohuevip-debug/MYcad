@@ -5,9 +5,10 @@
 use cadrum::{Boolean, DVec3, Edge, ProfileOrient, Solid};
 use crate::curved_sweep::CurvedWeldSweepPlan;
 use crate::mitre::{RetainedHalfSpace, WeldMitrePlane};
+use crate::WeldId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance, InvalidMitrePlane, MitreClipFailed, EmptyMitreResult }
+pub enum WeldSolidError { InvalidLegSize, InvalidPath, InvalidJointFrame, InvalidSweepPlan, EdgeConstructionFailed, SweepFailed, CurvedSweepFailed, InvalidResult, NoParentMembers, BooleanTrimFailed, EmptyTrimResult, InvalidTrimFragment, InvalidTrimTolerance, InvalidMitrePlane, MitreClipFailed, EmptyMitreResult, MitreWeldIdentityMismatch }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilletFrame {
@@ -277,6 +278,45 @@ pub fn trim_weld_bead_by_mitre_plane(
     })
 }
 
+/// Paired mitre result: both beads are clipped to complementary half-spaces.
+#[derive(Debug)]
+pub struct WeldMitrePairTrimResult {
+    pub weld_a: WeldId,
+    pub weld_b: WeldId,
+    pub trimmed_a: WeldMitreTrimResult,
+    pub trimmed_b: WeldMitreTrimResult,
+}
+
+/// Apply one reviewed mitre plane to a matched pair of weld beads. Weld A
+/// keeps the plane's requested half-space and weld B keeps the complementary
+/// half-space. Stable IDs must match the plane's A/B identity in that order.
+/// This prevents both beads from accidentally retaining the same side.
+pub fn trim_weld_pair_at_mitre_plane(
+    weld_a: &WeldId,
+    bead_a: &Solid,
+    weld_b: &WeldId,
+    bead_b: &Solid,
+    plane: &WeldMitrePlane,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<WeldMitrePairTrimResult, WeldSolidError> {
+    if weld_a != &plane.weld_a || weld_b != &plane.weld_b || weld_a == weld_b {
+        return Err(WeldSolidError::MitreWeldIdentityMismatch);
+    }
+    let trimmed_a = trim_weld_bead_by_mitre_plane(bead_a, plane, minimum_fragment_volume_mm3)?;
+    let mut complementary_plane = plane.clone();
+    complementary_plane.retained_side = match plane.retained_side {
+        RetainedHalfSpace::Positive => RetainedHalfSpace::Negative,
+        RetainedHalfSpace::Negative => RetainedHalfSpace::Positive,
+    };
+    let trimmed_b = trim_weld_bead_by_mitre_plane(bead_b, &complementary_plane, minimum_fragment_volume_mm3)?;
+    Ok(WeldMitrePairTrimResult {
+        weld_a: weld_a.clone(),
+        weld_b: weld_b.clone(),
+        trimmed_a,
+        trimmed_b,
+    })
+}
+
 /// Remove geometric overlap with already accepted beads using deterministic
 /// input-order ownership. Earlier beads retain their volume; each later bead is
 /// differenced against every earlier nominal bead. This avoids double-counted
@@ -461,6 +501,36 @@ mod tests {
         assert_eq!(
             trim_weld_bead_by_mitre_plane(&bead, &plane, 0.0).err(),
             Some(WeldSolidError::InvalidMitrePlane),
+        );
+    }
+
+    #[test]
+    fn paired_mitre_clips_two_welds_to_complementary_sides() {
+        let bead_a = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let bead_b = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let weld_a = crate::WeldId("W-A".into());
+        let weld_b = crate::WeldId("W-B".into());
+        let result = trim_weld_pair_at_mitre_plane(
+            &weld_a, &bead_a, &weld_b, &bead_b,
+            &sample_mitre_plane(RetainedHalfSpace::Positive), 1.0e-8,
+        ).unwrap();
+        assert!((result.trimmed_a.retained_volume_mm3 - 4.0).abs() < 1.0e-5);
+        assert!((result.trimmed_b.retained_volume_mm3 - 4.0).abs() < 1.0e-5);
+        assert_eq!(result.trimmed_a.plane.retained_side, RetainedHalfSpace::Positive);
+        assert_eq!(result.trimmed_b.plane.retained_side, RetainedHalfSpace::Negative);
+    }
+
+    #[test]
+    fn paired_mitre_rejects_mismatched_weld_identity() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let weld_a = crate::WeldId("WRONG".into());
+        let weld_b = crate::WeldId("W-B".into());
+        assert_eq!(
+            trim_weld_pair_at_mitre_plane(
+                &weld_a, &bead, &weld_b, &bead,
+                &sample_mitre_plane(RetainedHalfSpace::Positive), 0.0,
+            ).err(),
+            Some(WeldSolidError::MitreWeldIdentityMismatch),
         );
     }
 
