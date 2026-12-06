@@ -3,8 +3,11 @@
 use cadrum::Solid;
 use crate::{
     recognize_member_pair_joints, records_from_classified_candidates,
-    CandidateConversionError, EdgeEdgeConfig, EdgeFaceConfig, JointRecognitionReport,
-    MemberRef, WeldRecord,
+    CandidateConversionError, JointRecognitionReport, MemberRef, WeldRecord,
+};
+use crate::detect_edge_edge::EdgeEdgeConfig;
+use crate::detect_edge_face::EdgeFaceConfig;
+use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
