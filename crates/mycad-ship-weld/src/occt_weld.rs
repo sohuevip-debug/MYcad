@@ -54,6 +54,9 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
         // parallel to the initial tangent. Curved paths need a transported frame;
         // reject them rather than twisting or self-intersecting a bead silently.
         let segment_tangent = segment.normalize();
+        if tangent.dot(segment_tangent) < 1.0 - 1.0e-5 {
+            return Err(WeldSolidError::InvalidPath);
+        }
         if a.dot(segment_tangent).abs() > 1e-5 || b.dot(segment_tangent).abs() > 1e-5 {
             return Err(WeldSolidError::InvalidJointFrame);
         }
