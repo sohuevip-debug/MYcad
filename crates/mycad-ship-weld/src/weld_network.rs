@@ -222,6 +222,26 @@ mod tests {
     }
 
     #[test]
+    fn executes_disjoint_pair_and_returns_trimmed_occt_fragments() {
+        let plan = plan_weld_network_mitres(&request(vec![pair("W1", "W2")])).unwrap();
+        let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let beads = vec![
+            (WeldId("W1".into()), &a),
+            (WeldId("W2".into()), &b),
+        ];
+        let result = execute_weld_network_mitres(&plan, &beads, 1.0e-8).unwrap();
+        assert_eq!(result.junctions.len(), 1);
+        let pair_result = &result.junctions[0].pair;
+        assert_eq!(pair_result.weld_a, WeldId("W1".into()));
+        assert_eq!(pair_result.weld_b, WeldId("W2".into()));
+        assert!(!pair_result.trimmed_a.fragments.is_empty());
+        assert!(!pair_result.trimmed_b.fragments.is_empty());
+        assert!(pair_result.trimmed_a.fragments.iter().all(Solid::is_valid));
+        assert!(pair_result.trimmed_b.fragments.iter().all(Solid::is_valid));
+    }
+
+    #[test]
     fn execution_rejects_missing_or_duplicate_bead_identity() {
         let plan = plan_weld_network_mitres(&request(vec![pair("W1", "W2")])).unwrap();
         let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
