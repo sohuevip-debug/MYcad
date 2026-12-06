@@ -173,9 +173,24 @@ pub fn build_curved_fillet_weld_solid(
         if !a.is_finite() || !b.is_finite() || (b-a).length() <= 1.0e-8 {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
+        let chord = (b-a).normalize_or_zero();
+        let previous_tangent = DVec3::from_array(pair[0].tangent).normalize_or_zero();
+        let current_tangent = DVec3::from_array(pair[1].tangent).normalize_or_zero();
+        let actual_turn_deg = previous_tangent.dot(current_tangent)
+            .clamp(-1.0, 1.0).acos().to_degrees();
+        let stored_turn_deg = pair[1].turn_from_previous_deg;
         recomputed_length += (b-a).length();
         if pair[1].distance_mm <= pair[0].distance_mm
             || (pair[1].distance_mm - (pair[0].distance_mm + (b-a).length())).abs() > 0.05
+            || !actual_turn_deg.is_finite()
+            || !stored_turn_deg.is_finite()
+            || stored_turn_deg < 0.0
+            || stored_turn_deg > 90.0
+            || (actual_turn_deg - stored_turn_deg).abs() > 0.1
+            // The chord must progress along both endpoint tangents. A negative
+            // dot product signals a backtracking or folded section schedule.
+            || chord.dot(previous_tangent) <= 0.0
+            || chord.dot(current_tangent) <= 0.0
         {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
@@ -190,7 +205,10 @@ pub fn build_curved_fillet_weld_solid(
     // Solid::loft maps the ordered section wires through the sampled centreline.
     let solid = Solid::loft(
         profile_sections.iter().map(|section| section.iter()),
-        false,
+        // A ruled loft interpolates only between adjacent reviewed sections.
+        // This avoids global B-spline overshoot between stations, which can
+        // bulge a triangular bead outside its intended parent-contact envelope.
+        true,
     ).map_err(|_| WeldSolidError::CurvedSweepFailed)?;
 
     let volume = solid.volume();
