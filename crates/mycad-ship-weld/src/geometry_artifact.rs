@@ -105,13 +105,13 @@ pub fn manifest_from_reviewed_straight_fillet(
     selected_frame: FilletFrame,
     geometry: &ReviewedWeldGeometry,
 ) -> Result<WeldGeometryArtifactManifest, WeldGeometryArtifactError> {
-    let side = match record.side {
+    let side = match &record.side {
         WeldSide::Arrow => "Arrow",
         WeldSide::Other => "Other",
         WeldSide::Both | WeldSide::NotSpecified => return Err(WeldGeometryArtifactError::InvalidMetadata),
     };
-    let leg_mm = match record.size {
-        WeldSize::FilletLeg { leg_mm } => leg_mm,
+    let leg_mm = match &record.size {
+        WeldSize::FilletLeg { leg_mm } => *leg_mm,
         _ => return Err(WeldGeometryArtifactError::InvalidMetadata),
     };
     let manifest = WeldGeometryArtifactManifest {
