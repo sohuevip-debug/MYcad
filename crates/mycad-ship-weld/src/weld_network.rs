@@ -840,6 +840,14 @@ mod tests {
         assert!(!pair_result.trimmed_b.fragments.is_empty());
         assert!(pair_result.trimmed_a.fragments.iter().all(Solid::is_valid));
         assert!(pair_result.trimmed_b.fragments.iter().all(Solid::is_valid));
+        let final_a = result.final_welds.iter()
+            .find(|weld| weld.weld_id == WeldId("W1".into())).unwrap();
+        let final_b = result.final_welds.iter()
+            .find(|weld| weld.weld_id == WeldId("W2".into())).unwrap();
+        assert!(final_a.retained_volume_mm3 < final_a.nominal_volume_mm3);
+        assert!(final_b.retained_volume_mm3 < final_b.nominal_volume_mm3);
+        assert_eq!(final_a.fragments.len(), pair_result.trimmed_a.fragments.len());
+        assert_eq!(final_b.fragments.len(), pair_result.trimmed_b.fragments.len());
     }
 
     #[test]
