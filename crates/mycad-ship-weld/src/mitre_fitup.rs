@@ -660,3 +660,110 @@ pub fn resolve_mitre_junction_review_faces(
         matches_b,
     })
 }
+
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MitreReviewStoreError {
+    Io(String),
+    Serialization(String),
+    InvalidRecord,
+    DuplicateJunctionKey,
+}
+
+/// Validate identity and geometric references before a review sidecar is saved
+/// or exposed to the editor.
+pub fn validate_mitre_junction_review_records(
+    records: &[MitreJunctionReviewRecord],
+) -> Result<(), MitreReviewStoreError> {
+    let mut keys = std::collections::HashSet::with_capacity(records.len());
+    for record in records {
+        if record.junction_key.trim().is_empty()
+            || record.weld_a.0.trim().is_empty()
+            || record.weld_b.0.trim().is_empty()
+            || record.weld_a == record.weld_b
+        {
+            return Err(MitreReviewStoreError::InvalidRecord);
+        }
+        if !keys.insert(record.junction_key.as_str()) {
+            return Err(MitreReviewStoreError::DuplicateJunctionKey);
+        }
+        for signature in [record.face_a_signature, record.face_b_signature] {
+            let normal = DVec3::from_array(signature.outward_normal);
+            if !signature.area_mm2.is_finite()
+                || signature.area_mm2 <= 0.0
+                || signature.center_mm.iter().chain(signature.plane_origin_mm.iter()).any(|v| !v.is_finite())
+                || !normal.is_finite()
+                || (normal.length() - 1.0).abs() > 1.0e-6
+            {
+                return Err(MitreReviewStoreError::InvalidRecord);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Save the persistent face-review records as a sidecar JSON document. This
+/// intentionally does not modify the WeldProject schema or topology IDs.
+pub fn save_mitre_junction_reviews_json(
+    path: impl AsRef<std::path::Path>,
+    records: &[MitreJunctionReviewRecord],
+) -> Result<(), MitreReviewStoreError> {
+    validate_mitre_junction_review_records(records)?;
+    let json = serde_json::to_string_pretty(records)
+        .map_err(|error| MitreReviewStoreError::Serialization(error.to_string()))?;
+    std::fs::write(path, json).map_err(|error| MitreReviewStoreError::Io(error.to_string()))
+}
+
+/// Load and validate the persistent face-review sidecar before using it.
+pub fn load_mitre_junction_reviews_json(
+    path: impl AsRef<std::path::Path>,
+) -> Result<Vec<MitreJunctionReviewRecord>, MitreReviewStoreError> {
+    let json = std::fs::read_to_string(path)
+        .map_err(|error| MitreReviewStoreError::Io(error.to_string()))?;
+    let records: Vec<MitreJunctionReviewRecord> = serde_json::from_str(&json)
+        .map_err(|error| MitreReviewStoreError::Serialization(error.to_string()))?;
+    validate_mitre_junction_review_records(&records)?;
+    Ok(records)
+}
+
+#[cfg(test)]
+mod persistent_review_tests {
+    use super::*;
+
+    fn record(key: &str) -> MitreJunctionReviewRecord {
+        let signature = MitreFaceSignature {
+            area_mm2: 120.0,
+            center_mm: [1.0, 2.0, 3.0],
+            outward_normal: [0.0, 0.0, 1.0],
+            plane_origin_mm: [1.0, 2.0, 3.0],
+        };
+        let other = MitreFaceSignature { outward_normal: [0.0, 0.0, -1.0], ..signature };
+        MitreJunctionReviewRecord {
+            junction_key: key.into(),
+            weld_a: crate::WeldId("W-01".into()),
+            weld_b: crate::WeldId("W-02".into()),
+            face_a_signature: signature,
+            face_b_signature: other,
+            measurement: None,
+            reviewer_note: Some("reviewed face selection".into()),
+        }
+    }
+
+    #[test]
+    fn persistent_review_records_json_round_trip() {
+        let path = std::env::temp_dir().join(format!("mycad-mitre-review-{}.json", std::process::id()));
+        let original = vec![record("J-01")];
+        save_mitre_junction_reviews_json(&path, &original).unwrap();
+        let loaded = load_mitre_junction_reviews_json(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert_eq!(loaded, original);
+    }
+
+    #[test]
+    fn persistent_review_store_rejects_duplicate_junction_keys() {
+        assert_eq!(
+            validate_mitre_junction_review_records(&[record("J-01"), record("J-01")]),
+            Err(MitreReviewStoreError::DuplicateJunctionKey),
+        );
+    }
+}
