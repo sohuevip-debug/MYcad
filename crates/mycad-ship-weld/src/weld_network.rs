@@ -98,6 +98,9 @@ pub fn execute_weld_network_mitres_local(
     windows: &[(WeldId, WeldId, WeldMitreWindow)],
     minimum_fragment_volume_mm3: f64,
 ) -> Result<WeldNetworkMitreExecution, WeldNetworkExecutionError> {
+    if plan.junctions.is_empty() {
+        return Err(WeldNetworkExecutionError::EmptyJunctions);
+    }
     let mut priority_ids = HashSet::new();
     for id in &plan.priority {
         if id.0.trim().is_empty() || !priority_ids.insert(id.clone()) {
@@ -262,6 +265,9 @@ pub fn execute_weld_network_mitres_oriented_local(
     windows: &[(WeldId, WeldId, WeldMitreOrientedWindow)],
     minimum_fragment_volume_mm3: f64,
 ) -> Result<WeldNetworkMitreExecution, WeldNetworkExecutionError> {
+    if plan.junctions.is_empty() {
+        return Err(WeldNetworkExecutionError::EmptyJunctions);
+    }
     let mut priority_ids = HashSet::new();
     for id in &plan.priority {
         if id.0.trim().is_empty() || !priority_ids.insert(id.clone()) {
