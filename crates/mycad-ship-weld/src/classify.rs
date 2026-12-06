@@ -54,6 +54,8 @@ pub fn classify_edge_face_candidates(
             || !path.path_length_mm.is_finite() || path.path_length_mm <= 0.0
             || !path.mean_separation_mm.is_finite() || path.mean_separation_mm < 0.0
             || !path.dihedral_angle_deg.is_finite()
+            || !report.tolerance_mm.is_finite() || report.tolerance_mm < 0.0
+            || (report.tolerance_mm == 0.0 && path.mean_separation_mm > 0.0)
         {
             return None;
         }
@@ -66,9 +68,13 @@ pub fn classify_edge_face_candidates(
             return None;
         }
         let joint_type = classify_joint_type(&member_a.kind, &member_b.kind, path.dihedral_angle_deg);
-        let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && path.mean_separation_mm <= 0.05 {
+        // Score separation relative to the actual detector tolerance, not a
+        // hard-coded millimetre threshold that changes meaning with config.
+        let relative_separation = if report.tolerance_mm == 0.0 { 0.0 }
+            else { path.mean_separation_mm / report.tolerance_mm };
+        let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && relative_separation <= 0.10 {
             EvidenceStrength::Strong
-        } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 && path.mean_separation_mm <= 0.2 {
+        } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 && relative_separation <= 0.40 {
             EvidenceStrength::Moderate
         } else {
             EvidenceStrength::Weak
@@ -155,6 +161,7 @@ mod tests {
 
     fn report(angle: f64) -> EdgeFaceReport {
         EdgeFaceReport {
+            tolerance_mm: 0.5,
             paths: vec![EdgeFacePathEvidence {
                 source_face_topology_id: 1,
                 target_face_topology_id: 2,

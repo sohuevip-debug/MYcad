@@ -40,6 +40,8 @@ pub struct EdgeFacePathEvidence {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeFaceReport {
+    /// Actual geometric matching tolerance used to produce this report, in mm.
+    pub tolerance_mm: f64,
     pub paths: Vec<EdgeFacePathEvidence>,
     pub planar_source_faces_examined: usize,
     pub planar_target_faces_examined: usize,
@@ -49,7 +51,7 @@ pub struct EdgeFaceReport {
 /// Find edge/face seam candidates in both A→B and B→A directions.
 /// This symmetry is important: the useful boundary edge may belong to either part.
 pub fn find_edge_face_paths(solid_a: &Solid, solid_b: &Solid, config: EdgeFaceConfig) -> EdgeFaceReport {
-    let mut report = EdgeFaceReport::default();
+    let mut report = EdgeFaceReport { tolerance_mm: config.tolerance_mm, ..EdgeFaceReport::default() };
     if !valid_config(config) { return report; }
     let faces_a: Vec<_> = solid_a.iter_face().collect();
     let faces_b: Vec<_> = solid_b.iter_face().collect();
