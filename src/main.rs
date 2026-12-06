@@ -805,6 +805,7 @@ struct MyCadApp {
     loading_started: Option<Instant>,
     weld_candidates: Vec<JointCandidate>,
     weld_path_evidence: Vec<mycad_ship_weld::detect_edge_face::EdgeFacePathEvidence>,
+    weld_edge_edge_evidence: Vec<mycad_ship_weld::EdgeEdgePathEvidence>,
     weld_project: mycad_ship_weld::WeldProject,
 }
 
@@ -855,6 +856,7 @@ impl MyCadApp {
             loading_started: None,
             weld_candidates: Vec::new(),
             weld_path_evidence: Vec::new(),
+            weld_edge_edge_evidence: Vec::new(),
             weld_project: mycad_ship_weld::WeldProject::default(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
@@ -1008,6 +1010,7 @@ impl MyCadApp {
                 let count = candidates.len();
                 self.weld_candidates = candidates;
                 let mut geometric_paths = Vec::new();
+                let mut edge_edge_paths = Vec::new();
                 let mut weld_records = Vec::new();
                 let mut conversion_errors = Vec::new();
                 for candidate in &self.weld_candidates {
@@ -1025,32 +1028,32 @@ impl MyCadApp {
 
                     let solids_a = find_solids(&candidate.member_a);
                     let solids_b = find_solids(&candidate.member_b);
-                    let mut classified = Vec::new();
                     for solid_a in &solids_a {
                         for solid_b in &solids_b {
-                            let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
-                                solid_a, solid_b,
-                                mycad_ship_weld::detect_edge_face::EdgeFaceConfig::default(),
-                            );
-                            geometric_paths.extend(report.paths.iter().cloned());
-                            classified.extend(mycad_ship_weld::classify_edge_face_candidates(
-                                member_a, member_b, &report,
-                            ));
+                            match mycad_ship_weld::recognize_member_pair_records(
+                                member_a, solid_a, member_b, solid_b,
+                                mycad_ship_weld::EdgeFaceConfig::default(),
+                                mycad_ship_weld::EdgeEdgeConfig::default(),
+                            ) {
+                                Ok(pair_result) => {
+                                    geometric_paths.extend(pair_result.recognition.edge_face.paths.iter().cloned());
+                                    geometric_paths.extend(pair_result.recognition.lap_edge_face.paths.iter().cloned());
+                                    edge_edge_paths.extend(pair_result.recognition.edge_edge.paths.iter().cloned());
+                                    weld_records.extend(pair_result.records);
+                                }
+                                Err(error) => conversion_errors.push(format!(
+                                    "焊缝候选路径转换失败（{} ↔ {}）：{error:?}",
+                                    member_a.display_name, member_b.display_name,
+                                )),
+                            }
                         }
-                    }
-
-                    match mycad_ship_weld::records_from_classified_candidates(member_a, member_b, &classified) {
-                        Ok(records) => weld_records.extend(records),
-                        Err(error) => conversion_errors.push(format!(
-                            "焊缝候选路径转换失败（{} ↔ {}）：{error:?}",
-                            member_a.display_name, member_b.display_name,
-                        )),
                     }
                 }
                 for message in conversion_errors {
                     self.log(message);
                 }
                 self.weld_path_evidence = geometric_paths;
+                self.weld_edge_edge_evidence = edge_edge_paths;
                 self.weld_project = mycad_ship_weld::WeldProject {
                     schema_version: mycad_ship_weld::SCHEMA_VERSION,
                     units: "mm".into(),
@@ -1067,6 +1070,7 @@ impl MyCadApp {
             Err(error) => {
                 self.weld_candidates.clear();
                 self.weld_path_evidence.clear();
+                self.weld_edge_edge_evidence.clear();
                 self.weld_project = mycad_ship_weld::WeldProject::default();
                 self.status = format!("焊缝候选识别失败：{error:?}");
                 self.log(self.status.clone());
@@ -1078,7 +1082,7 @@ impl MyCadApp {
         ui.separator();
         ui.heading("焊接接头候选");
         ui.label(format!("候选数量：{}", self.weld_candidates.len()));
-        ui.label(format!("OCCT 边-面焊缝路径：{} 条（全部待人工复核）", self.weld_path_evidence.len()));
+        ui.label(format!("OCCT 边-面路径（T/搭接）：{} 条 · 边-边对接路径：{} 条（全部待人工复核）", self.weld_path_evidence.len(), self.weld_edge_edge_evidence.len()));
         ui.horizontal(|ui| {
             if ui.button("打开焊缝工程").clicked() { self.open_weld_project_json(); }
             if ui.button("保存焊缝工程").clicked() { self.save_weld_project_json(); }
