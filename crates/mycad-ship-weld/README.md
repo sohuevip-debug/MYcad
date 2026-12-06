@@ -57,3 +57,8 @@ Curved seam frames can now be converted into a validated multi-section sweep sch
 
 
 The curved sweep plan stores an explicit triangular section at each transported frame: root point plus the two leg-offset vertices. It records a consistent ordered section normal and area, and explicitly marks the current end treatment as square planar end faces produced by OCCT solid closure. This makes the profile schedule concrete for the future OCCT loft/sweep bridge, but it does not yet define corner mitres, root gaps, or overlap trimming. The caller must still review the chosen sign hypothesis and leg size. No automatic material-side or weld-side decision is made.
+
+
+### Review-gated straight fillet build
+
+The new reviewed-build adapter requires an Accepted weld record, a single explicitly selected Arrow/Other side, a FilletLeg size, a supported fillet/tee/corner joint, and a continuous open path. The caller supplies the selected frame hypothesis and the two exact parent B-Reps. The adapter builds a nominal straight bead, subtracts both parent members, retains all valid trimmed fragments, and reports nominal/retained volumes and the removed-volume fraction. It rejects unreviewed records, unspecified/both-side selection, intermittent welds, unsupported size/joint types, closed paths, and cases where the parents do not actually intersect the nominal bead. This deliberately does not yet build curved or intermittent beads and does not fuse the bead to the parent structure.
