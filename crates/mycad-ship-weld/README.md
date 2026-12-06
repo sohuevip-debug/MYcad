@@ -108,3 +108,12 @@ This is a bounded geometric operation, not yet an automatic window-sizing algori
 ### Final weld-network geometry snapshot
 
 Both network executors now return `WeldNetworkMitreExecution.final_welds` in the caller's priority order. Each `WeldNetworkMitreWeldResult` contains the stable weld ID, all final retained B-Rep fragments, the original nominal volume, and the final retained volume. Welds that do not participate in any junction are included unchanged, so downstream drawing/export code can consume one complete network snapshot rather than reconstructing state from pairwise results. Pairwise junction results remain available in `junctions` and preserve the cumulative input/output volume at each operation. This is geometry accounting only; it does not certify fit-up, weld strength, or manufacturing acceptance.
+
+
+### Weld-aligned oriented local mitre windows
+
+`WeldMitreOrientedWindow` and `trim_weld_bead_by_oriented_local_mitre_window` add a true oriented-box clipping path. The caller supplies a right-handed orthonormal world-space frame, a junction-centred origin, and positive half-extents along the local axes. The box is constructed around the local origin, rotated with cadrum's OCCT-backed solid transform, and translated to the junction before the discarded half-space is intersected with it. Invalid, non-unit, non-orthogonal, left-handed frames and origins that do not match the reviewed plane point are rejected.
+
+`execute_weld_network_mitres_oriented_local` applies one such oriented window per planned weld pair, preserving the same deterministic sequential-fragment semantics as the axis-aligned executor. The oriented-window regression fixture includes two spatially separated junctions on one continuous weld. Window sizing and frame selection remain explicit engineering inputs; this API does not infer a safe window from path curvature or adjacent-member geometry.
+
+The axis-aligned implementation was also corrected to pass the actual `min_mm` and `max_mm` corners to `Solid::cube`. In cadrum, that constructor accepts two opposite corners, not a centre and size vector. The regression fixture now places the continuous bead across both junction locations, so each local cut is spatially meaningful.
