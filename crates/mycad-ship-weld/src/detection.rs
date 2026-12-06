@@ -214,9 +214,10 @@ pub fn detect_candidates(
             if gap > options.proximity_tolerance_mm {
                 continue;
             }
-            if overlap.iter().all(|value| *value < options.minimum_overlap_mm)
-                && gap > 0.0
-            {
+            // A point-only AABB touch has no plausible seam extent. Face and
+            // edge contacts remain candidates because at least one overlap axis
+            // has measurable length; exact corner contacts are rejected here.
+            if overlap.iter().all(|value| *value < options.minimum_overlap_mm) {
                 continue;
             }
 
@@ -287,6 +288,19 @@ mod tests {
         assert_eq!(found[0].relation, SpatialRelation::Touching);
         assert_eq!(found[0].joint_type, JointType::Unknown);
         assert_eq!(found[0].review_status, ReviewStatus::NeedsReview);
+    }
+
+    #[test]
+    fn rejects_corner_only_contact_but_keeps_edge_contact() {
+        let corner_a = member("corner-a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let corner_b = member("corner-b", [10.0, 10.0, 10.0], [20.0, 20.0, 20.0]);
+        assert!(detect_candidates(&[corner_a, corner_b], DetectionOptions::default()).unwrap().is_empty());
+
+        let edge_a = member("edge-a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let edge_b = member("edge-b", [10.0, 0.0, 0.0], [20.0, 10.0, 10.0]);
+        let candidates = detect_candidates(&[edge_a, edge_b], DetectionOptions::default()).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].relation, SpatialRelation::Touching);
     }
 
     #[test]
