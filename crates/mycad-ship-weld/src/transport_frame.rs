@@ -310,7 +310,7 @@ mod tests {
     fn rejects_a_180_degree_reversal() {
         assert_eq!(
             transported_fillet_frame_hypotheses(
-                &[[0.0,0.0,0.0],[10.0,0.0,0.0],[0.0,0.0,0.0]],
+                &[[0.0,0.0,0.0],[10.0,0.0,0.0],[0.0,0.0,0.0],[-5.0,0.0,0.0]],
                 [0.0,1.0,0.0],[0.0,0.0,1.0],2.0,
             ).err(),
             Some(TransportFrameError::CuspOrReversal)
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn applies_the_callers_angular_tolerance_to_face_normal_alignment() {
         let path = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
-        let normal_a = [0.0, 0.05_f64.sin(), 0.05_f64.cos()];
+        let normal_a = [0.05_f64.sin(), 0.05_f64.cos(), 0.0];
         let normal_b = [0.0, 0.0, 1.0];
         assert_eq!(
             transported_fillet_frame_hypotheses(&path, normal_a, normal_b, 2.0).err(),
