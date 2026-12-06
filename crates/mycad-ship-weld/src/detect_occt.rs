@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn contact_span_is_maximum_sample_separation() {
-        let points = [DVec3::ZERO, DVec3::X, DVec3::new(0.0, 3.0, 4.0)];
+        let points = [DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0), DVec3::new(0.0, 4.0, 0.0)];
         assert!((maximum_pair_distance(&points) - 5.0).abs() < 1.0e-12);
     }
 
