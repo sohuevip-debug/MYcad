@@ -67,15 +67,23 @@ pub fn classify_edge_face_candidates(
             return None;
         }
         let joint_type = classify_joint_type(&member_a.kind, &member_b.kind, path.dihedral_angle_deg);
+        let member_roles_unresolved = is_unclassified(&member_a.kind) || is_unclassified(&member_b.kind);
         // Score separation relative to the actual detector tolerance, not a
         // hard-coded millimetre threshold that changes meaning with config.
+        // Unknown imported member roles cap evidence at Moderate: a right-angle
+        // edge/face seam is a T-joint hypothesis, not a verified member taxonomy.
         let relative_separation = path.mean_separation_mm / report.tolerance_mm;
-        let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && relative_separation <= 0.10 {
+        let geometric_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && relative_separation <= 0.10 {
             EvidenceStrength::Strong
         } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 && relative_separation <= 0.40 {
             EvidenceStrength::Moderate
         } else {
             EvidenceStrength::Weak
+        };
+        let evidence_strength = if member_roles_unresolved && geometric_strength == EvidenceStrength::Strong {
+            EvidenceStrength::Moderate
+        } else {
+            geometric_strength
         };
         let mut evidence = vec![
             format!("B-Rep edge-to-planar-face seam; length {:.2} mm", path.path_length_mm),
@@ -86,6 +94,8 @@ pub fn classify_edge_face_candidates(
         ];
         if joint_type == JointType::Unknown {
             evidence.push("insufficient evidence for a supported joint family".into());
+        } else if joint_type == JointType::Tee && member_roles_unresolved {
+            evidence.push("near-perpendicular B-Rep edge/face seam supports a T-joint hypothesis; imported member roles remain unclassified".into());
         } else if joint_type == JointType::Tee {
             evidence.push("plate-to-stiffening-member geometry supports a T-joint hypothesis".into());
         }
@@ -120,13 +130,24 @@ fn classify_joint_type(a: &MemberKind, b: &MemberKind, angle_deg: f64) -> JointT
     if !angle_deg.is_finite() || !(25.0..=90.0).contains(&angle_deg) {
         return JointType::Unknown;
     }
-    if (75.0..=90.0).contains(&angle_deg)
-        && ((is_plate(a) && is_stiffener_like(b)) || (is_plate(b) && is_stiffener_like(a)))
-    {
-        JointType::Tee
-    } else {
-        JointType::Unknown
+    if !(75.0..=90.0).contains(&angle_deg) {
+        return JointType::Unknown;
     }
+    if (is_plate(a) && is_stiffener_like(b)) || (is_plate(b) && is_stiffener_like(a)) {
+        return JointType::Tee;
+    }
+    // ImportedModel currently has no trustworthy semantic member-role field.
+    // Do not discard a geometrically valid right-angle seam solely because
+    // both members are still "Unclassified"; retain it as a review-only tee
+    // hypothesis with capped evidence strength.
+    if is_unclassified(a) || is_unclassified(b) {
+        return JointType::Tee;
+    }
+    JointType::Unknown
+}
+
+fn is_unclassified(kind: &MemberKind) -> bool {
+    matches!(kind, MemberKind::Other(label) if label == "Unclassified")
 }
 
 fn is_plate(kind: &MemberKind) -> bool {
@@ -184,6 +205,26 @@ mod tests {
         assert_eq!(result[0].joint_type, JointType::Tee);
         assert_eq!(result[0].review_status, ReviewStatus::NeedsReview);
         assert_eq!(result[0].evidence_strength, EvidenceStrength::Strong);
+    }
+
+    #[test]
+    fn imported_unclassified_members_keep_geometric_tee_hypothesis_for_review() {
+        let a = member("plate", MemberKind::Other("Unclassified".into()));
+        let b = member("web", MemberKind::Other("Unclassified".into()));
+        let result = classify_edge_face_candidates(&a, &b, &report(89.0));
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].joint_type, JointType::Tee);
+        assert_eq!(result[0].review_status, ReviewStatus::NeedsReview);
+        assert_eq!(result[0].evidence_strength, EvidenceStrength::Moderate);
+        assert!(result[0].evidence.iter().any(|line| line.contains("member roles remain unclassified")));
+    }
+
+    #[test]
+    fn unclassified_members_at_oblique_angle_remain_unknown() {
+        assert_eq!(
+            classify_joint_type(&MemberKind::Other("Unclassified".into()), &MemberKind::Other("Unclassified".into()), 45.0),
+            JointType::Unknown
+        );
     }
 
     #[test]
