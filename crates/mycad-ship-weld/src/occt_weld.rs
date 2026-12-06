@@ -76,10 +76,16 @@ pub fn build_fillet_weld_solid(path_points_mm: &[[f64;3]], leg_mm: f64, frame: F
 pub fn build_curved_fillet_weld_solid(
     plan: &CurvedWeldSweepPlan,
 ) -> Result<Solid, WeldSolidError> {
-    if plan.sections.len() < 2 || plan.solid_generated {
+    if plan.sections.len() < 2
+        || plan.solid_generated
+        || plan.status != crate::curved_sweep::CurvedSweepPlanStatus::ReadyForOcctPipeShell
+        || !plan.total_length_mm.is_finite()
+        || plan.total_length_mm <= 0.0
+    {
         return Err(WeldSolidError::InvalidSweepPlan);
     }
     let mut profile_edges = Vec::with_capacity(plan.sections.len() * 3);
+    let mut recomputed_length = 0.0;
     let mut spine_edges = Vec::with_capacity(plan.sections.len() - 1);
     let mut auxiliary_edges = Vec::with_capacity(plan.sections.len() - 1);
 
@@ -92,6 +98,31 @@ pub fn build_curved_fillet_weld_solid(
             return Err(WeldSolidError::InvalidSweepPlan);
         }
         let points = vertices.map(DVec3::from_array);
+        let root = points[0];
+        let leg_a = points[1] - root;
+        let leg_b = points[2] - root;
+        let tangent = DVec3::from_array(section.tangent);
+        let axis_a = DVec3::from_array(section.leg_a_direction);
+        let axis_b = DVec3::from_array(section.leg_b_direction);
+        let normal = DVec3::from_array(section.section_normal);
+        let length_a = leg_a.length();
+        let length_b = leg_b.length();
+        let expected_area = 0.5 * leg_a.cross(leg_b).length();
+        if (root - DVec3::from_array(section.origin_mm)).length() > 1.0e-5
+            || (length_a - length_b).abs() > 1.0e-5_f64.max(length_a.max(length_b) * 1.0e-5)
+            || length_a <= 1.0e-9 || length_b <= 1.0e-9
+            || tangent.length_squared() < 0.99 || axis_a.length_squared() < 0.99
+            || axis_b.length_squared() < 0.99 || normal.length_squared() < 0.99
+            || tangent.dot(axis_a).abs() > 1.0e-4
+            || tangent.dot(axis_b).abs() > 1.0e-4
+            || axis_a.dot(axis_b).abs() > 1.0e-4
+            || axis_a.dot(leg_a.normalize()).abs() < 0.999
+            || axis_b.dot(leg_b.normalize()).abs() < 0.999
+            || normal.dot(leg_a.cross(leg_b).normalize()).abs() < 0.999
+            || (expected_area - section.profile_area_mm2).abs() > expected_area.max(1.0) * 1.0e-5
+        {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
         let loop_edges = Edge::polygon(points.iter())
             .map_err(|_| WeldSolidError::EdgeConstructionFailed)?;
         if loop_edges.len() < 3 {
@@ -112,8 +143,18 @@ pub fn build_curved_fillet_weld_solid(
         {
             return Err(WeldSolidError::InvalidSweepPlan);
         }
+        recomputed_length += (b-a).length();
+        if pair[1].distance_mm <= pair[0].distance_mm
+            || (pair[1].distance_mm - (pair[0].distance_mm + (b-a).length())).abs() > 0.05
+        {
+            return Err(WeldSolidError::InvalidSweepPlan);
+        }
         spine_edges.push(Edge::line(a, b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
         auxiliary_edges.push(Edge::line(guide_a, guide_b).map_err(|_| WeldSolidError::EdgeConstructionFailed)?);
+    }
+
+    if (recomputed_length - plan.total_length_mm).abs() > 0.05 {
+        return Err(WeldSolidError::InvalidSweepPlan);
     }
 
     let solid = Solid::sweep(
