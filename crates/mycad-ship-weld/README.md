@@ -208,3 +208,8 @@ The report is an aggregation/persistence layer: the host must translate actual g
 `evidence_from_geometry_audits` and `build_weld_production_report_from_geometry_audits` now convert the typed root-continuity, parent-interference, mitre-fit-up and network-mitre audit results directly into the four report sections. Numeric measurements are copied from the audit structs (not re-entered by the UI), and reason codes/member-specific review findings are retained. The caller supplies stable evidence references and the model revision; transient OCCT face/edge indices are not promoted to persistent IDs.
 
 The adapter preserves each source audit's status and does not soften a `RequiresReview` result. It also retains the distinction between pairwise parent intersection sum and union volume. This is a typed aggregation adapter only: the host must still execute the geometry audits and ensure that all four inputs belong to the same weld/model revision before calling it. The report validator rejects non-finite metric values and duplicate/missing sections.
+
+
+### Per-weld network audit attribution
+
+Use `build_weld_production_report_for_weld` when producing a report for an individual `WeldId`. Network-mitre evidence is filtered to junction sides that actually reference that weld; a failing, unrelated junction elsewhere in the network no longer contaminates this weld's report. Conversely, a weld with no matching network junction is explicitly marked `RequiresReview` rather than silently inheriting the network's global status. The adapter records only that weld-side volume/removal/fragment metrics and retains junction-indexed reasons for its matching junctions. Junction indices refer to the source audit ordering, not persistent junction identifiers.
