@@ -147,7 +147,7 @@ fn evenly_sample(points: Vec<DVec3>, maximum: usize) -> Vec<DVec3> {
 }
 
 fn valid_config(c: EdgeFaceConfig) -> bool {
-    c.tolerance_mm.is_finite() && c.tolerance_mm >= 0.0
+    c.tolerance_mm.is_finite() && c.tolerance_mm > 0.0
         && c.min_dihedral_angle_deg.is_finite() && c.max_dihedral_angle_deg.is_finite()
         && c.min_dihedral_angle_deg >= 0.0 && c.max_dihedral_angle_deg <= 90.0
         && c.min_dihedral_angle_deg <= c.max_dihedral_angle_deg
@@ -186,6 +186,15 @@ mod tests {
     }
     #[test]
     fn rejects_degenerate_normals() { assert!(dihedral_angle_deg(DVec3::ZERO, DVec3::Z).is_none()); }
+    #[test]
+    fn rejects_zero_or_negative_tolerance() {
+        let mut c = EdgeFaceConfig::default();
+        c.tolerance_mm = 0.0;
+        assert!(!valid_config(c));
+        c.tolerance_mm = -0.1;
+        assert!(!valid_config(c));
+    }
+
     #[test]
     fn validates_angle_range_and_sample_count() {
         let mut c = EdgeFaceConfig::default(); c.max_dihedral_angle_deg = 100.0; assert!(!valid_config(c));
