@@ -268,6 +268,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn merges_adjacent_collinear_butt_seam_segments() {
+        let mut paths = vec![
+            EdgeEdgePathEvidence {
+                edge_a_topology_id: 1, edge_b_topology_id: 11,
+                path_points_mm: vec![[0.0,0.0,0.0],[50.0,0.0,0.0]],
+                path_length_mm: 50.0, edge_gap_mm: 0.1,
+                parallel_angle_deg: 0.5, matched_length_mm: 50.0,
+            },
+            EdgeEdgePathEvidence {
+                edge_a_topology_id: 2, edge_b_topology_id: 12,
+                path_points_mm: vec![[50.1,0.0,0.0],[100.0,0.0,0.0]],
+                path_length_mm: 49.9, edge_gap_mm: 0.12,
+                parallel_angle_deg: 0.6, matched_length_mm: 49.9,
+            },
+        ];
+        merge_adjacent_edge_edge_paths(&mut paths, EdgeEdgeConfig::default());
+        assert_eq!(paths.len(), 1);
+        assert!((paths[0].path_length_mm - 100.0).abs() < 0.2);
+        assert!((paths[0].matched_length_mm - 99.9).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn does_not_merge_butt_paths_with_different_directions() {
+        let mut paths = vec![
+            EdgeEdgePathEvidence {
+                edge_a_topology_id: 1, edge_b_topology_id: 11,
+                path_points_mm: vec![[0.0,0.0,0.0],[50.0,0.0,0.0]],
+                path_length_mm: 50.0, edge_gap_mm: 0.1,
+                parallel_angle_deg: 0.5, matched_length_mm: 50.0,
+            },
+            EdgeEdgePathEvidence {
+                edge_a_topology_id: 2, edge_b_topology_id: 12,
+                path_points_mm: vec![[50.0,0.0,0.0],[50.0,50.0,0.0]],
+                path_length_mm: 50.0, edge_gap_mm: 0.1,
+                parallel_angle_deg: 0.5, matched_length_mm: 50.0,
+            },
+        ];
+        merge_adjacent_edge_edge_paths(&mut paths, EdgeEdgeConfig::default());
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[test]
     fn straight_edge_rejects_curved_chord_deviation() {
         let straight = [DVec3::ZERO, DVec3::new(5.0, 0.0, 0.0), DVec3::new(10.0, 0.0, 0.0)];
         assert!(straight_edge(&straight, 0.01).is_some());
