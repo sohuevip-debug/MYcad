@@ -163,7 +163,7 @@ mod tests {
             sections: Vec::new(),
             status: crate::curved_sweep::CurvedSweepPlanStatus::ReadyForOcctPipeShell,
             solid_generated: false,
-            end_treatment: crate::curved_sweep::CurvedSweepEndTreatment::OpenSquareEnds,
+            end_treatment: crate::curved_sweep::CurvedSweepEndTreatment::SquarePlanarCaps,
         };
         assert_eq!(build_curved_fillet_weld_solid(&plan).err(), Some(WeldSolidError::InvalidSweepPlan));
     }
