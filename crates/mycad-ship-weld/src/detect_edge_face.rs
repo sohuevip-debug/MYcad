@@ -171,11 +171,14 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
                 let left = paths[i].matched_samples.max(1) as f64;
                 let right = paths[j].matched_samples.max(1) as f64;
                 let total = left + right;
-                paths[i].mean_separation_mm =
+                let mean_separation =
                     (paths[i].mean_separation_mm * left + paths[j].mean_separation_mm * right) / total;
-                paths[i].dihedral_angle_deg =
+                let mean_angle =
                     (paths[i].dihedral_angle_deg * left + paths[j].dihedral_angle_deg * right) / total;
-                paths[i].matched_samples += paths[j].matched_samples;
+                let matched_samples = paths[i].matched_samples.saturating_add(paths[j].matched_samples);
+                paths[i].mean_separation_mm = mean_separation;
+                paths[i].dihedral_angle_deg = mean_angle;
+                paths[i].matched_samples = matched_samples;
                 paths[i].path_points_mm = a;
                 paths[i].path_length_mm = length;
                 paths.remove(j);
