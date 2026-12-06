@@ -70,3 +70,10 @@ jobs:
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo check -p mycad
+
+  runner-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm GitHub-hosted runner allocation
+        run: echo "runner-ok"
