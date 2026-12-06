@@ -121,8 +121,8 @@ pub fn plan_reviewed_intermittent_fillet(
     if !matches!(&record.size, WeldSize::FilletLeg { .. }) {
         return Err(IntermittentPlanError::UnsupportedSize);
     }
-    let (length, pitch) = match record.continuity {
-        WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => (segment_length_mm, pitch_mm),
+    let (length, pitch) = match &record.continuity {
+        WeldContinuity::Intermittent { segment_length_mm, pitch_mm } => (*segment_length_mm, *pitch_mm),
         WeldContinuity::Continuous => return Err(IntermittentPlanError::UnsupportedContinuity),
     };
     plan_intermittent_weld(&record.path, length, pitch, end_policy)
