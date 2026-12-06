@@ -6,6 +6,7 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'rust-toolchain.toml'
       - 'src/**'
       - 'crates/mycad-ship-weld/**'
       - 'crates/mycad-import-types/**'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'rust-toolchain.toml'
       - 'src/**'
       - 'crates/mycad-ship-weld/**'
       - 'crates/mycad-import-types/**'
@@ -25,6 +27,9 @@ on:
       - 'crates/mycad-import-rvt/**'
       - 'crates/mycad-import-cadmpeg/**'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ship-weld-${{ github.workflow }}-${{ github.ref }}
@@ -35,37 +40,55 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ship-weld-windows
-      - name: Cache OCCT source build
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/mycad-ship-weld-occt
-          key: occt-8_0_1-source-rev5-windows-msvc-md
-      - name: Prepare OCCT source build directory
+      - name: Checkout repository using built-in Git
+        shell: pwsh
         env:
-          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          $tokenBytes = [System.Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN")
+          $auth = [Convert]::ToBase64String($tokenBytes)
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "Git fetch failed with exit code $LASTEXITCODE" }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Git checkout failed with exit code $LASTEXITCODE" }
+
+      - name: Install Rust 1.95
         shell: pwsh
         run: |
+          $installer = Join-Path $env:RUNNER_TEMP "rustup-init.exe"
+          Invoke-WebRequest -Uri "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe" -OutFile $installer
+          & $installer -y --profile minimal --default-toolchain 1.95 --no-modify-path
+          if ($LASTEXITCODE -ne 0) { throw "rustup installation failed with exit code $LASTEXITCODE" }
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          rustc --version
+          cargo --version
+
+      - name: Prepare OCCT source build directory
+        shell: pwsh
+        env:
+          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
+        run: |
           New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
-          Write-Host "OCCT is built from the pinned cadrum source feature on a cache miss."
+          Write-Host "OCCT source build is provided by the pinned cadrum source feature."
+
       - name: Check weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo check -p mycad-ship-weld
+
       - name: Test weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo test -p mycad-ship-weld
+
       - name: Test RVM native B-Rep import
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo test -p mycad-import-rvm
+
       - name: Check MYcad integration
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
