@@ -265,3 +265,6 @@ must be treated as stale whenever its recorded model revision differs from
 the current source model revision. The host application still needs to provide
 a user-reviewed frame/side and explicitly invoke the save/load API; this
 storage layer does not infer weld orientation or silently regenerate geometry.
+
+
+The host can create the manifest with `manifest_from_reviewed_straight_fillet` directly from the accepted `WeldRecord`, the exact `FilletFrame` passed to the builder, and its `ReviewedWeldGeometry` result. This avoids manually copying member IDs, side, leg size, volume values, and fragment counts into persistence metadata. The helper rejects non-fillet sizes and ambiguous/both-side weld records. Artifact and weld identifiers are restricted to safe filename characters, and existing artifact targets are not overwritten.
