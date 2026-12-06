@@ -12,7 +12,7 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 - `detect_edge_edge`: straight, close, parallel boundary-edge pairs with a shared projected span (butt-seam evidence).
 - `classify_edge_edge`: conservative plate-to-plate butt-joint hypotheses; all remain `NeedsReview`.
 - `classify_lap`: near-parallel plate boundary-to-face overlap seam hypotheses; all remain `NeedsReview`.
-- `recognition`: unified member-pair entry point combining edge/face and edge/edge recognition.
+- `recognition`: unified member-pair entry point combining T/angle, lap-boundary, and butt recognition.\n- `pair_pipeline`: converts the combined hypotheses into stable `WeldRecord` values for the active project.
 - `thickness` + `member_geometry`: opposing trimmed planar-face thickness inference and explicit-Plate metadata enrichment; callers must supply millimetre-normalized B-Rep solids.
 - `path`: path normalization, resampling, reversal, and intermittent bead segmentation.
 - `occt_weld`: independent OCCT swept fillet bead B-Rep generation.
@@ -24,7 +24,7 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 
 1. Open an assembly/model containing multiple members.
 2. Run **焊缝识别**. Bounding boxes create broad-phase candidate pairs.
-3. Where both candidate members retain OCCT B-Rep solids, call `recognize_member_pair_joints` to run T/angle edge/face, near-parallel lap-boundary, and edge/edge narrow-phase recognition.
+3. Where both candidate members retain OCCT B-Rep solids, call `recognize_member_pair_records` to run T/angle edge/face, near-parallel lap-boundary, and edge/edge narrow-phase recognition, then convert the results into stable review records.
 4. Near-perpendicular edge/face seams produce review-only T-joint hypotheses; near-parallel plate boundary-to-face seams produce review-only lap hypotheses; aligned plate boundary edges produce review-only butt-joint hypotheses.
 5. Convert candidates to `WeldRecord` values; paths remain `NeedsReview`, with unspecified size and uncalibrated confidence.
 6. Review each record. Accepted/rejected are terminal in the ordinary review UI.
