@@ -230,3 +230,122 @@ mod tests {
         );
     }
 }
+
+
+/// Convert the four domain audit results into report evidence without
+/// retyping measurements in the UI. Evidence references remain caller-owned
+/// stable identifiers (weld/junction/model revision), not transient face IDs.
+pub fn evidence_from_geometry_audits(
+    root: &crate::root_continuity::RootContinuityMeasurement,
+    root_evidence_ref: impl Into<String>,
+    parent: &crate::occt_weld::WeldParentInterferenceAudit,
+    parent_evidence_ref: impl Into<String>,
+    fitup: &crate::mitre_fitup::MitreFitupMeasurement,
+    fitup_evidence_ref: impl Into<String>,
+    network: &crate::weld_network::WeldNetworkMitreAudit,
+    network_evidence_ref: impl Into<String>,
+) -> Vec<WeldAuditEvidence> {
+    use std::collections::BTreeMap;
+    let root_status = match root.status {
+        crate::root_continuity::RootContinuityStatus::WithinConfiguredLimits => WeldAuditStatus::WithinConfiguredLimits,
+        crate::root_continuity::RootContinuityStatus::RequiresReview => WeldAuditStatus::RequiresReview,
+    };
+    let parent_status = match parent.status {
+        crate::occt_weld::ParentInterferenceStatus::WithinConfiguredLimits => WeldAuditStatus::WithinConfiguredLimits,
+        crate::occt_weld::ParentInterferenceStatus::RequiresReview => WeldAuditStatus::RequiresReview,
+    };
+    let fitup_status = match fitup.status {
+        crate::mitre_fitup::MitreFitupStatus::WithinConfiguredLimits => WeldAuditStatus::WithinConfiguredLimits,
+        crate::mitre_fitup::MitreFitupStatus::RequiresReview => WeldAuditStatus::RequiresReview,
+    };
+    let network_status = match network.status {
+        crate::weld_network::WeldNetworkMitreAuditStatus::WithinConfiguredLimits => WeldAuditStatus::WithinConfiguredLimits,
+        crate::weld_network::WeldNetworkMitreAuditStatus::RequiresReview => WeldAuditStatus::RequiresReview,
+    };
+
+    let mut root_metrics = BTreeMap::new();
+    root_metrics.insert("sample_count".into(), root.sample_count as f64);
+    root_metrics.insert("covered_sample_count".into(), root.covered_sample_count as f64);
+    root_metrics.insert("uncovered_sample_count".into(), root.uncovered_sample_count as f64);
+    root_metrics.insert("covered_fraction".into(), root.covered_fraction);
+    root_metrics.insert("maximum_deviation_mm".into(), root.maximum_deviation_mm);
+    root_metrics.insert("mean_deviation_mm".into(), root.mean_deviation_mm);
+    root_metrics.insert("maximum_uncovered_run_mm".into(), root.maximum_uncovered_run_mm);
+    root_metrics.insert("total_uncovered_length_mm".into(), root.total_uncovered_length_mm);
+
+    let mut parent_metrics = BTreeMap::new();
+    parent_metrics.insert("nominal_bead_volume_mm3".into(), parent.nominal_bead_volume_mm3);
+    parent_metrics.insert("parent_member_count".into(), parent.members.len() as f64);
+    parent_metrics.insert("summed_pairwise_interference_volume_mm3".into(), parent.summed_pairwise_interference_volume_mm3);
+    parent_metrics.insert("maximum_member_interference_volume_mm3".into(),
+        parent.members.iter().map(|item| item.intersection_volume_mm3).fold(0.0_f64, f64::max));
+    parent_metrics.insert("maximum_member_bead_volume_fraction".into(),
+        parent.members.iter().map(|item| item.bead_volume_fraction).fold(0.0_f64, f64::max));
+
+    let mut fitup_metrics = BTreeMap::new();
+    fitup_metrics.insert("sample_count".into(), fitup.sample_count as f64);
+    fitup_metrics.insert("minimum_signed_normal_gap_mm".into(), fitup.minimum_signed_normal_gap_mm);
+    fitup_metrics.insert("maximum_signed_normal_gap_mm".into(), fitup.maximum_signed_normal_gap_mm);
+    fitup_metrics.insert("mean_signed_normal_gap_mm".into(), fitup.mean_signed_normal_gap_mm);
+    fitup_metrics.insert("maximum_absolute_normal_gap_mm".into(), fitup.maximum_absolute_normal_gap_mm);
+    fitup_metrics.insert("maximum_lateral_offset_mm".into(), fitup.maximum_lateral_offset_mm);
+    fitup_metrics.insert("normal_gap_spread_mm".into(), fitup.normal_gap_spread_mm);
+
+    let mut network_metrics = BTreeMap::new();
+    network_metrics.insert("junction_count".into(), network.junctions.len() as f64);
+    network_metrics.insert("total_input_volume_mm3".into(),
+        network.junctions.iter().map(|j| j.weld_a.input_volume_mm3 + j.weld_b.input_volume_mm3).sum());
+    network_metrics.insert("total_retained_volume_mm3".into(),
+        network.junctions.iter().map(|j| j.weld_a.retained_volume_mm3 + j.weld_b.retained_volume_mm3).sum());
+    network_metrics.insert("maximum_removed_fraction".into(),
+        network.junctions.iter().flat_map(|j| [j.weld_a.removed_fraction, j.weld_b.removed_fraction]).fold(0.0_f64, f64::max));
+    network_metrics.insert("maximum_fragment_count".into(),
+        network.junctions.iter().flat_map(|j| [j.weld_a.fragment_count, j.weld_b.fragment_count]).max().unwrap_or(0) as f64);
+
+    vec![
+        WeldAuditEvidence {
+            kind: WeldAuditKind::RootContinuity, status: root_status,
+            evidence_ref: root_evidence_ref.into(), metrics: root_metrics,
+            findings: root.reasons.iter().map(|reason| (*reason).to_string()).collect(),
+        },
+        WeldAuditEvidence {
+            kind: WeldAuditKind::ParentInterference, status: parent_status,
+            evidence_ref: parent_evidence_ref.into(), metrics: parent_metrics,
+            findings: parent.members.iter().filter(|item| item.status == crate::occt_weld::ParentInterferenceStatus::RequiresReview)
+                .map(|item| format!("parent_member_interference:{}", item.member_key)).collect(),
+        },
+        WeldAuditEvidence {
+            kind: WeldAuditKind::MitreFitup, status: fitup_status,
+            evidence_ref: fitup_evidence_ref.into(), metrics: fitup_metrics,
+            findings: fitup.reasons.iter().map(|reason| (*reason).to_string()).collect(),
+        },
+        WeldAuditEvidence {
+            kind: WeldAuditKind::NetworkMitre, status: network_status,
+            evidence_ref: network_evidence_ref.into(), metrics: network_metrics,
+            findings: network.junctions.iter().enumerate()
+                .flat_map(|(index, junction)| junction.reasons.iter().map(move |reason| format!("junction_{index}:{reason}")))
+                .collect(),
+        },
+    ]
+}
+
+/// One-call adapter from the typed geometry audits to the versioned report.
+pub fn build_weld_production_report_from_geometry_audits(
+    report_id: impl Into<String>,
+    weld_id: impl Into<String>,
+    model_revision: impl Into<String>,
+    root: &crate::root_continuity::RootContinuityMeasurement,
+    root_evidence_ref: impl Into<String>,
+    parent: &crate::occt_weld::WeldParentInterferenceAudit,
+    parent_evidence_ref: impl Into<String>,
+    fitup: &crate::mitre_fitup::MitreFitupMeasurement,
+    fitup_evidence_ref: impl Into<String>,
+    network: &crate::weld_network::WeldNetworkMitreAudit,
+    network_evidence_ref: impl Into<String>,
+) -> Result<WeldProductionReport, WeldProductionReportError> {
+    let audits = evidence_from_geometry_audits(
+        root, root_evidence_ref, parent, parent_evidence_ref,
+        fitup, fitup_evidence_ref, network, network_evidence_ref,
+    );
+    build_weld_production_report(report_id, weld_id, model_revision, audits)
+}
