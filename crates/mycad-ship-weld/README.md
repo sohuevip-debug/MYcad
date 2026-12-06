@@ -148,3 +148,12 @@ The API deliberately returns every candidate instead of selecting the largest fa
 
 
 The face-selection workflow can now remain stable across UI/review steps: discover candidate IDs with `find_mitre_face_candidates`, let the reviewer select the intended A/B face IDs, then call `measure_mitre_face_pair_by_id` against the final retained B-Reps. The latter resolves the IDs and runs the trimmed-face sampler. Missing/stale IDs are reported explicitly rather than silently falling back to another face. The sampler now uses caller-configurable OCCT edge tessellation deflection (default 0.25 model units) and angular deflection (default 0.2 radians), in addition to edge endpoints and projected face centres.
+
+
+### Fit-up evidence serialization and stricter face pairing
+
+Fit-up configuration, input samples, aggregate measurement/status, and face-candidate evidence now implement Serde serialization so the host can persist review evidence in its project/session format. OCCT topology handles themselves are not serialized; face IDs are backend/topology identities and must be treated as session-local references, not durable identifiers across Boolean rebuilds or file reloads.
+
+The automatic planar-face pair sampler now requires the two outward normals to be strongly opposed (dot product at most -0.98), rather than accepting broadly angled faces. This rejects many accidental cross-joint pairings before gap aggregation. Candidate discovery also validates the mitre plane tolerance before using it in plane-equation checks.
+
+Serialization makes the evidence storable; it does not itself add a project schema migration or UI persistence workflow. A future persistent reference should use a geometric signature and explicit re-resolution/ambiguity review rather than trusting an old OCCT face ID.
