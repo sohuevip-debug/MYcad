@@ -201,3 +201,10 @@ The `production_report` module defines a version-1 JSON persistence boundary for
 A report is marked `IncompleteRequiresReview` when any required audit group is absent, `RequiresReview` when any supplied group requires review, and `WithinConfiguredLimits` only when all four groups are present and each reports within its own configured limits. There is deliberately no Accepted or ManufacturingApproved state. Validation recomputes the summary on load/save, rejects duplicate sections, empty identities/references/metric keys and non-finite metrics, and rejects unsupported schema versions.
 
 The report is an aggregation/persistence layer: the host must translate actual geometry audit outputs into the corresponding evidence sections and preserve their units and provenance. A complete report does not certify weld strength, fusion, workmanship, ISO 2553 conformance, or manufacturing release. Thresholds remain project engineering settings, not universal code acceptance values.
+
+
+### Typed geometry-audit report adapters
+
+`evidence_from_geometry_audits` and `build_weld_production_report_from_geometry_audits` now convert the typed root-continuity, parent-interference, mitre-fit-up and network-mitre audit results directly into the four report sections. Numeric measurements are copied from the audit structs (not re-entered by the UI), and reason codes/member-specific review findings are retained. The caller supplies stable evidence references and the model revision; transient OCCT face/edge indices are not promoted to persistent IDs.
+
+The adapter preserves each source audit's status and does not soften a `RequiresReview` result. It also retains the distinction between pairwise parent intersection sum and union volume. This is a typed aggregation adapter only: the host must still execute the geometry audits and ensure that all four inputs belong to the same weld/model revision before calling it. The report validator rejects non-finite metric values and duplicate/missing sections.
