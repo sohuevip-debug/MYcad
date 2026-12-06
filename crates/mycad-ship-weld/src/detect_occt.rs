@@ -110,7 +110,7 @@ fn safe_project(face: &Face, point: DVec3) -> Option<(DVec3, DVec3)> {
 }
 
 fn valid_config(config: FaceContactConfig) -> bool {
-    config.tolerance_mm.is_finite() && config.tolerance_mm >= 0.0
+    config.tolerance_mm.is_finite() && config.tolerance_mm > 0.0
         && config.min_parallel_dot.is_finite() && (0.0..=1.0).contains(&config.min_parallel_dot)
         && config.min_contact_span_mm.is_finite() && config.min_contact_span_mm >= 0.0
         && config.max_samples_per_face >= 2
@@ -173,6 +173,9 @@ mod tests {
     fn rejects_invalid_tolerances_and_sample_limits() {
         let mut config = FaceContactConfig::default();
         config.tolerance_mm = f64::NAN;
+        assert!(!valid_config(config));
+        config = FaceContactConfig::default();
+        config.tolerance_mm = 0.0;
         assert!(!valid_config(config));
         config = FaceContactConfig::default();
         config.max_samples_per_face = 1;

@@ -54,7 +54,7 @@ pub fn classify_edge_face_candidates(
             || !path.path_length_mm.is_finite() || path.path_length_mm <= 0.0
             || !path.mean_separation_mm.is_finite() || path.mean_separation_mm < 0.0
             || !path.dihedral_angle_deg.is_finite()
-            || !report.tolerance_mm.is_finite() || report.tolerance_mm < 0.0
+            || !report.tolerance_mm.is_finite() || report.tolerance_mm <= 0.0
             || (report.tolerance_mm == 0.0 && path.mean_separation_mm > 0.0)
         {
             return None;
@@ -70,8 +70,7 @@ pub fn classify_edge_face_candidates(
         let joint_type = classify_joint_type(&member_a.kind, &member_b.kind, path.dihedral_angle_deg);
         // Score separation relative to the actual detector tolerance, not a
         // hard-coded millimetre threshold that changes meaning with config.
-        let relative_separation = if report.tolerance_mm == 0.0 { 0.0 }
-            else { path.mean_separation_mm / report.tolerance_mm };
+        let relative_separation = path.mean_separation_mm / report.tolerance_mm;
         let evidence_strength = if path.path_length_mm >= 50.0 && path.matched_samples >= 8 && relative_separation <= 0.10 {
             EvidenceStrength::Strong
         } else if path.path_length_mm >= 20.0 && path.matched_samples >= 4 && relative_separation <= 0.40 {
@@ -236,6 +235,15 @@ mod tests {
         r.paths[0].mean_separation_mm = 0.45;
         assert_eq!(classify_edge_face_candidates(&a, &b, &r)[0].evidence_strength, EvidenceStrength::Strong);
         r.tolerance_mm = f64::NAN;
+        assert!(classify_edge_face_candidates(&a, &b, &r).is_empty());
+    }
+
+    #[test]
+    fn rejects_non_positive_detector_tolerance() {
+        let a = member("plate", MemberKind::Plate);
+        let b = member("web", MemberKind::Stiffener);
+        let mut r = report(89.0);
+        r.tolerance_mm = 0.0;
         assert!(classify_edge_face_candidates(&a, &b, &r).is_empty());
     }
 

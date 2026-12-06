@@ -175,6 +175,13 @@ mod tests {
     }
 
     #[test]
+    fn identity_sampling_crosses_segments_in_linear_order() {
+        let path=WeldPath{points_mm:vec![[0.0,0.0,0.0],[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0]],closed:false};
+        let points=sample_identity_path(&path,5.0).unwrap();
+        assert_eq!(points,vec![[0.0,0.0,0.0],[5.0,0.0,0.0],[10.0,0.0,0.0],[10.0,5.0,0.0],[10.0,10.0,0.0]]);
+    }
+
+    #[test]
     fn identity_sampling_is_bounded_and_rejects_invalid_paths() {
         let long=WeldPath{points_mm:vec![[0.0,0.0,0.0],[1_000_000.0,0.0,0.0]],closed:false};
         assert!(sample_identity_path(&long,5.0).unwrap().len()<=4096);
