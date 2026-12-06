@@ -6,7 +6,8 @@
 //! a separate adapter task. Closed loops and cusp/reversal vertices are
 //! rejected rather than receiving an arbitrary seam twist.
 
-use crate::occt_weld::FilletFrame;\n
+use crate::occt_weld::FilletFrame;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransportFrameError {
@@ -15,7 +16,11 @@ pub enum TransportFrameError {
     InvalidNormal,
     UnsupportedIncludedAngle,
     CuspOrReversal,
-    InvalidTolerance,\n    InvalidSamplingConfig,\n    FaceNormalUnavailable,\n    EdgeSamplingFailed,\n}
+    InvalidTolerance,
+    InvalidSamplingConfig,
+    FaceNormalUnavailable,
+    EdgeSamplingFailed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransportedFrame {
