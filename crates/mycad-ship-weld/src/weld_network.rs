@@ -453,6 +453,124 @@ pub struct WeldNetworkMitreWeldResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Limits for a geometry-only execution audit. These are project review
+/// thresholds, not welding-code acceptance criteria.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeldNetworkMitreAuditConfig {
+    pub maximum_removed_fraction: f64,
+    pub maximum_fragment_count: usize,
+}
+
+impl Default for WeldNetworkMitreAuditConfig {
+    fn default() -> Self {
+        Self { maximum_removed_fraction: 0.35, maximum_fragment_count: 1 }
+    }
+}
+
+/// Geometry facts for one side of one junction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldNetworkMitreSideAudit {
+    pub weld_id: WeldId,
+    pub input_volume_mm3: f64,
+    pub retained_volume_mm3: f64,
+    pub removed_fraction: f64,
+    pub fragment_count: usize,
+}
+
+/// A conservative review result. No status here means manufacturing approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldNetworkMitreAuditStatus {
+    WithinConfiguredLimits,
+    RequiresReview,
+}
+
+/// Pairwise volume/fragment audit in the same deterministic order as junctions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldNetworkMitreJunctionAudit {
+    pub weld_a: WeldNetworkMitreSideAudit,
+    pub weld_b: WeldNetworkMitreSideAudit,
+    pub status: WeldNetworkMitreAuditStatus,
+    pub reasons: Vec<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeldNetworkMitreAudit {
+    pub junctions: Vec<WeldNetworkMitreJunctionAudit>,
+    pub status: WeldNetworkMitreAuditStatus,
+}
+
+/// Audit already-executed B-Rep results. This checks only volume conservation,
+/// removed-volume ratios and fragment counts; it does not measure face gap,
+/// surface deviation, parent-member interference or weld quality.
+pub fn audit_weld_network_mitre_execution(
+    execution: &WeldNetworkMitreExecution,
+    config: WeldNetworkMitreAuditConfig,
+) -> Result<WeldNetworkMitreAudit, WeldNetworkExecutionError> {
+    if !config.maximum_removed_fraction.is_finite()
+        || !(0.0..=1.0).contains(&config.maximum_removed_fraction)
+        || config.maximum_fragment_count == 0
+    {
+        return Err(WeldNetworkExecutionError::InvalidAuditConfig);
+    }
+    let mut junctions = Vec::with_capacity(execution.junctions.len());
+    for junction in &execution.junctions {
+        let side_a = audit_mitre_side(&junction.weld_a, &junction.pair.trimmed_a)?;
+        let side_b = audit_mitre_side(&junction.weld_b, &junction.pair.trimmed_b)?;
+        let mut reasons = Vec::new();
+        for (label, side) in [("weld_a", &side_a), ("weld_b", &side_b)] {
+            if side.removed_fraction <= 1.0e-9 {
+                reasons.push(if label == "weld_a" { "weld_a_no_material_removed" } else { "weld_b_no_material_removed" });
+            }
+            if side.removed_fraction > config.maximum_removed_fraction {
+                reasons.push(if label == "weld_a" { "weld_a_removal_exceeds_limit" } else { "weld_b_removal_exceeds_limit" });
+            }
+            if side.fragment_count > config.maximum_fragment_count {
+                reasons.push(if label == "weld_a" { "weld_a_fragment_count_exceeds_limit" } else { "weld_b_fragment_count_exceeds_limit" });
+            }
+        }
+        let status = if reasons.is_empty() {
+            WeldNetworkMitreAuditStatus::WithinConfiguredLimits
+        } else {
+            WeldNetworkMitreAuditStatus::RequiresReview
+        };
+        junctions.push(WeldNetworkMitreJunctionAudit { weld_a: side_a, weld_b: side_b, status, reasons });
+    }
+    let status = if junctions.iter().all(|item| item.status == WeldNetworkMitreAuditStatus::WithinConfiguredLimits) {
+        WeldNetworkMitreAuditStatus::WithinConfiguredLimits
+    } else {
+        WeldNetworkMitreAuditStatus::RequiresReview
+    };
+    Ok(WeldNetworkMitreAudit { junctions, status })
+}
+
+fn audit_mitre_side(
+    weld_id: &WeldId,
+    trim: &WeldMitreTrimResult,
+) -> Result<WeldNetworkMitreSideAudit, WeldNetworkExecutionError> {
+    let input = trim.nominal_volume_mm3;
+    let retained = trim.retained_volume_mm3;
+    let calculated_removed = (input - retained) / input;
+    let summed_retained: f64 = trim.fragments.iter().map(Solid::volume).sum();
+    if !input.is_finite() || input <= 0.0
+        || !retained.is_finite() || retained <= 0.0 || retained > input * (1.0 + 1.0e-6)
+        || !calculated_removed.is_finite()
+        || (calculated_removed - trim.removed_fraction).abs() > 1.0e-5
+        || !summed_retained.is_finite()
+        || (summed_retained - retained).abs() > input.max(1.0) * 1.0e-5
+        || trim.fragments.is_empty()
+        || trim.fragments.iter().any(|solid| !solid.is_valid() || solid.volume() <= 0.0)
+    {
+        return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
+    }
+    Ok(WeldNetworkMitreSideAudit {
+        weld_id: weld_id.clone(),
+        input_volume_mm3: input,
+        retained_volume_mm3: retained,
+        removed_fraction: calculated_removed.clamp(0.0, 1.0),
+        fragment_count: trim.fragments.len(),
+    })
+}
+
 pub enum WeldNetworkExecutionError {
     EmptyJunctions,
     DuplicateBeadId,
