@@ -72,6 +72,10 @@ pub fn transported_fillet_frame_hypotheses(
         return Err(TransportFrameError::InvalidTolerance);
     }
 
+    if length(sub(path_points_mm[0], *path_points_mm.last().expect("path length checked"))) <= 1.0e-9 {
+        return Err(TransportFrameError::ClosedPathRequiresHolonomyPolicy);
+    }
+
     let segment_tangents = path_points_mm.windows(2)
         .map(|pair| normalize(sub(pair[1], pair[0])).ok_or(TransportFrameError::InvalidPath))
         .collect::<Result<Vec<_>, _>>()?;
@@ -223,6 +227,17 @@ mod tests {
                 [0.0,1.0,0.0],[0.0,0.0,1.0],2.0,
             ).err(),
             Some(TransportFrameError::CuspOrReversal)
+        );
+    }
+
+    #[test]
+    fn rejects_closed_path_until_loop_holonomy_is_defined() {
+        assert_eq!(
+            transported_fillet_frame_hypotheses(
+                &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0],[0.0,0.0,0.0]],
+                [0.0,1.0,0.0],[0.0,0.0,1.0],2.0,
+            ).err(),
+            Some(TransportFrameError::ClosedPathRequiresHolonomyPolicy)
         );
     }
 
