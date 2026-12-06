@@ -56,11 +56,11 @@ pub fn measure_root_continuity(
     total_path_length_mm: f64,
     config: RootContinuityConfig,
 ) -> Result<RootContinuityMeasurement, RootContinuityError> {
-    if samples.len() < config.minimum_samples.max(2) {
-        return Err(RootContinuityError::TooFewSamples);
-    }
     if !total_path_length_mm.is_finite() || total_path_length_mm <= 0.0 {
         return Err(RootContinuityError::InvalidPathLength);
+    }
+    if samples.len() < config.minimum_samples.max(2) {
+        return Err(RootContinuityError::TooFewSamples);
     }
     if !config.maximum_root_deviation_mm.is_finite() || config.maximum_root_deviation_mm < 0.0
         || !config.maximum_uncovered_length_mm.is_finite() || config.maximum_uncovered_length_mm < 0.0
