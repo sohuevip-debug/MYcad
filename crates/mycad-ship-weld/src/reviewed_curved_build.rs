@@ -1,5 +1,5 @@
 //! Review-gated curved fillet bead construction and parent-member trimming.
-use cadrum::Solid;
+use cadrum::{Boolean, Solid};
 use crate::{
     audit_weld_bead_parent_interference, build_curved_fillet_weld_solid,
     trim_weld_bead_against_members, CurvedWeldSweepPlan, CurvedSweepPlanStatus,
@@ -13,7 +13,7 @@ pub enum ReviewedCurvedBuildError {
     SideConfirmationMismatch, UnsupportedContinuity, UnsupportedSize,
     ClosedPathUnsupported, ParentMemberMismatch, PlanPathMismatch, InvalidFrameSigns,
     InvalidNominalSolid, ParentTrimFailed, NoParentIntersection,
-    MissingParentContact, ParentVolumeAccountingFailed,
+    MissingParentContact, ParentVolumeAccountingFailed, TrimmedFragmentsOverlap,
 }
 
 #[derive(Debug)]
@@ -161,12 +161,23 @@ pub fn build_reviewed_curved_fillet(
             (resolved_member_a.0.clone(), parent_a),
             (resolved_member_b.0.clone(), parent_b),
         ],
+        // This audit is measuring required parent penetration, not judging it
+        // against a generic interference limit. The two contact volumes are
+        // checked explicitly below against a scale-relative nonzero threshold.
         ParentInterferenceAuditConfig {
-            maximum_interference_volume_mm3: 0.0,
-            maximum_interference_fraction: 0.0,
+            maximum_interference_volume_mm3: nominal_volume_mm3,
+            maximum_interference_fraction: 1.0,
         },
     ).map_err(|_| ReviewedCurvedBuildError::ParentTrimFailed)?;
     let contact_epsilon_mm3 = (nominal_volume_mm3 * 1.0e-8).max(1.0e-8);
+    if parent_audit.members.len() != 2
+        || (parent_audit.nominal_bead_volume_mm3 - nominal_volume_mm3).abs()
+            > (nominal_volume_mm3 * 1.0e-8).max(1.0e-8)
+        || parent_audit.members[0].member_key != resolved_member_a.0
+        || parent_audit.members[1].member_key != resolved_member_b.0
+    {
+        return Err(ReviewedCurvedBuildError::ParentTrimFailed);
+    }
     let parent_interference_a_mm3 = parent_audit.members[0].intersection_volume_mm3;
     let parent_interference_b_mm3 = parent_audit.members[1].intersection_volume_mm3;
     if parent_interference_a_mm3 <= contact_epsilon_mm3
@@ -184,6 +195,24 @@ pub fn build_reviewed_curved_fillet(
         || trimmed_volume_mm3 >= nominal_volume_mm3 * (1.0-1.0e-6)
     {
         return Err(ReviewedCurvedBuildError::NoParentIntersection);
+    }
+    // Boolean fragments returned by OCCT must form a disjoint partition.
+    // Check pairwise common volumes explicitly: duplicate/overlapping output
+    // would otherwise inflate retained volume and corrupt the trim audit.
+    let fragment_overlap_tolerance = (nominal_volume_mm3 * 1.0e-8).max(1.0e-8);
+    for i in 0..trimmed_fragments.len() {
+        for j in (i + 1)..trimmed_fragments.len() {
+            let common = match (Boolean::from(trimmed_fragments[i].clone())
+                * trimmed_fragments[j].clone()).build_vec() {
+                Ok(solids) => solids,
+                Err(cadrum::Error::NotOne(0)) => Vec::new(),
+                Err(_) => return Err(ReviewedCurvedBuildError::ParentTrimFailed),
+            };
+            let common_volume: f64 = common.iter().map(Solid::volume).sum();
+            if !common_volume.is_finite() || common_volume > fragment_overlap_tolerance {
+                return Err(ReviewedCurvedBuildError::TrimmedFragmentsOverlap);
+            }
+        }
     }
 
     // For A∪B, the removed common volume must be at least the larger
