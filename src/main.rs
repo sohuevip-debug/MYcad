@@ -807,6 +807,8 @@ struct MyCadApp {
     weld_path_evidence: Vec<mycad_ship_weld::detect_edge_face::EdgeFacePathEvidence>,
     weld_edge_edge_evidence: Vec<mycad_ship_weld::EdgeEdgePathEvidence>,
     weld_project: mycad_ship_weld::WeldProject,
+    current_model_revision: Option<String>,
+    weld_report_archive: mycad_ship_weld::WeldProductionReportArchive,
 }
 
 impl MyCadApp {
@@ -858,6 +860,9 @@ impl MyCadApp {
             weld_path_evidence: Vec::new(),
             weld_edge_edge_evidence: Vec::new(),
             weld_project: mycad_ship_weld::WeldProject::default(),
+            current_model_revision: None,
+            weld_report_archive: mycad_ship_weld::new_weld_production_report_archive("mycad-weld-reports")
+                .expect("static archive identity is valid"),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
