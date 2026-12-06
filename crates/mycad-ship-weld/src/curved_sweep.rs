@@ -69,13 +69,13 @@ pub struct CurvedSweepSection {
     pub profile_area_mm2: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
 /// Current plan deliberately leaves both ends open; end caps are not weld geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurvedSweepEndTreatment {
     OpenSquareEnds,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct CurvedWeldSweepPlan {
     pub sign_a: i8,
     pub sign_b: i8,
