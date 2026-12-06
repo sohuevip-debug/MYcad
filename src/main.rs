@@ -1204,6 +1204,18 @@ impl MyCadApp {
     }
 
     fn analyze_weld_frame(&mut self, weld_id: &str) {
+        self.weld_frame_evidence.remove(weld_id);
+        self.weld_frame_selections.remove(weld_id);
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载；暂不分析焊缝截面方向".into();
+            self.log(self.status.clone());
+            return;
+        }
+        if self.current_model_revision.is_none() {
+            self.status = "请先刷新模型版本指纹，再分析焊缝截面方向".into();
+            self.log(self.status.clone());
+            return;
+        }
         let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == weld_id).cloned() else {
             self.status = format!("找不到焊缝记录：{weld_id}");
             self.log(self.status.clone());
