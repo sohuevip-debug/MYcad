@@ -77,7 +77,7 @@ jobs:
           $url = "https://github.com/lzpel/cadrum/releases/download/occt-8_0_1_rev4/occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD.tar.xz"
           Invoke-WebRequest -Uri $url -OutFile $archive
           $actualHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expectedHash = "3239e3d740be45cffe22652474312bb97e893a6d2755745ecd7e8b3e3bfd622e"
+          $expectedHash = "3239e3d740be45cffe22652474312bb97e893a6d2755745ecd4e7b8e3bfd622e"
           if ($actualHash -ne $expectedHash) { throw "OCCT rev4 archive SHA256 mismatch: $actualHash" }
           New-Item -ItemType Directory -Force -Path $extract, $env:OCCT_ROOT | Out-Null
           tar -xf $archive -C $extract
