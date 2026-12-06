@@ -26,6 +26,8 @@ pub struct ReviewedCurvedWeldGeometry {
     /// Nominal-bead common volume measured independently against each parent.
     pub parent_interference_a_mm3: f64,
     pub parent_interference_b_mm3: f64,
+    /// Triple common volume: nominal bead ∩ parent A ∩ parent B.
+    pub parent_pair_intersection_mm3: f64,
     /// Multiple retained B-Reps are preserved, but require manual continuity review.
     pub connectivity_requires_review: bool,
     /// Persistable audit fields identifying the explicitly selected hypothesis.
@@ -215,17 +217,38 @@ pub fn build_reviewed_curved_fillet(
         }
     }
 
-    // For A∪B, the removed common volume must be at least the larger
-    // individual intersection and no greater than their sum. The upper bound
-    // accounts for overlap between the parent members without double-counting
-    // it as removed material.
+    // Compute the exact inclusion/exclusion term for the material removed
+    // by A∪B: |W∩A| + |W∩B| - |W∩A∩B|. This avoids treating the sum of pairwise
+    // intersections as the union volume when the parent members overlap.
+    let bead_a_intersection = match (Boolean::from(nominal_bead.clone()) * parent_a.clone()).build_vec() {
+        Ok(solids) => solids,
+        Err(cadrum::Error::NotOne(0)) => Vec::new(),
+        Err(_) => return Err(ReviewedCurvedBuildError::ParentTrimFailed),
+    };
+    let mut parent_pair_intersection_mm3 = 0.0;
+    for bead_a_piece in &bead_a_intersection {
+        let triple = match (Boolean::from(bead_a_piece.clone()) * parent_b.clone()).build_vec() {
+            Ok(solids) => solids,
+            Err(cadrum::Error::NotOne(0)) => Vec::new(),
+            Err(_) => return Err(ReviewedCurvedBuildError::ParentTrimFailed),
+        };
+        parent_pair_intersection_mm3 += triple.iter().map(Solid::volume).sum::<f64>();
+    }
     let removed_volume_mm3 = nominal_volume_mm3 - trimmed_volume_mm3;
-    let maximum_pairwise_sum = parent_audit.summed_pairwise_interference_volume_mm3;
-    let minimum_union_volume = parent_interference_a_mm3.max(parent_interference_b_mm3);
+    let expected_union_interference_mm3 =
+        parent_interference_a_mm3 + parent_interference_b_mm3 - parent_pair_intersection_mm3;
     let accounting_tolerance = (nominal_volume_mm3 * 1.0e-6).max(1.0e-7);
     if !removed_volume_mm3.is_finite()
-        || removed_volume_mm3 + accounting_tolerance < minimum_union_volume
-        || removed_volume_mm3 > maximum_pairwise_sum + accounting_tolerance
+        || !parent_pair_intersection_mm3.is_finite()
+        || parent_pair_intersection_mm3 < -accounting_tolerance
+        || parent_pair_intersection_mm3
+            > parent_interference_a_mm3.min(parent_interference_b_mm3) + accounting_tolerance
+        || !expected_union_interference_mm3.is_finite()
+        || expected_union_interference_mm3 < -accounting_tolerance
+        || (removed_volume_mm3 - expected_union_interference_mm3).abs() > accounting_tolerance
+        || (parent_audit.summed_pairwise_interference_volume_mm3
+            - (parent_interference_a_mm3 + parent_interference_b_mm3)).abs()
+            > accounting_tolerance
     {
         return Err(ReviewedCurvedBuildError::ParentVolumeAccountingFailed);
     }
@@ -235,7 +258,7 @@ pub fn build_reviewed_curved_fillet(
         nominal_bead, trimmed_fragments, nominal_volume_mm3,
         trimmed_volume_mm3, parent_overlap_fraction,
         parent_interference_a_mm3, parent_interference_b_mm3,
-        connectivity_requires_review,
+        parent_pair_intersection_mm3, connectivity_requires_review,
         selected_side: record.side.clone(),
         frame_sign_a: plan.sign_a,
         frame_sign_b: plan.sign_b,
