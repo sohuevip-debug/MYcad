@@ -1301,11 +1301,25 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
-        let Some(revision) = self.current_model_revision.clone() else {
-            self.status = "请先刷新当前模型版本指纹，再生成焊缝实体".into();
+        let revision = match self.compute_current_weld_model_revision() {
+            Ok(revision) => revision,
+            Err(error) => {
+                self.current_model_revision = None;
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
+                self.status = format!("无法确认当前模型版本，拒绝生成焊缝：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        if self.current_model_revision.as_deref() != Some(revision.as_str()) {
+            self.current_model_revision = Some(revision);
+            self.weld_frame_evidence.clear();
+            self.weld_frame_selections.clear();
+            self.status = "模型/工程/B-Rep 版本已变化；方向证据已失效，请重新分析并选择截面方向".into();
             self.log(self.status.clone());
             return;
-        };
+        }
         let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == weld_id).cloned() else {
             self.status = format!("找不到焊缝记录：{weld_id}");
             self.log(self.status.clone());
@@ -1405,11 +1419,22 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
-        let Some(revision) = self.current_model_revision.clone() else {
-            self.status = "请先刷新当前模型版本指纹，再恢复焊缝实体".into();
-            self.log(self.status.clone());
-            return;
+        let revision = match self.compute_current_weld_model_revision() {
+            Ok(revision) => revision,
+            Err(error) => {
+                self.current_model_revision = None;
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
+                self.status = format!("无法确认当前模型版本，拒绝恢复焊缝：{error}");
+                self.log(self.status.clone());
+                return;
+            }
         };
+        if self.current_model_revision.as_deref() != Some(revision.as_str()) {
+            self.current_model_revision = Some(revision.clone());
+            self.weld_frame_evidence.clear();
+            self.weld_frame_selections.clear();
+        }
         let Some(manifest_path) = rfd::FileDialog::new()
             .add_filter("MYcad 焊缝几何清单", &["json"])
             .pick_file() else { return; };
@@ -1857,6 +1882,39 @@ impl MyCadApp {
         });
     }
 
+    fn compute_current_weld_model_revision(&self) -> Result<String, String> {
+        let source_path = self.current_file.as_ref()
+            .ok_or_else(|| "当前没有已加载的源模型".to_string())?;
+        if self.pending_load.is_some() {
+            return Err("模型仍在加载".into());
+        }
+        if self.models.is_empty() {
+            return Err("当前模型没有可用于生产焊缝的实体".into());
+        }
+        // Production weld identity must include the exact in-memory OCCT
+        // geometry, not only the source file. Refuse a revision if any displayed
+        // component lacks its exact B-Rep; a mesh-only import is not sufficient.
+        let solids = self.models.iter().map(|model| {
+            model.solid.as_ref().ok_or_else(|| format!("构件 {} 缺少精确 B-Rep", model.name))
+        }).collect::<Result<Vec<_>, _>>()?;
+        let mut brep_bytes = Vec::new();
+        Solid::write_brep(solids.into_iter(), &mut brep_bytes)
+            .map_err(|error| format!("当前模型 B-Rep 指纹序列化失败：{error:?}"))?;
+        if brep_bytes.is_empty() {
+            return Err("当前模型 B-Rep 指纹为空".into());
+        }
+        // This identity intentionally changes when import/kernel/recognition
+        // policy changes. The serialized B-Rep stream is appended as a separate
+        // length-prefixed input by model_revision's component hashing.
+        let mut geometry_configuration =
+            b"mycad-import-geometry-config-v2;units=mm;brep=exact-in-memory;recognition=ship-weld-v2;cadrum-occt-adapter=loft-v1".to_vec();
+        geometry_configuration.extend_from_slice(&(self.models.len() as u64).to_be_bytes());
+        geometry_configuration.extend_from_slice(&brep_bytes);
+        mycad_ship_weld::compute_model_revision_from_file(
+            &self.weld_project, source_path, &geometry_configuration,
+        ).map_err(|error| format!("{error:?}"))
+    }
+
     fn refresh_weld_model_revision(&mut self) {
         let Some(source_path) = self.current_file.clone() else {
             self.current_model_revision = None;
@@ -1864,12 +1922,7 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         };
-        // Bump this identity whenever importer behavior, unit normalization,
-        // B-Rep restoration or recognition/build tolerances change.
-        let geometry_configuration = b"mycad-import-geometry-config-v1;units=mm;brep=occt-restored;recognition=ship-weld-v1";
-        match mycad_ship_weld::compute_model_revision_from_file(
-            &self.weld_project, &source_path, geometry_configuration,
-        ) {
+        match self.compute_current_weld_model_revision() {
             Ok(revision) => {
                 let changed = self.current_model_revision.as_ref().is_some_and(|old| old != &revision);
                 self.current_model_revision = Some(revision.clone());
