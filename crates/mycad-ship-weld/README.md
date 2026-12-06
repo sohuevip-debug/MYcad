@@ -87,3 +87,10 @@ The `root_gap` module aggregates paired points sampled from two parent B-Rep fac
 ### Deterministic multi-weld junction planning
 
 The `weld_network` module accepts a caller-defined, stable priority list and explicit pairwise `WeldMitreRequest` values. It rejects blank/duplicate IDs, unknown weld references, self-pairs, reversed priority, and duplicate pair definitions. Each returned junction carries both priority indices and the validated mitre plane. This establishes deterministic ownership order before downstream geometry operations; it does not infer which weld should own a junction, derive junction connectivity, or trim any B-Rep. The caller must supply the complete junction list and review every plane. Pairwise plans that share a weld are intentionally retained as separate requests; downstream execution must apply a documented sequential policy to the actual retained fragments, not independently trim the original bead repeatedly.
+
+
+### Conservative OCCT execution of weld-network mitres
+
+`execute_weld_network_mitres` applies the planned complementary half-space cuts to supplied nominal bead B-Reps and returns separate trimmed fragments plus pair identities and priority indices. It validates bead-ID uniqueness, required bead availability, and the plan's priority-index/plane-ID consistency before invoking OCCT. Any geometry failure aborts the call rather than returning a misleading partial network result.
+
+**Important current limitation:** this first executor rejects a weld that participates in more than one junction (`SharedWeldMultipleJunctionsUnsupported`). The present mitre operation is an unbounded half-space cut; applying two spatially distinct junction planes to one long continuous bead could incorrectly remove material far from either junction. Supporting shared welds requires a bounded/local mitre clipping volume and sequential clipping of the actual retained fragments. This guard is intentional and must not be bypassed by running each pair independently against the same original bead. The executor does not fuse beads, inspect mitre-face fit-up, or declare a weld network production-ready.
