@@ -4,7 +4,7 @@
 //! uncalibrated confidence. No candidate can silently cross the production gate.
 
 use crate::{
-    ClassifiedJointCandidate, DetectionMethod, JointType, MemberRef, ReviewStatus,
+    ClassifiedJointCandidate, DetectionMethod, MemberRef, ReviewStatus,
     WeldContinuity, WeldId, WeldPath, WeldRecord, WeldSide, WeldSize,
 };
 
@@ -141,7 +141,7 @@ fn sample_identity_path(path: &WeldPath, requested_spacing_mm: f64) -> Option<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EvidenceStrength, MemberId, MemberKind};
+    use crate::{EvidenceStrength, JointType, MemberId, MemberKind};
 
     fn member(id: &str) -> MemberRef {
         MemberRef {
