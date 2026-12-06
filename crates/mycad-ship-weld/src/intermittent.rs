@@ -151,7 +151,7 @@ pub struct IntermittentWeldGeometrySegment {
 
 /// Transactionally build and trim every straight intermittent bead segment.
 /// Curved individual segments are rejected by the straight OCCT builder; use
-/// per-segment transported-frame PipeShell planning for those paths instead.
+/// per-segment transported-frame multi-section loft planning for those paths instead.
 pub fn build_reviewed_straight_intermittent_fillet(
     record: &WeldRecord,
     frame: FilletFrame,
