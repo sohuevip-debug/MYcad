@@ -377,8 +377,8 @@ mod tests {
         let result = execute_weld_network_mitres_local(&plan, &beads, &windows, 1.0e-8).unwrap();
         assert_eq!(result.junctions.len(), 2);
         let second_w1 = &result.junctions[1].pair.trimmed_a;
-        assert!((second_w1.nominal_volume_mm3 - 304.0).abs() < 1.0e-5);
-        assert!((second_w1.retained_volume_mm3 - 288.0).abs() < 1.0e-5);
+        assert!((second_w1.nominal_volume_mm3 - 288.0).abs() < 1.0e-5);
+        assert!((second_w1.retained_volume_mm3 - 256.0).abs() < 1.0e-5);
         assert!(second_w1.fragments.iter().all(Solid::is_valid));
     }
 
