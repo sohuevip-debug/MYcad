@@ -16,7 +16,8 @@ It does not change STEP, RVM, RVT, NWD, or NWC parsing.
 - `pair_pipeline`: converts the combined hypotheses into stable `WeldRecord` values.
 - `project_append`: idempotently adds new review records without overwriting existing Accepted/Rejected decisions.
 - `thickness` + `member_geometry`: opposing trimmed planar-face thickness inference and explicit-Plate metadata enrichment; callers must supply millimetre-normalized B-Rep solids.
-- `path`: path normalization, resampling, reversal, and intermittent bead segmentation.
+- `path`: path normalization, resampling, reversal, and legacy intermittent bead segmentation.
+- `intermittent`: chainage-based intermittent segment schedules with explicit short-final-bead policy, stable segment indices, start/end chainage, actual length, and a review-gated adapter for Accepted intermittent fillet records. This stage plans paths only; it does not claim B-Rep beads have been generated.
 - `weld_frame`: derives four explicit material-side sign hypotheses from a seam tangent and two B-Rep face normals; it never chooses a weld side automatically.
 - `transport_frame`: samples actual B-Rep edges with configurable linear/angular deflection and derives four discrete parallel-transport frame hypotheses from adjacent planar face normals; section orthogonality and handedness are preserved, while cusp/reversal and closed-loop geometry are rejected.
 - `curved_sweep`: validates transported section schedules, cumulative arc length, frame orthogonality, section winding, bend radius, and non-adjacent path clearance. It emits ordered triangular section wires at every station; the plan itself is not a solid.
