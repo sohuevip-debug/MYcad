@@ -40,6 +40,7 @@ pub struct EdgeEdgePathEvidence {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeEdgeReport {
+    pub tolerance_mm: f64,
     pub paths: Vec<EdgeEdgePathEvidence>,
     pub edges_examined_a: usize,
     pub edges_examined_b: usize,
@@ -54,7 +55,7 @@ pub fn find_edge_edge_paths(
     solid_b: &Solid,
     config: EdgeEdgeConfig,
 ) -> EdgeEdgeReport {
-    let mut report = EdgeEdgeReport::default();
+    let mut report = EdgeEdgeReport { tolerance_mm: config.tolerance_mm, ..EdgeEdgeReport::default() };
     if !valid_config(config) { return report; }
 
     let edges_a = collect_edges(solid_a);
