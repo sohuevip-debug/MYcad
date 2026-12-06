@@ -206,12 +206,14 @@ pub fn find_mitre_face_candidates(
     {
         return Err(MitreFitupError::InvalidTolerance);
     }
+    if !plane.linear_tolerance_mm.is_finite() || plane.linear_tolerance_mm <= 0.0 {
+        return Err(MitreFitupError::InvalidTolerance);
+    }
     if !expected.is_finite() || (expected.length() - 1.0).abs() > 1.0e-6
         || !plane_point.is_finite() || !plane_normal.is_finite()
         || (plane_normal.length() - 1.0).abs() > 1.0e-6
         || !plane.offset_mm.is_finite()
         || (plane_normal.dot(plane_point) - plane.offset_mm).abs() > plane.linear_tolerance_mm.max(1.0e-9)
-        || !plane.linear_tolerance_mm.is_finite() || plane.linear_tolerance_mm <= 0.0
         || !solid.is_valid()
     {
         return Err(MitreFitupError::InvalidDirection);
@@ -303,10 +305,12 @@ pub fn measure_mitre_end_faces(
     }
     normal_a = normal_a.normalize();
     let normal_b = normal_b.normalize();
+    // Two planar cut faces on the same mitre interface must have opposed
+    // outward normals; a loose angular match can pair unrelated joint faces.
     let centre_delta = center_b - center_a;
     if centre_delta.length_squared() < 1.0e-12
         || normal_a.dot(centre_delta.normalize()) <= 0.0
-        || normal_a.dot(normal_b) > -0.5
+        || normal_a.dot(normal_b) > -0.98
     {
         return Err(MitreFitupError::InvalidDirection);
     }
