@@ -1457,6 +1457,25 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         };
+        let expected_side = match &record.side {
+            mycad_ship_weld::WeldSide::Arrow => Some("Arrow"),
+            mycad_ship_weld::WeldSide::Other => Some("Other"),
+            mycad_ship_weld::WeldSide::Both | mycad_ship_weld::WeldSide::NotSpecified => None,
+        };
+        let expected_leg_mm = match &record.size {
+            mycad_ship_weld::WeldSize::FilletLeg { leg_mm } => Some(*leg_mm),
+            _ => None,
+        };
+        if expected_side != Some(metadata.confirmed_side.as_str())
+            || expected_leg_mm.is_none_or(|leg_mm| {
+                !leg_mm.is_finite()
+                    || (metadata.weld_leg_mm - leg_mm).abs() > leg_mm.max(1.0) * 1.0e-6
+            })
+        {
+            self.status = "恢复中止：归档的焊接侧或焊脚尺寸与当前已审核焊缝记录不一致".into();
+            self.log(self.status.clone());
+            return;
+        }
         let indices_a = self.models.iter().enumerate()
             .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == record.member_a.0)
             .map(|(index, _)| index).collect::<Vec<_>>();
