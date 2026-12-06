@@ -9,6 +9,40 @@ pub enum WeldPathError {
     DegeneratePath,
 }
 
+/// Policy for a final intermittent bead that would otherwise be shorter than
+/// the specified segment length because the centreline ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntermittentEndPolicy {
+    /// Keep the final shortened bead when the remaining path is longer than zero.
+    AllowShortFinalSegment,
+    /// Emit only complete beads; leave the remaining tail unwelded.
+    FullSegmentsOnly,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntermittentWeldSegment {
+    /// Zero-based segment index along the source centreline.
+    pub index: usize,
+    /// Start distance from the source path origin, in millimetres.
+    pub start_distance_mm: f64,
+    /// End distance from the source path origin, in millimetres.
+    pub end_distance_mm: f64,
+    /// True when the final segment is shorter than the requested segment length.
+    pub is_short_final_segment: bool,
+    pub path: WeldPath,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntermittentWeldPlan {
+    pub requested_segment_length_mm: f64,
+    pub requested_pitch_mm: f64,
+    pub source_length_mm: f64,
+    pub end_policy: IntermittentEndPolicy,
+    pub segments: Vec<IntermittentWeldSegment>,
+    /// Distance after the last emitted bead to the end of the source path.
+    pub trailing_unwelded_length_mm: f64,
+}
+
 impl WeldPath {
     /// Remove duplicate/consecutive near-coincident samples without changing path order.
     pub fn normalized(&self, tolerance_mm: f64) -> Result<Self, WeldPathError> {
@@ -64,13 +98,14 @@ impl WeldPath {
         Self { points_mm, closed: self.closed }
     }
 
-    /// Split a continuous centreline into intermittent weld beads using ISO-style
-    /// length/pitch data. Pitch is measured start-to-start along the centreline.
-    pub fn intermittent_segments(
+    /// Create an auditable intermittent-weld schedule. Pitch is measured
+    /// start-to-start along the source centreline, not per source polyline edge.
+    pub fn intermittent_segment_plan(
         &self,
         segment_length_mm: f64,
         pitch_mm: f64,
-    ) -> Result<Vec<Self>, WeldPathError> {
+        end_policy: IntermittentEndPolicy,
+    ) -> Result<IntermittentWeldPlan, WeldPathError> {
         if !segment_length_mm.is_finite() || !pitch_mm.is_finite()
             || segment_length_mm <= 0.0 || pitch_mm < segment_length_mm {
             return Err(WeldPathError::InvalidIntermittentParameters);
@@ -80,18 +115,59 @@ impl WeldPath {
             return Err(WeldPathError::InvalidIntermittentParameters);
         }
         let total = clean.polyline_length_mm();
-        if total <= 1.0e-9 { return Err(WeldPathError::DegeneratePath); }
-        let mut result = Vec::new();
+        if !total.is_finite() || total <= 1.0e-9 {
+            return Err(WeldPathError::DegeneratePath);
+        }
+        let mut segments = Vec::new();
         let mut start = 0.0;
         while start < total - 1.0e-9 {
+            let remaining = total - start;
+            let short = remaining + 1.0e-9 < segment_length_mm;
+            if short && end_policy == IntermittentEndPolicy::FullSegmentsOnly {
+                break;
+            }
             let end = (start + segment_length_mm).min(total);
             let points = extract_interval(&clean.points_mm, start, end);
-            if points.len() >= 2 {
-                result.push(Self { points_mm: points, closed: false });
+            if points.len() < 2 || end - start <= 1.0e-9 {
+                return Err(WeldPathError::DegeneratePath);
             }
-            start += pitch_mm;
+            segments.push(IntermittentWeldSegment {
+                index: segments.len(),
+                start_distance_mm: start,
+                end_distance_mm: end,
+                is_short_final_segment: short,
+                path: Self { points_mm: points, closed: false },
+            });
+            let next = start + pitch_mm;
+            if !next.is_finite() || next <= start {
+                return Err(WeldPathError::InvalidIntermittentParameters);
+            }
+            start = next;
         }
-        Ok(result)
+        let covered_end = segments.last().map(|s| s.end_distance_mm).unwrap_or(0.0);
+        Ok(IntermittentWeldPlan {
+            requested_segment_length_mm: segment_length_mm,
+            requested_pitch_mm: pitch_mm,
+            source_length_mm: total,
+            end_policy,
+            segments,
+            trailing_unwelded_length_mm: (total - covered_end).max(0.0),
+        })
+    }
+
+    /// Compatibility helper: allow a shortened final segment and return paths only.
+    /// Production callers should use intermittent_segment_plan to retain stationing,
+    /// numbering, and the explicit end policy.
+    pub fn intermittent_segments(
+        &self,
+        segment_length_mm: f64,
+        pitch_mm: f64,
+    ) -> Result<Vec<Self>, WeldPathError> {
+        Ok(self.intermittent_segment_plan(
+            segment_length_mm,
+            pitch_mm,
+            IntermittentEndPolicy::AllowShortFinalSegment,
+        )?.segments.into_iter().map(|segment| segment.path).collect())
     }
 }
 
@@ -145,6 +221,29 @@ mod tests {
         assert!((segments[1].points_mm[0][0]-30.0).abs()<1e-8);
         assert!((segments[3].polyline_length_mm()-10.0).abs()<1e-8);
     }
+    #[test]
+    fn intermittent_plan_records_short_final_segment_and_stationing() {
+        let plan = path().intermittent_segment_plan(
+            30.0, 40.0, IntermittentEndPolicy::AllowShortFinalSegment,
+        ).unwrap();
+        assert_eq!(plan.segments.len(), 3);
+        assert_eq!(plan.segments[0].index, 0);
+        assert!((plan.segments[1].start_distance_mm - 40.0).abs() < 1.0e-8);
+        assert!(plan.segments[2].is_short_final_segment);
+        assert!((plan.segments[2].path.polyline_length_mm() - 20.0).abs() < 1.0e-8);
+        assert!((plan.trailing_unwelded_length_mm).abs() < 1.0e-8);
+    }
+
+    #[test]
+    fn intermittent_plan_can_omit_short_final_segment_explicitly() {
+        let plan = path().intermittent_segment_plan(
+            30.0, 40.0, IntermittentEndPolicy::FullSegmentsOnly,
+        ).unwrap();
+        assert_eq!(plan.segments.len(), 2);
+        assert!(!plan.segments.iter().any(|segment| segment.is_short_final_segment));
+        assert!((plan.trailing_unwelded_length_mm - 30.0).abs() < 1.0e-8);
+    }
+
     #[test] fn rejects_pitch_smaller_than_bead() {
         assert_eq!(path().intermittent_segments(30.0,20.0),Err(WeldPathError::InvalidIntermittentParameters));
     }
