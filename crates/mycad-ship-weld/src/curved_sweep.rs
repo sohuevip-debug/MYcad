@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn rejects_nonadjacent_path_interference() {
         let hypotheses = transported_fillet_frame_hypotheses(
-            &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0],[0.1,10.0,0.0]],
+            &[[0.0,0.0,0.0],[10.0,0.0,0.0],[10.0,10.0,0.0],[0.0,10.0,0.0],[0.0,0.1,0.0]],
             [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
         ).unwrap();
         let config = CurvedSweepConfig { max_section_turn_deg: 90.0, ..CurvedSweepConfig::default() };
