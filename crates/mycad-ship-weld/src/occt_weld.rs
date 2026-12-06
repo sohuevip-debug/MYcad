@@ -764,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_curved_multi_section_pipe_shell_solid() {
+    fn builds_curved_multi_section_loft_solid() {
         let hypotheses = transported_fillet_frame_hypotheses(
             &[[0.0,0.0,0.0],[20.0,0.0,0.0],[40.0,10.0,0.0]],
             [0.0,1.0,0.0], [0.0,0.0,1.0], 2.0,
