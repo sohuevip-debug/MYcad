@@ -1,5 +1,6 @@
 //! Measured fit-up evidence for two actual mitre end faces.
 //!
+use cadrum::{DVec3, Face, SurfaceKind};
 //! The OCCT adapter must provide corresponding points sampled from the
 //! trimmed B-Rep end faces. This module validates and aggregates those pairs;
 //! it does not discover closest-point correspondences by itself.
@@ -57,6 +58,7 @@ pub enum MitreFitupError {
     InvalidTolerance,
     NonFinitePoint,
     InvalidDirection,
+    UnsupportedSurface,
 }
 
 /// Aggregate corresponding points sampled from two already-trimmed mitre
@@ -136,6 +138,105 @@ pub fn measure_mitre_fitup(
         status,
         reasons,
     })
+}
+
+
+/// Build measured correspondences directly from two already-identified OCCT
+/// trimmed end faces. Samples are generated from each face's area centre and
+/// boundary-edge endpoints/midpoints, then projected onto the opposite trimmed
+/// face. This is a discrete fit-up audit, not a continuous surface-distance
+/// proof and not an automatic face-pair detector.
+pub fn measure_mitre_end_faces(
+    face_a: &Face,
+    face_b: &Face,
+    config: MitreFitupConfig,
+) -> Result<MitreFitupMeasurement, MitreFitupError> {
+    let surface_a = face_a.surface().ok_or(MitreFitupError::UnsupportedSurface)?;
+    let surface_b = face_b.surface().ok_or(MitreFitupError::UnsupportedSurface)?;
+    if !matches!(surface_a.kind, SurfaceKind::Plane)
+        || !matches!(surface_b.kind, SurfaceKind::Plane)
+    {
+        return Err(MitreFitupError::UnsupportedSurface);
+    }
+    let center_a = face_a.center();
+    let center_b = face_b.center();
+    if !center_a.is_finite() || !center_b.is_finite() {
+        return Err(MitreFitupError::NonFinitePoint);
+    }
+    let (_, mut normal_a) = face_a.project(center_a);
+    let (_, normal_b) = face_b.project(center_b);
+    if !normal_a.is_finite() || !normal_b.is_finite()
+        || normal_a.length_squared() < 1.0e-12
+        || normal_b.length_squared() < 1.0e-12
+    {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+    normal_a = normal_a.normalize();
+    let normal_b = normal_b.normalize();
+    let centre_delta = center_b - center_a;
+    if centre_delta.length_squared() < 1.0e-12
+        || normal_a.dot(centre_delta.normalize()) <= 0.0
+        || normal_a.dot(normal_b) > -0.5
+    {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+
+    let mut samples = Vec::new();
+    append_face_correspondences(face_a, face_b, normal_a, &mut samples)?;
+    append_face_correspondences(face_b, face_a, normal_a, &mut samples)?;
+    measure_mitre_fitup(&samples, config)
+}
+
+fn append_face_correspondences(
+    source: &Face,
+    target: &Face,
+    a_to_b: DVec3,
+    output: &mut Vec<MitreFitupSample>,
+) -> Result<(), MitreFitupError> {
+    let mut source_points = Vec::new();
+    let (centre_on_face, _) = source.project(source.center());
+    source_points.push(centre_on_face);
+    for edge in source.iter_edge() {
+        let start = edge.start_point();
+        let end = edge.end_point();
+        source_points.push(start);
+        source_points.push(end);
+        let midpoint = (start + end) * 0.5;
+        source_points.push(edge.project(midpoint).0);
+    }
+
+    for point in source_points {
+        if !point.is_finite() {
+            return Err(MitreFitupError::NonFinitePoint);
+        }
+        let (on_source, _) = source.project(point);
+        let (on_target, target_normal) = target.project(on_source);
+        if !on_source.is_finite() || !on_target.is_finite()
+            || !target_normal.is_finite() || target_normal.length_squared() < 1.0e-12
+        {
+            return Err(MitreFitupError::InvalidDirection);
+        }
+        // Both directional passes are normalised to the same A -> B ordering.
+        let (point_a, point_b) = if std::ptr::eq(source, target) {
+            return Err(MitreFitupError::InvalidDirection);
+        } else {
+            (on_source, on_target)
+        };
+        let candidate = MitreFitupSample {
+            point_a_mm: point_a.to_array(),
+            point_b_mm: point_b.to_array(),
+            a_to_b_direction: a_to_b.to_array(),
+        };
+        let duplicate = output.iter().any(|existing| {
+            let a = DVec3::from_array(existing.point_a_mm);
+            let b = DVec3::from_array(existing.point_b_mm);
+            a.distance(point_a) <= 1.0e-6 && b.distance(point_b) <= 1.0e-6
+        });
+        if !duplicate {
+            output.push(candidate);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
