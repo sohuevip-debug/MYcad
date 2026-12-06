@@ -598,11 +598,17 @@ pub fn execute_weld_network_mitres(
     {
         return Err(WeldNetworkExecutionError::InvalidPriorityReference);
     }
-    let mut bead_map: HashMap<&WeldId, &Solid> = HashMap::with_capacity(beads.len());
+    let mut bead_map: HashMap<WeldId, Vec<Solid>> = HashMap::with_capacity(beads.len());
+    let mut nominal_volumes: HashMap<WeldId, f64> = HashMap::with_capacity(beads.len());
     for (id, solid) in beads {
-        if bead_map.insert(id, *solid).is_some() {
+        if bead_map.contains_key(id) {
             return Err(WeldNetworkExecutionError::DuplicateBeadId);
         }
+        if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 1.0e-9 {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidResult));
+        }
+        nominal_volumes.insert(id.clone(), solid.volume());
+        bead_map.insert(id.clone(), vec![(*solid).clone()]);
     }
     if plan.priority.iter().any(|id| !bead_map.contains_key(id)) {
         return Err(WeldNetworkExecutionError::MissingBead);
@@ -633,12 +639,21 @@ pub fn execute_weld_network_mitres(
     for junction in &plan.junctions {
         let weld_a = &plan.priority[junction.weld_a_priority];
         let weld_b = &plan.priority[junction.weld_b_priority];
-        let bead_a = bead_map.get(weld_a).ok_or(WeldNetworkExecutionError::MissingBead)?;
-        let bead_b = bead_map.get(weld_b).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let bead_a = bead_map.get(weld_a)
+            .and_then(|fragments| (fragments.len() == 1).then(|| &fragments[0]))
+            .ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let bead_b = bead_map.get(weld_b)
+            .and_then(|fragments| (fragments.len() == 1).then(|| &fragments[0]))
+            .ok_or(WeldNetworkExecutionError::MissingBead)?;
         let pair = trim_weld_pair_at_mitre_plane(
             weld_a, bead_a, weld_b, bead_b, &junction.plane,
             minimum_fragment_volume_mm3,
         ).map_err(WeldNetworkExecutionError::Geometry)?;
+        // The network result is the actual post-mitre geometry, not the
+        // original nominal inputs. Pair fragments are copied into the working
+        // set before the result is moved into the junction audit record.
+        bead_map.insert(weld_a.clone(), pair.trimmed_a.fragments.clone());
+        bead_map.insert(weld_b.clone(), pair.trimmed_b.fragments.clone());
         results.push(WeldNetworkMitreJunctionResult {
             weld_a: weld_a.clone(),
             weld_b: weld_b.clone(),
@@ -649,16 +664,25 @@ pub fn execute_weld_network_mitres(
     }
     let mut final_welds = Vec::with_capacity(plan.priority.len());
     for weld_id in &plan.priority {
-        let solid = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
-        let volume = solid.volume();
-        if !solid.is_valid() || !volume.is_finite() || volume <= 1.0e-9 {
-            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidResult));
+        let fragments = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let nominal_volume_mm3 = *nominal_volumes.get(weld_id)
+            .ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let retained_volume_mm3: f64 = fragments.iter().map(Solid::volume).sum();
+        if fragments.is_empty()
+            || fragments.iter().any(|solid| {
+                !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 1.0e-9
+            })
+            || !retained_volume_mm3.is_finite()
+            || retained_volume_mm3 <= 0.0
+            || retained_volume_mm3 > nominal_volume_mm3 * (1.0 + 1.0e-6)
+        {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
         }
         final_welds.push(WeldNetworkMitreWeldResult {
             weld_id: weld_id.clone(),
-            fragments: vec![(*solid).clone()],
-            nominal_volume_mm3: volume,
-            retained_volume_mm3: volume,
+            fragments: fragments.clone(),
+            nominal_volume_mm3,
+            retained_volume_mm3,
         });
     }
     Ok(WeldNetworkMitreExecution { junctions: results, final_welds })
