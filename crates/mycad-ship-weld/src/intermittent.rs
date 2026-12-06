@@ -143,6 +143,8 @@ pub struct IntermittentWeldGeometrySegment {
     pub trimmed_fragments: Vec<Solid>,
     pub nominal_volume_mm3: f64,
     pub trimmed_volume_mm3: f64,
+    pub selected_side: WeldSide,
+    pub selected_frame: FilletFrame,
 }
 
 /// Transactionally build and trim every straight intermittent bead segment.
@@ -193,6 +195,7 @@ pub fn build_reviewed_straight_intermittent_fillet(
             end_chainage_mm: segment.end_chainage_mm,
             shortened: segment.shortened,
             nominal_bead, trimmed_fragments, nominal_volume_mm3, trimmed_volume_mm3,
+            selected_side: record.side.clone(), selected_frame: frame,
         });
     }
     Ok(output)
