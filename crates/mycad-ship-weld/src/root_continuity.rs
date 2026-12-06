@@ -100,8 +100,11 @@ pub fn measure_root_continuity(
     let first = samples.first().ok_or(RootContinuityError::TooFewSamples)?.chainage_mm;
     let last = samples.last().ok_or(RootContinuityError::TooFewSamples)?.chainage_mm;
     let sampled_length = last - first;
-    if first < -1.0e-9 || sampled_length <= 0.0
-        || sampled_length > total_path_length_mm * (1.0 + 1.0e-6) {
+    if first < -1.0e-9
+        || last > total_path_length_mm + 1.0e-9
+        || sampled_length <= 0.0
+        || sampled_length > total_path_length_mm * (1.0 + 1.0e-6)
+    {
         return Err(RootContinuityError::InvalidPathLength);
     }
     let mut total_uncovered_length_mm = 0.0;
@@ -169,6 +172,18 @@ mod tests {
         assert_eq!(result.total_uncovered_length_mm, 10.0);
         assert!(result.reasons.contains(&"missing_bead_correspondence"));
     }
+    #[test]
+    fn rejects_samples_that_extend_past_the_path_end() {
+        let samples = vec![
+            sample(0.5, true),
+            sample(100.5, true),
+        ];
+        assert_eq!(
+            measure_root_continuity(&samples, 100.0, RootContinuityConfig::default()).err(),
+            Some(RootContinuityError::InvalidPathLength),
+        );
+    }
+
     #[test]
     fn root_deviation_is_not_hidden_by_mean() {
         let samples = [sample(0.0, true), RootContinuitySample {
