@@ -78,11 +78,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
           Write-Host "OCCT will be built from source by cadrum (feature cadrum/source)."
 
-      - name: Check weld crate
-        env:
-          OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo check -p mycad-ship-weld --features cadrum/source
-
       - name: Test weld crate
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
@@ -93,10 +88,10 @@ jobs:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
         run: cargo test -p mycad-import-rvm --features cadrum/source
 
-      - name: Check MYcad integration
+      - name: Compile MYcad integration tests
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo check -p mycad --features cadrum/source
+        run: cargo test -p mycad --no-run --features cadrum/source
 
   runner-probe:
     runs-on: ubuntu-latest
