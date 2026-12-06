@@ -452,7 +452,6 @@ pub struct WeldNetworkMitreWeldResult {
     pub retained_volume_mm3: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Limits for a geometry-only execution audit. These are project review
 /// thresholds, not welding-code acceptance criteria.
 #[derive(Clone, Copy, Debug, PartialEq)]
