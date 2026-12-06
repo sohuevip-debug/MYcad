@@ -571,6 +571,7 @@ fn audit_mitre_side(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeldNetworkExecutionError {
     EmptyJunctions,
     DuplicateBeadId,
