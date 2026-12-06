@@ -901,7 +901,7 @@ pub fn audit_weld_bead_parent_interference(
         if !parent.is_valid() || !parent.volume().is_finite() || parent.volume() <= 1.0e-9 {
             return Err(WeldSolidError::InvalidResult);
         }
-        let intersections = match (Boolean::from(bead.clone()) * (*parent).clone()).build_vec() {
+        let intersections = match (Boolean::from(bead.clone()) * (**parent).clone()).build_vec() {
             Ok(solids) => solids,
             Err(cadrum::Error::NotOne(0)) => Vec::new(),
             Err(_) => return Err(WeldSolidError::InterferenceAnalysisFailed),
@@ -945,4 +945,41 @@ pub fn audit_weld_bead_parent_interference(
         summed_pairwise_interference_volume_mm3,
         status: overall,
     })
+    #[test]
+    fn parent_interference_audit_reports_common_volume_per_member() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let parent_a = Solid::cube(DVec3::splat(1.0), DVec3::splat(3.0));
+        let parent_b = Solid::cube(DVec3::splat(4.0), DVec3::splat(5.0));
+        let parents = vec![
+            ("P-A".to_string(), &parent_a),
+            ("P-B".to_string(), &parent_b),
+        ];
+        let audit = audit_weld_bead_parent_interference(
+            &bead,
+            &parents,
+            ParentInterferenceAuditConfig {
+                maximum_interference_volume_mm3: 0.5,
+                maximum_interference_fraction: 0.1,
+            },
+        ).unwrap();
+        assert!((audit.members[0].intersection_volume_mm3 - 1.0).abs() < 1.0e-5);
+        assert!(audit.members[1].intersection_volume_mm3.abs() < 1.0e-8);
+        assert_eq!(audit.members[0].status, ParentInterferenceStatus::RequiresReview);
+        assert_eq!(audit.members[1].status, ParentInterferenceStatus::WithinConfiguredLimits);
+    }
+
+    #[test]
+    fn parent_interference_audit_rejects_duplicate_member_keys() {
+        let bead = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let parent = Solid::cube(DVec3::ZERO, DVec3::splat(2.0));
+        let parents = vec![
+            ("P-A".to_string(), &parent),
+            ("P-A".to_string(), &parent),
+        ];
+        assert_eq!(
+            audit_weld_bead_parent_interference(&bead, &parents, ParentInterferenceAuditConfig::default()).err(),
+            Some(WeldSolidError::InvalidResult),
+        );
+    }
+
 }
