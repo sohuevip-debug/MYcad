@@ -74,16 +74,22 @@ pub fn find_planar_face_contacts(solid_a: &Solid, solid_b: &Solid, config: FaceC
             let mut separation_sum = 0.0;
             let mut dot_sum = 0.0;
 
+            // Sample both trimmed faces. One-way sampling misses a small plate
+            // fully contained inside a much larger plate's overlap region.
             for point in points {
-                // cadrum panics if OCCT's projector throws; isolate that failure per sample.
-                let Some((projected, normal_b)) = safe_project(face_b, *point) else { continue };
-                let separation = projected.distance(*point);
-                if !separation.is_finite() || separation > config.tolerance_mm { continue; }
-                let Some(dot) = parallel_dot(normal_a, normal_b) else { continue };
-                if dot < config.min_parallel_dot { continue; }
-                matched.push(*point);
-                separation_sum += separation;
-                dot_sum += dot;
+                if let Some((separation, dot)) = match_sample(face_b, *point, normal_a, config) {
+                    matched.push(*point);
+                    separation_sum += separation;
+                    dot_sum += dot;
+                }
+            }
+            let Some(normal_b) = face_b.surface().map(|surface| surface.axis_z) else { continue };
+            for point in &samples_b[index_b] {
+                if let Some((separation, dot)) = match_sample(face_a, *point, normal_b, config) {
+                    matched.push(*point);
+                    separation_sum += separation;
+                    dot_sum += dot;
+                }
             }
 
             if matched.len() < 2 { continue; }
@@ -103,6 +109,16 @@ pub fn find_planar_face_contacts(solid_a: &Solid, solid_b: &Solid, config: FaceC
     report.planar_face_contacts.sort_by(|a, b| a.face_a_topology_id.cmp(&b.face_a_topology_id)
         .then_with(|| a.face_b_topology_id.cmp(&b.face_b_topology_id)));
     report
+}
+
+fn match_sample(face: &Face, point: DVec3, source_normal: DVec3, config: FaceContactConfig) -> Option<(f64, f64)> {
+    let (projected, target_normal) = safe_project(face, point)?;
+    let separation = projected.distance(point);
+    let dot = parallel_dot(source_normal, target_normal)?;
+    if !separation.is_finite() || separation > config.tolerance_mm || dot < config.min_parallel_dot {
+        return None;
+    }
+    Some((separation, dot))
 }
 
 fn safe_project(face: &Face, point: DVec3) -> Option<(DVec3, DVec3)> {
