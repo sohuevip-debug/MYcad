@@ -288,56 +288,126 @@ pub struct WeldMitreWindow {
     pub max_mm: [f64; 3],
 }
 
-/// Apply a mitre only inside a caller-defined finite box. The discarded
-/// half-space is intersected with the box and that local tool is subtracted
-/// from the bead. Geometry outside the box is preserved. The caller is
-/// responsible for choosing a window large enough to cover the intended
-/// junction trim and small enough not to affect neighbouring weld regions.
+/// A finite oriented box expressed in a right-handed orthonormal local frame.
+/// axis_x/axis_y/axis_z are world-space unit vectors; half_extents_mm are
+/// measured along those axes. origin_mm is the box centre and must coincide
+/// with the reviewed junction point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeldMitreOrientedWindow {
+    pub origin_mm: [f64; 3],
+    pub axis_x: [f64; 3],
+    pub axis_y: [f64; 3],
+    pub axis_z: [f64; 3],
+    pub half_extents_mm: [f64; 3],
+}
+
+/// Apply a mitre only inside a caller-defined finite world-axis-aligned box.
+/// The min/max values are the actual lower and upper corners (not centre/size).
 pub fn trim_weld_bead_by_local_mitre_window(
     bead: &Solid,
     plane: &WeldMitrePlane,
     window: WeldMitreWindow,
     minimum_fragment_volume_mm3: f64,
 ) -> Result<WeldMitreTrimResult, WeldSolidError> {
-    if !minimum_fragment_volume_mm3.is_finite() || minimum_fragment_volume_mm3 < 0.0 {
-        return Err(WeldSolidError::InvalidTrimTolerance);
-    }
-    if !bead.is_valid() || !bead.volume().is_finite() || bead.volume() <= 1.0e-9 {
-        return Err(WeldSolidError::InvalidResult);
-    }
     let min = DVec3::from_array(window.min_mm);
     let max = DVec3::from_array(window.max_mm);
     let point = DVec3::from_array(plane.point_mm);
     let normal = DVec3::from_array(plane.normal);
-    if !min.is_finite() || !max.is_finite() || !point.is_finite() || !normal.is_finite()
-        || (max.x <= min.x) || (max.y <= min.y) || (max.z <= min.z)
-        || normal.length_squared() < 1.0e-12
-        || (normal.length() - 1.0).abs() > 1.0e-6
-        || !plane.offset_mm.is_finite()
-        || (normal.dot(point) - plane.offset_mm).abs() > plane.linear_tolerance_mm.max(1.0e-9)
-        || !plane.linear_tolerance_mm.is_finite() || plane.linear_tolerance_mm <= 0.0
+    validate_local_mitre_inputs(bead, plane, minimum_fragment_volume_mm3)?;
+    if !min.is_finite() || !max.is_finite()
+        || max.x <= min.x || max.y <= min.y || max.z <= min.z
         || point.x < min.x - plane.linear_tolerance_mm || point.x > max.x + plane.linear_tolerance_mm
         || point.y < min.y - plane.linear_tolerance_mm || point.y > max.y + plane.linear_tolerance_mm
         || point.z < min.z - plane.linear_tolerance_mm || point.z > max.z + plane.linear_tolerance_mm
     {
         return Err(WeldSolidError::InvalidMitrePlane);
     }
+    // Solid::cube takes two opposite corners. Passing centre + size here
+    // shifts and shrinks the cutter, so preserve the explicit min/max corners.
+    let local_box = Solid::cube(min, max);
+    trim_weld_bead_by_mitre_tool(bead, plane, local_box, minimum_fragment_volume_mm3)
+}
 
+/// Apply a local mitre in a weld-aligned oriented box. The box is built in
+/// local coordinates, rotated into the supplied orthonormal frame, and then
+/// translated to the junction origin before intersecting the discarded side.
+pub fn trim_weld_bead_by_oriented_local_mitre_window(
+    bead: &Solid,
+    plane: &WeldMitrePlane,
+    window: WeldMitreOrientedWindow,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<WeldMitreTrimResult, WeldSolidError> {
+    validate_local_mitre_inputs(bead, plane, minimum_fragment_volume_mm3)?;
+    let origin = DVec3::from_array(window.origin_mm);
+    let x = DVec3::from_array(window.axis_x);
+    let y = DVec3::from_array(window.axis_y);
+    let z = DVec3::from_array(window.axis_z);
+    let half = DVec3::from_array(window.half_extents_mm);
+    let point = DVec3::from_array(plane.point_mm);
+    let tol = 1.0e-6;
+    if !origin.is_finite() || !x.is_finite() || !y.is_finite() || !z.is_finite()
+        || !half.is_finite() || half.min_element() <= 0.0
+        || (x.length() - 1.0).abs() > tol || (y.length() - 1.0).abs() > tol
+        || (z.length() - 1.0).abs() > tol
+        || x.dot(y).abs() > tol || y.dot(z).abs() > tol || z.dot(x).abs() > tol
+        || (x.cross(y).dot(z) - 1.0).abs() > tol
+        || (point - origin).length() > plane.linear_tolerance_mm.max(1.0e-6)
+    {
+        return Err(WeldSolidError::InvalidMitrePlane);
+    }
+    let rotation = cadrum::DQuat::from_mat3(&cadrum::DMat3::from_cols(x, y, z));
+    let (axis, angle) = rotation.to_axis_angle();
+    let local_box = Solid::cube(-half, half);
+    let oriented_box = if angle.abs() > 1.0e-12 {
+        local_box.rotate(DVec3::ZERO, axis, angle).translate(origin)
+    } else {
+        local_box.translate(origin)
+    };
+    trim_weld_bead_by_mitre_tool(bead, plane, oriented_box, minimum_fragment_volume_mm3)
+}
+
+fn validate_local_mitre_inputs(
+    bead: &Solid,
+    plane: &WeldMitrePlane,
+    minimum_fragment_volume_mm3: f64,
+) -> Result<(), WeldSolidError> {
+    if !minimum_fragment_volume_mm3.is_finite() || minimum_fragment_volume_mm3 < 0.0 {
+        return Err(WeldSolidError::InvalidTrimTolerance);
+    }
+    if !bead.is_valid() || !bead.volume().is_finite() || bead.volume() <= 1.0e-9 {
+        return Err(WeldSolidError::InvalidResult);
+    }
+    let point = DVec3::from_array(plane.point_mm);
+    let normal = DVec3::from_array(plane.normal);
+    if !point.is_finite() || !normal.is_finite()
+        || normal.length_squared() < 1.0e-12
+        || (normal.length() - 1.0).abs() > 1.0e-6
+        || !plane.offset_mm.is_finite()
+        || !plane.linear_tolerance_mm.is_finite() || plane.linear_tolerance_mm <= 0.0
+        || (normal.dot(point) - plane.offset_mm).abs() > plane.linear_tolerance_mm.max(1.0e-9)
+    {
+        return Err(WeldSolidError::InvalidMitrePlane);
+    }
+    Ok(())
+}
+
+fn trim_weld_bead_by_mitre_tool(
+    bead: &Solid,
+    plane: &WeldMitrePlane,
+    local_box: Solid,
+    _minimum_fragment_volume_mm3: f64,
+) -> Result<WeldMitreTrimResult, WeldSolidError> {
+    let normal = DVec3::from_array(plane.normal);
     let retained_normal = match plane.retained_side {
         RetainedHalfSpace::Positive => normal,
         RetainedHalfSpace::Negative => -normal,
     };
-    let discarded_normal = -retained_normal;
-    let center = (min + max) * 0.5;
-    let size = max - min;
-    let local_box = Solid::cube(center, size);
     let local_discard_tool = match (Boolean::from(local_box)
-        * Solid::half_space(point, discarded_normal)).build_vec() {
+        * Solid::half_space(DVec3::from_array(plane.point_mm), -retained_normal)).build_vec() {
         Ok(tools) => tools,
         Err(cadrum::Error::NotOne(0)) => Vec::new(),
         Err(_) => return Err(WeldSolidError::MitreClipFailed),
     };
-
     let nominal_volume_mm3 = bead.volume();
     if local_discard_tool.is_empty() {
         return Ok(WeldMitreTrimResult {
@@ -348,12 +418,10 @@ pub fn trim_weld_bead_by_local_mitre_window(
             removed_fraction: 0.0,
         });
     }
-
-    let expression = local_discard_tool.iter().fold(
+    let fragments = local_discard_tool.iter().fold(
         Boolean::from(bead.clone()),
         |current, cutter| current - cutter,
-    );
-    let fragments = expression.build_vec().map_err(|error| match error {
+    ).build_vec().map_err(|error| match error {
         cadrum::Error::NotOne(0) => WeldSolidError::EmptyTrimResult,
         _ => WeldSolidError::MitreClipFailed,
     })?;
@@ -363,7 +431,7 @@ pub fn trim_weld_bead_by_local_mitre_window(
     for fragment in &fragments {
         let volume = fragment.volume();
         if !fragment.is_valid() || !volume.is_finite()
-            || volume <= minimum_fragment_volume_mm3.max(1.0e-9)
+            || volume <= _minimum_fragment_volume_mm3.max(1.0e-9)
             || !fragment.area().is_finite() || fragment.area() <= 1.0e-9
         {
             return Err(WeldSolidError::InvalidTrimFragment);
