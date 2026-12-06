@@ -24,6 +24,21 @@ use rvm_rs::{
 /// Convert RVM analytic primitives and validated planar FacetGroup shells to OCCT B-Rep.
 /// Open, non-manifold or non-planar FacetGroups remain mesh-only; a triangle mesh
 /// is never promoted to an exact solid without independent topology validation.
+/// Normalize RVM's f32 full-turn value before passing it to OCCT.
+/// Casting f32::consts::TAU to f64 yields a value slightly above f64::consts::TAU.
+fn normalize_rvm_sweep_angle(angle: f64) -> Option<f64> {
+    const ANGLE_TOLERANCE: f64 = 1.0e-6;
+    let full_turn = std::f64::consts::TAU;
+    if !angle.is_finite() || angle <= 0.0 || angle > full_turn + ANGLE_TOLERANCE {
+        return None;
+    }
+    if (angle - full_turn).abs() <= ANGLE_TOLERANCE {
+        Some(full_turn)
+    } else {
+        Some(angle)
+    }
+}
+
 fn facet_point_key(point: DVec3, origin: DVec3, tolerance: f64) -> (i64, i64, i64) {
     let relative = (point - origin) / tolerance;
     (relative.x.round() as i64, relative.y.round() as i64, relative.z.round() as i64)
@@ -430,10 +445,9 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
         GeometryKind::CircularTorus(value) => {
             let major = value.offset as f64;
             let minor = value.radius as f64;
-            let angle = value.angle as f64;
-            if ![major, minor, angle].iter().all(|v| v.is_finite())
-                || major <= minor || minor <= 0.0 || angle <= 0.0
-                || angle > std::f64::consts::TAU + 1.0e-6 {
+            let angle = normalize_rvm_sweep_angle(value.angle as f64)
+                .ok_or_else(|| "RVM CircularTorus 半径关系或扫掠角无效/自交，不能构造精确 B-Rep".to_string())?;
+            if ![major, minor].iter().all(|v| v.is_finite()) || major <= minor || minor <= 0.0 {
                 return Err("RVM CircularTorus 半径关系或扫掠角无效/自交，不能构造精确 B-Rep".into());
             }
             let profile = [Edge::circle(minor, DVec3::Y)
@@ -447,10 +461,10 @@ fn build_native_brep(geometry: &Geometry) -> Result<Option<Vec<u8>>, String> {
             let inner = value.inner_radius as f64;
             let outer = value.outer_radius as f64;
             let height = value.height as f64;
-            let angle = value.angle as f64;
-            if ![inner, outer, height, angle].iter().all(|v| v.is_finite())
-                || inner <= 0.0 || outer <= inner || height <= 0.0 || angle <= 0.0
-                || angle > std::f64::consts::TAU + 1.0e-6 {
+            let angle = normalize_rvm_sweep_angle(value.angle as f64)
+                .ok_or_else(|| "RVM RectangularTorus 截面尺寸或扫掠角无效，不能构造 B-Rep".to_string())?;
+            if ![inner, outer, height].iter().all(|v| v.is_finite())
+                || inner <= 0.0 || outer <= inner || height <= 0.0 {
                 return Err("RVM RectangularTorus 截面尺寸或扫掠角无效，不能构造 B-Rep".into());
             }
             let points = [
