@@ -2,7 +2,7 @@
 //! The first production solid builder supports swept fillet beads. The caller
 //! supplies the two joint-leg directions because the correct orientation comes
 //! from the reviewed member contact frame, not from an arbitrary world axis.
-use cadrum::{Boolean, DVec3, Edge, Solid};
+use cadrum::{Boolean, DVec3, Edge, ProfileOrient, Solid};
 use crate::curved_sweep::CurvedWeldSweepPlan;
 use crate::mitre::{RetainedHalfSpace, WeldMitrePlane};
 use crate::WeldId;
