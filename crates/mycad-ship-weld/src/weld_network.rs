@@ -207,9 +207,9 @@ mod tests {
         let plan = plan_weld_network_mitres(&request(vec![
             pair("W1", "W2"), pair("W1", "W3"),
         ])).unwrap();
-        let a = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
-        let b = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
-        let c = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let c = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
         let beads = vec![
             (WeldId("W1".into()), &a),
             (WeldId("W2".into()), &b),
@@ -224,8 +224,8 @@ mod tests {
     #[test]
     fn execution_rejects_missing_or_duplicate_bead_identity() {
         let plan = plan_weld_network_mitres(&request(vec![pair("W1", "W2")])).unwrap();
-        let a = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
-        let b = Solid::cube(cadrum::glam::DVec3::ZERO, cadrum::glam::DVec3::splat(2.0));
+        let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
         assert_eq!(
             execute_weld_network_mitres(&plan, &[(WeldId("W1".into()), &a)], 0.0).err(),
             Some(WeldNetworkExecutionError::MissingBead),
