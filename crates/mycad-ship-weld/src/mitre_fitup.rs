@@ -209,6 +209,9 @@ pub fn find_mitre_face_candidates(
     if !expected.is_finite() || (expected.length() - 1.0).abs() > 1.0e-6
         || !plane_point.is_finite() || !plane_normal.is_finite()
         || (plane_normal.length() - 1.0).abs() > 1.0e-6
+        || !plane.offset_mm.is_finite()
+        || (plane_normal.dot(plane_point) - plane.offset_mm).abs() > plane.linear_tolerance_mm.max(1.0e-9)
+        || !plane.linear_tolerance_mm.is_finite() || plane.linear_tolerance_mm <= 0.0
         || !solid.is_valid()
     {
         return Err(MitreFitupError::InvalidDirection);
