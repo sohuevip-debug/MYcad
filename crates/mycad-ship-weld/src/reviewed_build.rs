@@ -6,7 +6,7 @@
 use cadrum::Solid;
 use crate::{
     build_fillet_weld_solid, trim_weld_bead_against_members, FilletFrame,
-    JointType, ReviewStatus, WeldContinuity, WeldRecord, WeldSide, WeldSize,
+    JointType, MemberId, ReviewStatus, WeldContinuity, WeldRecord, WeldSide, WeldSize,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +15,7 @@ pub enum ReviewedBuildError {
     ReviewNotAccepted,
     UnsupportedJoint,
     WeldSideNotSelected,
+    ParentMemberMismatch,
     UnsupportedContinuity,
     UnsupportedWeldSize,
     ClosedPathUnsupported,
@@ -38,11 +39,13 @@ pub struct ReviewedWeldGeometry {
 /// Build and clearance-trim a straight fillet weld only after human acceptance.
 ///
 /// selected_frame must be the side/frame hypothesis explicitly chosen by the
-/// reviewer. parent_a and parent_b must be the exact B-Rep solids referenced
-/// by the record's two member IDs. The caller resolves those stable IDs first.
+/// reviewer. resolved_member_a/b and parent_a/b must refer to the same stable
+/// member identities and preserve the record's A/B ordering.
 pub fn build_reviewed_straight_fillet(
     record: &WeldRecord,
     selected_frame: FilletFrame,
+    resolved_member_a: &MemberId,
+    resolved_member_b: &MemberId,
     parent_a: &Solid,
     parent_b: &Solid,
     minimum_fragment_volume_mm3: f64,
@@ -67,8 +70,11 @@ pub fn build_reviewed_straight_fillet(
     if record.path.closed {
         return Err(ReviewedBuildError::ClosedPathUnsupported);
     }
-    if record.member_b.is_none() {
-        return Err(ReviewedBuildError::RecordInvalid);
+    if record.member_b.as_ref() != Some(resolved_member_b)
+        || &record.member_a != resolved_member_a
+        || resolved_member_a == resolved_member_b
+    {
+        return Err(ReviewedBuildError::ParentMemberMismatch);
     }
 
     let nominal_bead = build_fillet_weld_solid(
