@@ -86,6 +86,9 @@ pub fn build_curved_fillet_weld_solid(
     }
     let mut profile_edges = Vec::with_capacity(plan.sections.len() * 3);
     let mut recomputed_length = 0.0;
+    if !plan.sections[0].distance_mm.is_finite() || plan.sections[0].distance_mm.abs() > 0.05 {
+        return Err(WeldSolidError::InvalidSweepPlan);
+    }
     let mut spine_edges = Vec::with_capacity(plan.sections.len() - 1);
     let mut auxiliary_edges = Vec::with_capacity(plan.sections.len() - 1);
 
@@ -108,17 +111,21 @@ pub fn build_curved_fillet_weld_solid(
         let length_a = leg_a.length();
         let length_b = leg_b.length();
         let expected_area = 0.5 * leg_a.cross(leg_b).length();
-        if (root - DVec3::from_array(section.origin_mm)).length() > 1.0e-5
+        if !tangent.is_finite() || !axis_a.is_finite() || !axis_b.is_finite() || !normal.is_finite()
+            || !section.distance_mm.is_finite() || !section.turn_from_previous_deg.is_finite()
+            || (root - DVec3::from_array(section.origin_mm)).length() > 1.0e-5
             || (length_a - length_b).abs() > 1.0e-5_f64.max(length_a.max(length_b) * 1.0e-5)
             || length_a <= 1.0e-9 || length_b <= 1.0e-9
-            || tangent.length_squared() < 0.99 || axis_a.length_squared() < 0.99
-            || axis_b.length_squared() < 0.99 || normal.length_squared() < 0.99
+            || (tangent.length() - 1.0).abs() > 1.0e-4
+            || (axis_a.length() - 1.0).abs() > 1.0e-4
+            || (axis_b.length() - 1.0).abs() > 1.0e-4
+            || (normal.length() - 1.0).abs() > 1.0e-4
             || tangent.dot(axis_a).abs() > 1.0e-4
             || tangent.dot(axis_b).abs() > 1.0e-4
             || axis_a.dot(axis_b).abs() > 1.0e-4
-            || axis_a.dot(leg_a.normalize()).abs() < 0.999
-            || axis_b.dot(leg_b.normalize()).abs() < 0.999
-            || normal.dot(leg_a.cross(leg_b).normalize()).abs() < 0.999
+            || axis_a.dot(leg_a.normalize()) < 0.999
+            || axis_b.dot(leg_b.normalize()) < 0.999
+            || normal.dot(leg_a.cross(leg_b).normalize()) < 0.999
             || (expected_area - section.profile_area_mm2).abs() > expected_area.max(1.0) * 1.0e-5
         {
             return Err(WeldSolidError::InvalidSweepPlan);
