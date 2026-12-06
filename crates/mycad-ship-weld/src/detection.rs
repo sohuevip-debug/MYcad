@@ -101,6 +101,7 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
         min: [f64; 3],
         max: [f64; 3],
         initialized: bool,
+        kind: MemberKind,
     }
 
     let mut grouped: BTreeMap<(String, String), Aggregate> = BTreeMap::new();
@@ -119,6 +120,7 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
             min: [f64::INFINITY; 3],
             max: [f64::NEG_INFINITY; 3],
             initialized: false,
+            kind: infer_member_role(&model.name, &model.hierarchy).kind,
         });
         let bounds = model.bounds;
         let min = [bounds[0].x, bounds[0].y, bounds[0].z];
@@ -140,7 +142,7 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
             source_document: item.source_document,
             source_node_key: item.source_node_key,
             display_name: item.display_name,
-            kind: infer_member_role(&model.name, &model.hierarchy).kind,
+            kind: item.kind,
             thickness_mm: None,
             material: None,
             bounds_min_mm: item.min,
