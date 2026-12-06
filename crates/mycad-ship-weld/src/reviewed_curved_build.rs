@@ -2,7 +2,7 @@
 use cadrum::Solid;
 use crate::{
     build_curved_fillet_weld_solid, trim_weld_bead_against_members,
-    CurvedWeldSweepPlan, JointType, MemberId, ReviewStatus, WeldContinuity,
+    CurvedWeldSweepPlan, CurvedSweepPlanStatus, JointType, MemberId, ReviewStatus, WeldContinuity,
     WeldRecord, WeldSide, WeldSize,
 };
 
@@ -10,7 +10,7 @@ use crate::{
 pub enum ReviewedCurvedBuildError {
     RecordInvalid, ReviewNotAccepted, UnsupportedJoint, UnsupportedSide,
     SideConfirmationMismatch, UnsupportedContinuity, UnsupportedSize,
-    ClosedPathUnsupported, ParentMemberMismatch, PlanPathMismatch,
+    ClosedPathUnsupported, ParentMemberMismatch, PlanPathMismatch, InvalidFrameSigns,
     InvalidNominalSolid, ParentTrimFailed, NoParentIntersection,
 }
 
@@ -78,6 +78,8 @@ pub fn build_reviewed_curved_fillet(
         || plan.sections.len() < 2
         || !plan.total_length_mm.is_finite()
         || plan.total_length_mm <= 0.0
+        || plan.status != CurvedSweepPlanStatus::ReadyForOcctPipeShell
+        || plan.solid_generated
     {
         return Err(ReviewedCurvedBuildError::PlanPathMismatch);
     }
@@ -88,14 +90,42 @@ pub fn build_reviewed_curved_fillet(
     let endpoint_distance = |a: [f64; 3], b: [f64; 3]| {
         ((a[0]-b[0]).powi(2) + (a[1]-b[1]).powi(2) + (a[2]-b[2]).powi(2)).sqrt()
     };
+    let point_segment_distance = |p: [f64; 3], a: [f64; 3], b: [f64; 3]| {
+        let ab = [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
+        let ap = [p[0]-a[0], p[1]-a[1], p[2]-a[2]];
+        let denom = ab[0]*ab[0] + ab[1]*ab[1] + ab[2]*ab[2];
+        let t = if denom <= 1.0e-18 { 0.0 } else {
+            ((ap[0]*ab[0] + ap[1]*ab[1] + ap[2]*ab[2]) / denom).clamp(0.0, 1.0)
+        };
+        endpoint_distance(p, [a[0]+t*ab[0], a[1]+t*ab[1], a[2]+t*ab[2]])
+    };
+    let distance_to_polyline = |p: [f64; 3], points: &[[f64; 3]]| {
+        points.windows(2).map(|pair| point_segment_distance(p, pair[0], pair[1]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let record_length = record.path.polyline_length_mm();
+    let plan_origins: Vec<[f64; 3]> = plan.sections.iter().map(|s| s.origin_mm).collect();
+    let plan_length: f64 = plan_origins.windows(2).map(|pair| endpoint_distance(pair[0], pair[1])).sum();
+    let plan_deviates_from_record = plan_origins.iter()
+        .any(|p| distance_to_polyline(*p, &record.path.points_mm) > path_tolerance_mm);
+    let record_deviates_from_plan = record.path.points_mm.iter()
+        .any(|p| distance_to_polyline(*p, &plan_origins) > path_tolerance_mm);
+    let invalid_sections = plan.sections.iter().enumerate().any(|(index, s)| {
+        !s.origin_mm.iter().all(|v| v.is_finite())
+            || !s.distance_mm.is_finite()
+            || !s.profile_area_mm2.is_finite()
+            || !s.profile_area_mm2.is_sign_positive()
+            || s.profile_vertices_mm.iter().flatten().any(|v| !v.is_finite())
+            || endpoint_distance(s.origin_mm, s.profile_vertices_mm[0]) > path_tolerance_mm.max(1.0e-6)
+            || (index > 0 && s.distance_mm <= plan.sections[index - 1].distance_mm)
+    });
     if endpoint_distance(first.origin_mm, record_first) > path_tolerance_mm
         || endpoint_distance(last.origin_mm, record_last) > path_tolerance_mm
-        || (plan.total_length_mm - record.path.polyline_length_mm()).abs() > path_tolerance_mm
-        || plan.sections.iter().any(|s| {
-            !s.origin_mm.iter().all(|v| v.is_finite())
-                || !s.distance_mm.is_finite()
-                || !s.profile_area_mm2.is_finite()
-        })
+        || (plan.total_length_mm - record_length).abs() > path_tolerance_mm
+        || (plan_length - plan.total_length_mm).abs() > path_tolerance_mm
+        || plan_deviates_from_record
+        || record_deviates_from_plan
+        || invalid_sections
     {
         return Err(ReviewedCurvedBuildError::PlanPathMismatch);
     }
