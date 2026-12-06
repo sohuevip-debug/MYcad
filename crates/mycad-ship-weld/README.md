@@ -62,3 +62,8 @@ The curved sweep plan stores an explicit triangular section at each transported 
 ### Review-gated straight fillet build
 
 The new reviewed-build adapter requires an Accepted weld record, a single explicitly selected Arrow/Other side, a FilletLeg size, a supported fillet/tee/corner joint, and a continuous open path. The caller supplies the selected frame hypothesis, both stable parent-member IDs in record order, and the corresponding exact parent B-Reps. The adapter checks the identity/order mapping, builds a nominal straight bead, subtracts both parent members, retains all valid trimmed fragments, and reports nominal/retained volumes and the removed-volume fraction. It rejects unreviewed records, unspecified/both-side selection, intermittent welds, unsupported size/joint types, closed paths, and cases where the parents do not actually intersect the nominal bead. This deliberately does not yet build curved or intermittent beads and does not fuse the bead to the parent structure.
+
+
+### Review-gated curved fillet build
+
+The reviewed curved-build adapter requires an Accepted record, an explicit Arrow/Other side confirmation, a continuous open fillet path, and the exact two parent B-Reps resolved in the record's stable A/B member order. It checks that the sweep plan endpoints, cumulative length, and triangular section leg lengths agree with the reviewed record before invoking the OCCT multi-profile PipeShell builder. It then subtracts both parent solids, retains every valid fragment, and reports nominal/trimmed volumes and removed-volume fraction. It does not infer the weld side from frame signs and does not handle intermittent/closed paths, corner mitres, bead-to-bead overlaps, or parent fusion.
