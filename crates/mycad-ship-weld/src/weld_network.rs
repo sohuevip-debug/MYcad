@@ -4,7 +4,7 @@
 //! pairwise mitres only; it never edits solids or guesses junction topology.
 use std::collections::{HashMap, HashSet};
 use cadrum::Solid;
-use crate::occt_weld::{trim_weld_pair_at_mitre_plane, trim_weld_bead_by_local_mitre_window, WeldMitrePairTrimResult, WeldMitreTrimResult, WeldMitreWindow, WeldSolidError};
+use crate::occt_weld::{trim_weld_pair_at_mitre_plane, trim_weld_bead_by_local_mitre_window, trim_weld_bead_by_oriented_local_mitre_window, WeldMitreOrientedWindow, WeldMitrePairTrimResult, WeldMitreTrimResult, WeldMitreWindow, WeldSolidError};
 use crate::mitre::{plan_weld_mitre, MitrePlanError, WeldMitrePlane, WeldMitreRequest};
 use crate::WeldId;
 
@@ -197,6 +197,170 @@ pub fn execute_weld_network_mitres_local(
         let mut output_b = Vec::new();
         for fragment in original_b {
             let trimmed = trim_weld_bead_by_local_mitre_window(
+                fragment, &plane_a, window, minimum_fragment_volume_mm3,
+            ).map_err(WeldNetworkExecutionError::Geometry)?;
+            output_b.extend(trimmed.fragments);
+        }
+        if output_b.is_empty() {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::EmptyTrimResult));
+        }
+        let retained_b: f64 = output_b.iter().map(Solid::volume).sum();
+        if !retained_b.is_finite() || retained_b <= 0.0 || retained_b > input_b * (1.0 + 1.0e-6) {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
+        }
+        let trimmed_b = WeldMitreTrimResult {
+            plane: plane_a.clone(),
+            fragments: output_b.clone(),
+            nominal_volume_mm3: input_b,
+            retained_volume_mm3: retained_b,
+            removed_fraction: ((input_b - retained_b) / input_b).clamp(0.0, 1.0),
+        };
+        bead_map.insert(weld_b.clone(), output_b);
+
+        let pair = WeldMitrePairTrimResult {
+            weld_a: weld_a.clone(),
+            weld_b: weld_b.clone(),
+            trimmed_a,
+            trimmed_b,
+        };
+        results.push(WeldNetworkMitreJunctionResult {
+            weld_a: weld_a.clone(),
+            weld_b: weld_b.clone(),
+            priority_a: junction.weld_a_priority,
+            priority_b: junction.weld_b_priority,
+            pair,
+        });
+    }
+    let mut final_welds = Vec::with_capacity(plan.priority.len());
+    for weld_id in &plan.priority {
+        let fragments = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let retained_volume_mm3: f64 = fragments.iter().map(Solid::volume).sum();
+        let nominal_volume_mm3 = *nominal_volumes.get(weld_id)
+            .ok_or(WeldNetworkExecutionError::MissingBead)?;
+        if !retained_volume_mm3.is_finite() || retained_volume_mm3 <= 0.0
+            || retained_volume_mm3 > nominal_volume_mm3 * (1.0 + 1.0e-6)
+            || fragments.iter().any(|solid| !solid.is_valid())
+        {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
+        }
+        final_welds.push(WeldNetworkMitreWeldResult {
+            weld_id: weld_id.clone(),
+            fragments: fragments.clone(),
+            nominal_volume_mm3,
+            retained_volume_mm3,
+        });
+    }
+    Ok(WeldNetworkMitreExecution { junctions: results, final_welds })
+}
+
+/// Execute a network using weld-aligned oriented local clipping boxes.
+/// Every junction still executes in stable plan order and subsequent cuts
+/// operate on the actual retained fragments from earlier junctions.
+pub fn execute_weld_network_mitres_oriented_local(
+    plan: &WeldNetworkMitrePlan,
+    beads: &[(WeldId, &Solid)],
+    windows: &[(WeldId, WeldId, WeldMitreOrientedWindow)],
+    minimum_fragment_volume_mm3: f64,
+) -> Result<WeldNetworkMitreExecution, WeldNetworkExecutionError> {
+    let mut priority_ids = HashSet::new();
+    for id in &plan.priority {
+        if id.0.trim().is_empty() || !priority_ids.insert(id.clone()) {
+            return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+        }
+    }
+    let mut bead_map: HashMap<WeldId, Vec<Solid>> = HashMap::with_capacity(beads.len());
+    let mut nominal_volumes: HashMap<WeldId, f64> = HashMap::with_capacity(beads.len());
+    for (id, solid) in beads {
+        if bead_map.contains_key(id) {
+            return Err(WeldNetworkExecutionError::DuplicateBeadId);
+        }
+        if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 1.0e-9 {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidResult));
+        }
+        nominal_volumes.insert(id.clone(), solid.volume());
+        bead_map.insert(id.clone(), vec![(*solid).clone()]);
+    }
+    if plan.priority.iter().any(|id| !bead_map.contains_key(id)) {
+        return Err(WeldNetworkExecutionError::MissingBead);
+    }
+
+    let mut window_map = HashMap::with_capacity(windows.len());
+    for (a, b, window) in windows {
+        if window_map.insert((a.clone(), b.clone()), *window).is_some() {
+            return Err(WeldNetworkExecutionError::DuplicateWindow);
+        }
+    }
+    if window_map.len() != plan.junctions.len() {
+        return Err(WeldNetworkExecutionError::MissingWindow);
+    }
+
+    let mut used_pairs = HashSet::new();
+    for junction in &plan.junctions {
+        if junction.weld_a_priority >= plan.priority.len()
+            || junction.weld_b_priority >= plan.priority.len()
+            || junction.weld_a_priority >= junction.weld_b_priority
+            || plan.priority[junction.weld_a_priority] != junction.plane.weld_a
+            || plan.priority[junction.weld_b_priority] != junction.plane.weld_b
+        {
+            return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+        }
+        let pair_key = (junction.plane.weld_a.clone(), junction.plane.weld_b.clone());
+        if !used_pairs.insert(pair_key.clone()) {
+            return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+        }
+        if !window_map.contains_key(&pair_key) {
+            return Err(WeldNetworkExecutionError::MissingWindow);
+        }
+        if !bead_map.contains_key(&pair_key.0) || !bead_map.contains_key(&pair_key.1) {
+            return Err(WeldNetworkExecutionError::MissingBead);
+        }
+    }
+    if window_map.keys().any(|key| !used_pairs.contains(key)) {
+        return Err(WeldNetworkExecutionError::UnexpectedWindow);
+    }
+
+    let mut results = Vec::with_capacity(plan.junctions.len());
+    for junction in &plan.junctions {
+        let weld_a = &plan.priority[junction.weld_a_priority];
+        let weld_b = &plan.priority[junction.weld_b_priority];
+        let window = *window_map.get(&(weld_a.clone(), weld_b.clone()))
+            .ok_or(WeldNetworkExecutionError::MissingWindow)?;
+
+        let mut plane_a = junction.plane.clone();
+        let original_a = bead_map.get(weld_a).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let input_a: f64 = original_a.iter().map(Solid::volume).sum();
+        let mut output_a = Vec::new();
+        for fragment in original_a {
+            let trimmed = trim_weld_bead_by_oriented_local_mitre_window(
+                fragment, &plane_a, window, minimum_fragment_volume_mm3,
+            ).map_err(WeldNetworkExecutionError::Geometry)?;
+            output_a.extend(trimmed.fragments);
+        }
+        if output_a.is_empty() {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::EmptyTrimResult));
+        }
+        let retained_a: f64 = output_a.iter().map(Solid::volume).sum();
+        if !retained_a.is_finite() || retained_a <= 0.0 || retained_a > input_a * (1.0 + 1.0e-6) {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
+        }
+        let trimmed_a = WeldMitreTrimResult {
+            plane: plane_a.clone(),
+            fragments: output_a.clone(),
+            nominal_volume_mm3: input_a,
+            retained_volume_mm3: retained_a,
+            removed_fraction: ((input_a - retained_a) / input_a).clamp(0.0, 1.0),
+        };
+        bead_map.insert(weld_a.clone(), output_a);
+
+        plane_a.retained_side = match plane_a.retained_side {
+            crate::mitre::RetainedHalfSpace::Positive => crate::mitre::RetainedHalfSpace::Negative,
+            crate::mitre::RetainedHalfSpace::Negative => crate::mitre::RetainedHalfSpace::Positive,
+        };
+        let original_b = bead_map.get(weld_b).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let input_b: f64 = original_b.iter().map(Solid::volume).sum();
+        let mut output_b = Vec::new();
+        for fragment in original_b {
+            let trimmed = trim_weld_bead_by_oriented_local_mitre_window(
                 fragment, &plane_a, window, minimum_fragment_volume_mm3,
             ).map_err(WeldNetworkExecutionError::Geometry)?;
             output_b.extend(trimmed.fragments);
