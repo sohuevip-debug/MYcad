@@ -20,6 +20,8 @@ pub mod classify;
 pub mod candidate_records;
 pub mod project_validation;
 pub mod path;
+pub mod intermittent;
+pub use intermittent::{plan_intermittent_weld, plan_reviewed_intermittent_fillet, IntermittentEndPolicy, IntermittentPlanError, IntermittentWeldPlan, IntermittentWeldSegment};
 pub mod iso2553;
 pub mod occt_weld;
 pub mod reviewed_build;
