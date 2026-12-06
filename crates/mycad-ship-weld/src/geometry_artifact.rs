@@ -207,10 +207,19 @@ pub fn save_weld_geometry_artifact(
     if sha256_hex(&brep_bytes) != manifest.brep_sha256 {
         return Err(WeldGeometryArtifactError::BRepChecksumMismatch);
     }
-    let mut durable_manifest = manifest.clone();
-    std::fs::write(&brep_temp, &brep_bytes).map_err(|_| WeldGeometryArtifactError::Io)?;
-    let json = serde_json::to_vec_pretty(&durable_manifest)
-        .map_err(|_| WeldGeometryArtifactError::ManifestEncoding)?;
+    let durable_manifest = manifest.clone();
+    if std::fs::write(&brep_temp, &brep_bytes).is_err() {
+        let _ = std::fs::remove_file(&brep_temp);
+        return Err(WeldGeometryArtifactError::Io);
+    }
+    let json = match serde_json::to_vec_pretty(&durable_manifest) {
+        Ok(json) => json,
+        Err(_) => {
+            let _ = std::fs::remove_file(&brep_temp);
+            let _ = std::fs::remove_file(&manifest_temp);
+            return Err(WeldGeometryArtifactError::ManifestEncoding);
+        }
+    };
     if std::fs::write(&manifest_temp, json).is_err() {
         let _ = std::fs::remove_file(&brep_temp);
         let _ = std::fs::remove_file(&manifest_temp);
