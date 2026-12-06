@@ -598,11 +598,23 @@ pub fn execute_weld_network_mitres(
     if plan.junctions.is_empty() {
         return Err(WeldNetworkExecutionError::EmptyJunctions);
     }
+    // Plans are public data structures and may be deserialized or assembled
+    // without going through plan_weld_network_mitres(). Revalidate the complete
+    // priority list here so duplicate/blank IDs cannot leak into final output.
+    let mut priority_ids = HashSet::with_capacity(plan.priority.len());
+    if plan.priority.is_empty()
+        || plan.priority.iter().any(|id| id.0.trim().is_empty() || !priority_ids.insert(id.clone()))
+    {
+        return Err(WeldNetworkExecutionError::InvalidPriorityReference);
+    }
     let mut bead_map: HashMap<&WeldId, &Solid> = HashMap::with_capacity(beads.len());
     for (id, solid) in beads {
         if bead_map.insert(id, *solid).is_some() {
             return Err(WeldNetworkExecutionError::DuplicateBeadId);
         }
+    }
+    if plan.priority.iter().any(|id| !bead_map.contains_key(id)) {
+        return Err(WeldNetworkExecutionError::MissingBead);
     }
     let mut used = HashSet::new();
     for junction in &plan.junctions {
