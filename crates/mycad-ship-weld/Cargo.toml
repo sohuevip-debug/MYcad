@@ -10,3 +10,5 @@ mycad-import-types = { path = "../mycad-import-types" }
 cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "d016cd6a0dfc99291c5f7bc795d01b93a03933ec" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+sha2 = "0.10"
