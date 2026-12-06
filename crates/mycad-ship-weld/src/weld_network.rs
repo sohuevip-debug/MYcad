@@ -247,6 +247,9 @@ pub enum WeldNetworkExecutionError {
     MissingBead,
     InvalidPriorityReference,
     SharedWeldMultipleJunctionsUnsupported,
+    MissingWindow,
+    DuplicateWindow,
+    UnexpectedWindow,
     Geometry(WeldSolidError),
 }
 
