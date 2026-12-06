@@ -1572,7 +1572,7 @@ impl MyCadApp {
                         if ui.button("分析 B-Rep 截面方向（生成 4 个待选假设）").clicked() {
                             analyze_frame_ids.push(weld.id.0.clone());
                         }
-                        if let Some(frame_evidence) = self.weld_frame_evidence.get(&weld.id.0) {
+                        if let Some(frame_evidence) = self.weld_frame_evidence.get(&weld.id.0).copied() {
                             ui.label(format!(
                                 "方向证据：两平面夹角 {:.2}°；请选择截面方向，不会自动选取",
                                 frame_evidence.included_angle_deg,
