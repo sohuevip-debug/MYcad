@@ -5,6 +5,7 @@
 //! resolved by the host application's geometry adapter.
 
 pub mod detection;
+pub mod role_inference;
 pub mod detect_occt;
 pub mod detect_edge_face;
 pub mod classify;

@@ -5,6 +5,7 @@
 //! before it can become a production weld.
 
 use crate::{JointType, MemberId, MemberKind, MemberRef, ReviewStatus};
+use crate::role_inference::infer_member_role;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DetectionOptions {
@@ -139,7 +140,7 @@ pub fn members_from_imported_models(models: &[mycad_import_types::ImportedModel]
             source_document: item.source_document,
             source_node_key: item.source_node_key,
             display_name: item.display_name,
-            kind: MemberKind::Other("Unclassified".into()),
+            kind: infer_member_role(&model.name, &model.hierarchy).kind,
             thickness_mm: None,
             material: None,
             bounds_min_mm: item.min,
