@@ -226,7 +226,28 @@ pub fn execute_weld_network_mitres_local(
             pair,
         });
     }
-    Ok(WeldNetworkMitreExecution { junctions: results })
+    let mut final_welds = Vec::with_capacity(plan.priority.len());
+    for weld_id in &plan.priority {
+        let fragments = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let retained_volume_mm3: f64 = fragments.iter().map(Solid::volume).sum();
+        let nominal_volume_mm3 = beads.iter()
+            .find(|(id, _)| id == weld_id)
+            .map(|(_, solid)| solid.volume())
+            .ok_or(WeldNetworkExecutionError::MissingBead)?;
+        if !retained_volume_mm3.is_finite() || retained_volume_mm3 <= 0.0
+            || retained_volume_mm3 > nominal_volume_mm3 * (1.0 + 1.0e-6)
+            || fragments.iter().any(|solid| !solid.is_valid())
+        {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidTrimFragment));
+        }
+        final_welds.push(WeldNetworkMitreWeldResult {
+            weld_id: weld_id.clone(),
+            fragments: fragments.clone(),
+            nominal_volume_mm3,
+            retained_volume_mm3,
+        });
+    }
+    Ok(WeldNetworkMitreExecution { junctions: results, final_welds })
 }
 
 /// Geometry execution result for one explicitly planned pair.
@@ -243,7 +264,19 @@ pub struct WeldNetworkMitreJunctionResult {
 /// this executor neither fuses beads nor silently drops small fragments.
 #[derive(Debug)]
 pub struct WeldNetworkMitreExecution {
+    /// Pairwise results in deterministic junction-plan order.
     pub junctions: Vec<WeldNetworkMitreJunctionResult>,
+    /// Final retained B-Reps for every weld in priority order, including
+    /// welds that did not participate in a junction.
+    pub final_welds: Vec<WeldNetworkMitreWeldResult>,
+}
+
+#[derive(Debug)]
+pub struct WeldNetworkMitreWeldResult {
+    pub weld_id: WeldId,
+    pub fragments: Vec<Solid>,
+    pub nominal_volume_mm3: f64,
+    pub retained_volume_mm3: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,7 +351,21 @@ pub fn execute_weld_network_mitres(
             pair,
         });
     }
-    Ok(WeldNetworkMitreExecution { junctions: results })
+    let mut final_welds = Vec::with_capacity(plan.priority.len());
+    for weld_id in &plan.priority {
+        let solid = bead_map.get(weld_id).ok_or(WeldNetworkExecutionError::MissingBead)?;
+        let volume = solid.volume();
+        if !solid.is_valid() || !volume.is_finite() || volume <= 1.0e-9 {
+            return Err(WeldNetworkExecutionError::Geometry(WeldSolidError::InvalidResult));
+        }
+        final_welds.push(WeldNetworkMitreWeldResult {
+            weld_id: weld_id.clone(),
+            fragments: vec![(*solid).clone()],
+            nominal_volume_mm3: volume,
+            retained_volume_mm3: volume,
+        });
+    }
+    Ok(WeldNetworkMitreExecution { junctions: results, final_welds })
 }
 
 #[cfg(test)]
