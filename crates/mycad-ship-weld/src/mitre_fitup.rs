@@ -551,3 +551,112 @@ mod tests {
         assert_eq!(measure_mitre_fitup(&samples, config).err(), Some(MitreFitupError::InvalidDirection));
     }
 }
+
+
+/// Durable review state for one weld-network junction. Geometric signatures,
+/// not OCCT topology IDs, are persisted; resolved face IDs are transient.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct MitreJunctionReviewRecord {
+    pub junction_key: String,
+    pub weld_a: crate::WeldId,
+    pub weld_b: crate::WeldId,
+    pub face_a_signature: MitreFaceSignature,
+    pub face_b_signature: MitreFaceSignature,
+    pub measurement: Option<MitreFitupMeasurement>,
+    pub reviewer_note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MitreFaceResolutionStatus {
+    UniquePair,
+    MissingFaceA,
+    MissingFaceB,
+    MissingBoth,
+    AmbiguousFaceA,
+    AmbiguousFaceB,
+    AmbiguousBoth,
+    NormalsNotOpposed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MitreFaceResolution {
+    pub status: MitreFaceResolutionStatus,
+    /// Session-local IDs. Never persist these as the durable reference.
+    pub face_a_id: Option<u64>,
+    pub face_b_id: Option<u64>,
+    pub matches_a: Vec<MitreFaceSignatureMatch>,
+    pub matches_b: Vec<MitreFaceSignatureMatch>,
+}
+
+/// Create a persistent review record from the exact faces selected by the
+/// reviewer. No automatic acceptance is performed.
+pub fn create_mitre_junction_review_record(
+    junction_key: String,
+    weld_a: crate::WeldId,
+    weld_b: crate::WeldId,
+    face_a: &Face,
+    face_b: &Face,
+    measurement: Option<MitreFitupMeasurement>,
+) -> Result<MitreJunctionReviewRecord, MitreFitupError> {
+    if junction_key.trim().is_empty() || weld_a == weld_b {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+    let face_a_signature = mitre_face_signature(face_a)?;
+    let face_b_signature = mitre_face_signature(face_b)?;
+    let a = DVec3::from_array(face_a_signature.outward_normal);
+    let b = DVec3::from_array(face_b_signature.outward_normal);
+    if a.dot(b) > -0.98 {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+    Ok(MitreJunctionReviewRecord {
+        junction_key,
+        weld_a,
+        weld_b,
+        face_a_signature,
+        face_b_signature,
+        measurement,
+        reviewer_note: None,
+    })
+}
+
+/// Re-resolve both reviewed faces after a B-Rep rebuild. A unique match on
+/// each side is required; zero or multiple matches remain explicit review
+/// states. Opposed normals are checked again on the newly resolved faces.
+pub fn resolve_mitre_junction_review_faces(
+    solid_a: &Solid,
+    solid_b: &Solid,
+    record: &MitreJunctionReviewRecord,
+    config: MitreFaceSignatureMatchConfig,
+) -> Result<MitreFaceResolution, MitreFitupError> {
+    if record.junction_key.trim().is_empty() || record.weld_a == record.weld_b {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+    let matches_a = find_faces_matching_mitre_signature(solid_a, record.face_a_signature, config)?;
+    let matches_b = find_faces_matching_mitre_signature(solid_b, record.face_b_signature, config)?;
+    let status = match (matches_a.len(), matches_b.len()) {
+        (0, 0) => MitreFaceResolutionStatus::MissingBoth,
+        (0, 1..) => MitreFaceResolutionStatus::MissingFaceA,
+        (1.., 0) => MitreFaceResolutionStatus::MissingFaceB,
+        (2.., 2..) => MitreFaceResolutionStatus::AmbiguousBoth,
+        (2.., 1) => MitreFaceResolutionStatus::AmbiguousFaceA,
+        (1, 2..) => MitreFaceResolutionStatus::AmbiguousFaceB,
+        (1, 1) => {
+            let normal_a = DVec3::from_array(record.face_a_signature.outward_normal);
+            let normal_b = DVec3::from_array(record.face_b_signature.outward_normal);
+            if normal_a.dot(normal_b) <= -0.98 {
+                MitreFaceResolutionStatus::UniquePair
+            } else {
+                MitreFaceResolutionStatus::NormalsNotOpposed
+            }
+        }
+        _ => unreachable!("all match cardinalities are covered"),
+    };
+    let unique = status == MitreFaceResolutionStatus::UniquePair;
+    Ok(MitreFaceResolution {
+        status,
+        face_a_id: if unique { matches_a.first().map(|item| item.face_id) } else { None },
+        face_b_id: if unique { matches_b.first().map(|item| item.face_id) } else { None },
+        matches_a,
+        matches_b,
+    })
+}
