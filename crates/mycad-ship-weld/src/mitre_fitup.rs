@@ -3,7 +3,8 @@
 //! The OCCT adapter provides corresponding points sampled from the trimmed
 //! B-Rep end faces. This module validates and aggregates those pairs.
 //!
-use cadrum::{DVec3, Face, SurfaceKind, Tessellation};
+use cadrum::{DVec3, Face, Solid, SurfaceKind, Tessellation};
+use crate::mitre::WeldMitrePlane;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MitreFitupSample {
@@ -151,6 +152,101 @@ pub fn measure_mitre_fitup(
     })
 }
 
+
+/// Search one Boolean result for planar faces that plausibly correspond to
+/// the requested mitre plane. The caller supplies the expected outward normal
+/// of the retained solid (normally opposite the retained half-space normal).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MitreFaceCandidateConfig {
+    pub maximum_plane_deviation_mm: f64,
+    pub minimum_face_area_mm2: f64,
+    pub minimum_normal_alignment: f64,
+}
+
+impl Default for MitreFaceCandidateConfig {
+    fn default() -> Self {
+        Self {
+            maximum_plane_deviation_mm: 0.05,
+            minimum_face_area_mm2: 1.0,
+            minimum_normal_alignment: 0.95,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MitreFaceCandidate {
+    pub face_id: u64,
+    pub area_mm2: f64,
+    pub projected_center_mm: [f64; 3],
+    pub outward_normal: [f64; 3],
+    pub signed_plane_deviation_mm: f64,
+    pub normal_alignment: f64,
+}
+
+/// Return all plausible planar cut faces, sorted by stable face ID. This
+/// intentionally returns candidates rather than silently choosing one: a
+/// Boolean may split the cut face into multiple fragments or leave unrelated
+/// coplanar faces in the same solid.
+pub fn find_mitre_face_candidates(
+    solid: &Solid,
+    plane: &WeldMitrePlane,
+    expected_outward_normal: [f64; 3],
+    config: MitreFaceCandidateConfig,
+) -> Result<Vec<MitreFaceCandidate>, MitreFitupError> {
+    let expected = DVec3::from_array(expected_outward_normal);
+    let plane_point = DVec3::from_array(plane.point_mm);
+    let plane_normal = DVec3::from_array(plane.normal);
+    if !config.maximum_plane_deviation_mm.is_finite()
+        || config.maximum_plane_deviation_mm < 0.0
+        || !config.minimum_face_area_mm2.is_finite()
+        || config.minimum_face_area_mm2 < 0.0
+        || !config.minimum_normal_alignment.is_finite()
+        || !(0.0..=1.0).contains(&config.minimum_normal_alignment)
+    {
+        return Err(MitreFitupError::InvalidTolerance);
+    }
+    if !expected.is_finite() || (expected.length() - 1.0).abs() > 1.0e-6
+        || !plane_point.is_finite() || !plane_normal.is_finite()
+        || (plane_normal.length() - 1.0).abs() > 1.0e-6
+        || !solid.is_valid()
+    {
+        return Err(MitreFitupError::InvalidDirection);
+    }
+
+    let mut candidates = Vec::new();
+    for face in solid.iter_face() {
+        let Some(surface) = face.surface() else { continue };
+        if !matches!(surface.kind, SurfaceKind::Plane) { continue; }
+        let area = face.area();
+        if !area.is_finite() || area < config.minimum_face_area_mm2 { continue; }
+        let center = face.center();
+        if !center.is_finite() { continue; }
+        let (projected_center, outward) = face.project(center);
+        if !projected_center.is_finite() || !outward.is_finite()
+            || outward.length_squared() < 1.0e-12
+        {
+            continue;
+        }
+        let outward = outward.normalize();
+        let alignment = outward.dot(expected);
+        let deviation = (projected_center - plane_point).dot(plane_normal);
+        if alignment < config.minimum_normal_alignment
+            || deviation.abs() > config.maximum_plane_deviation_mm
+        {
+            continue;
+        }
+        candidates.push(MitreFaceCandidate {
+            face_id: face.id(),
+            area_mm2: area,
+            projected_center_mm: projected_center.to_array(),
+            outward_normal: outward.to_array(),
+            signed_plane_deviation_mm: deviation,
+            normal_alignment: alignment,
+        });
+    }
+    candidates.sort_by_key(|candidate| candidate.face_id);
+    Ok(candidates)
+}
 
 /// Build measured correspondences directly from two already-identified OCCT
 /// trimmed end faces. Samples are generated from each face's area centre and
