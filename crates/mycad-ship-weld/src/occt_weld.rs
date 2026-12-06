@@ -334,7 +334,10 @@ pub fn trim_weld_bead_by_local_mitre_window(
     let local_discard_tool = (Boolean::from(local_box)
         * Solid::half_space(point, discarded_normal))
         .build_vec()
-        .map_err(|_| WeldSolidError::MitreClipFailed)?;
+        .map_err(|error| match error {
+            cadrum::Error::NotOne(0) => WeldSolidError::EmptyMitreResult,
+            _ => WeldSolidError::MitreClipFailed,
+        })?;
 
     let nominal_volume_mm3 = bead.volume();
     if local_discard_tool.is_empty() {
