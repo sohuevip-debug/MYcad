@@ -824,7 +824,9 @@ mod tests {
 
     #[test]
     fn executes_disjoint_pair_and_returns_trimmed_occt_fragments() {
-        let plan = plan_weld_network_mitres(&request(vec![pair("W1", "W2")])).unwrap();
+        let mut single_pair_request = request(vec![pair("W1", "W2")]);
+        single_pair_request.priority = vec![WeldId("W1".into()), WeldId("W2".into())];
+        let plan = plan_weld_network_mitres(&single_pair_request).unwrap();
         let a = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
         let b = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
         let beads = vec![
@@ -932,6 +934,7 @@ mod tests {
     fn rejects_invalid_pair_geometry_without_partial_plan() {
         let mut invalid = pair("W1", "W2");
         invalid.tangent_b = [-1.0, 0.0, 0.0];
+        invalid.bisector = MitreBisector::Sum;
         assert!(matches!(
             plan_weld_network_mitres(&request(vec![invalid])),
             Err(WeldNetworkPlanError::InvalidJunction(MitrePlanError::ParallelOrAntiparallelTangents)),
