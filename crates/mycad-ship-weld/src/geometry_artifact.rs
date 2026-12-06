@@ -1,0 +1,164 @@
+//! Persistent OCCT B-Rep artifacts for explicitly reviewed weld geometry.
+//!
+//! Weld records remain topology-handle-free. This sidecar stores the actual
+//! nominal bead and all parent-trimmed fragments, with stable weld/member
+//! identities and the model revision that the geometry was built against.
+use cadrum::Solid;
+use serde::{Deserialize, Serialize};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+pub const WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeldGeometryArtifactManifest {
+    pub schema_version: u32,
+    pub artifact_id: String,
+    pub weld_id: String,
+    pub model_revision: String,
+    pub member_a_id: String,
+    pub member_b_id: String,
+    pub confirmed_side: String,
+    pub frame_leg_a_direction: [f64; 3],
+    pub frame_leg_b_direction: [f64; 3],
+    pub weld_leg_mm: f64,
+    pub nominal_volume_mm3: f64,
+    pub retained_volume_mm3: f64,
+    pub parent_overlap_fraction: f64,
+    pub nominal_solid_count: usize,
+    pub trimmed_fragment_count: usize,
+    pub brep_file: String,
+}
+
+#[derive(Debug)]
+pub struct LoadedWeldGeometryArtifact {
+    pub manifest: WeldGeometryArtifactManifest,
+    pub nominal_bead: Solid,
+    pub trimmed_fragments: Vec<Solid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeldGeometryArtifactError {
+    EmptyIdentity,
+    InvalidMetadata,
+    InvalidGeometry,
+    UnsupportedSchemaVersion,
+    InvalidBrepFileName,
+    BRepEncoding,
+    BRepDecoding,
+    ManifestEncoding,
+    ManifestDecoding,
+    Io,
+    UnexpectedSolidCount,
+}
+
+fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), WeldGeometryArtifactError> {
+    if manifest.schema_version != WELD_GEOMETRY_ARTIFACT_SCHEMA_VERSION {
+        return Err(WeldGeometryArtifactError::UnsupportedSchemaVersion);
+    }
+    if [manifest.artifact_id.as_str(), manifest.weld_id.as_str(),
+        manifest.model_revision.as_str(), manifest.member_a_id.as_str(),
+        manifest.member_b_id.as_str(), manifest.confirmed_side.as_str()]
+        .iter().any(|value| value.trim().is_empty()) {
+        return Err(WeldGeometryArtifactError::EmptyIdentity);
+    }
+    if manifest.nominal_solid_count != 1 || manifest.trimmed_fragment_count == 0
+        || !manifest.frame_leg_a_direction.iter().all(|v| v.is_finite())
+        || !manifest.frame_leg_b_direction.iter().all(|v| v.is_finite())
+        || !manifest.weld_leg_mm.is_finite() || manifest.weld_leg_mm <= 0.0
+        || !manifest.nominal_volume_mm3.is_finite() || manifest.nominal_volume_mm3 <= 0.0
+        || !manifest.retained_volume_mm3.is_finite() || manifest.retained_volume_mm3 <= 0.0
+        || manifest.retained_volume_mm3 >= manifest.nominal_volume_mm3
+        || !manifest.parent_overlap_fraction.is_finite()
+        || !(0.0..1.0).contains(&manifest.parent_overlap_fraction) {
+        return Err(WeldGeometryArtifactError::InvalidMetadata);
+    }
+    let name = Path::new(&manifest.brep_file);
+    if name.components().count() != 1
+        || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
+        || !manifest.brep_file.ends_with(".brep") {
+        return Err(WeldGeometryArtifactError::InvalidBrepFileName);
+    }
+    Ok(())
+}
+
+/// Persist one nominal solid followed by every retained trimmed fragment.
+/// The B-Rep and manifest are written to temporary siblings and then renamed.
+pub fn save_weld_geometry_artifact(
+    directory: impl AsRef<Path>,
+    manifest: &WeldGeometryArtifactManifest,
+    nominal_bead: &Solid,
+    trimmed_fragments: &[Solid],
+) -> Result<(PathBuf, PathBuf), WeldGeometryArtifactError> {
+    validate_manifest(manifest)?;
+    if trimmed_fragments.len() != manifest.trimmed_fragment_count
+        || !nominal_bead.is_valid()
+        || (nominal_bead.volume() - manifest.nominal_volume_mm3).abs()
+            > manifest.nominal_volume_mm3.max(1.0) * 1.0e-6 {
+        return Err(WeldGeometryArtifactError::InvalidGeometry);
+    }
+    let retained_volume: f64 = trimmed_fragments.iter().map(Solid::volume).sum();
+    if trimmed_fragments.iter().any(|solid| !solid.is_valid()
+        || !solid.volume().is_finite() || solid.volume() <= 0.0)
+        || (retained_volume - manifest.retained_volume_mm3).abs()
+            > manifest.retained_volume_mm3.max(1.0) * 1.0e-5 {
+        return Err(WeldGeometryArtifactError::InvalidGeometry);
+    }
+
+    let directory = directory.as_ref();
+    std::fs::create_dir_all(directory).map_err(|_| WeldGeometryArtifactError::Io)?;
+    let brep_path = directory.join(&manifest.brep_file);
+    let manifest_path = directory.join(format!("{}.json", manifest.artifact_id));
+    let brep_temp = directory.join(format!("{}.brep.tmp", manifest.artifact_id));
+    let manifest_temp = directory.join(format!("{}.json.tmp", manifest.artifact_id));
+
+    let mut solids = Vec::with_capacity(1 + trimmed_fragments.len());
+    solids.push(nominal_bead.clone());
+    solids.extend(trimmed_fragments.iter().cloned());
+    let mut bytes = Cursor::new(Vec::new());
+    Solid::write_brep(solids.iter(), &mut bytes)
+        .map_err(|_| WeldGeometryArtifactError::BRepEncoding)?;
+    std::fs::write(&brep_temp, bytes.into_inner()).map_err(|_| WeldGeometryArtifactError::Io)?;
+    let json = serde_json::to_vec_pretty(manifest)
+        .map_err(|_| WeldGeometryArtifactError::ManifestEncoding)?;
+    std::fs::write(&manifest_temp, json).map_err(|_| WeldGeometryArtifactError::Io)?;
+    std::fs::rename(&brep_temp, &brep_path).map_err(|_| WeldGeometryArtifactError::Io)?;
+    if let Err(_) = std::fs::rename(&manifest_temp, &manifest_path) {
+        let _ = std::fs::remove_file(&brep_path);
+        return Err(WeldGeometryArtifactError::Io);
+    }
+    Ok((manifest_path, brep_path))
+}
+
+/// Load the B-Rep and restore the exact nominal/trimmed ordering from the manifest.
+pub fn load_weld_geometry_artifact(
+    manifest_path: impl AsRef<Path>,
+) -> Result<LoadedWeldGeometryArtifact, WeldGeometryArtifactError> {
+    let manifest_path = manifest_path.as_ref();
+    let json = std::fs::read(manifest_path).map_err(|_| WeldGeometryArtifactError::Io)?;
+    let manifest: WeldGeometryArtifactManifest = serde_json::from_slice(&json)
+        .map_err(|_| WeldGeometryArtifactError::ManifestDecoding)?;
+    validate_manifest(&manifest)?;
+    let brep_path = manifest_path.parent().unwrap_or_else(|| Path::new("."))
+        .join(&manifest.brep_file);
+    let bytes = std::fs::read(brep_path).map_err(|_| WeldGeometryArtifactError::Io)?;
+    let mut cursor = Cursor::new(bytes);
+    let mut solids = Solid::read_brep(&mut cursor)
+        .map_err(|_| WeldGeometryArtifactError::BRepDecoding)?;
+    if solids.len() != 1 + manifest.trimmed_fragment_count {
+        return Err(WeldGeometryArtifactError::UnexpectedSolidCount);
+    }
+    let nominal_bead = solids.remove(0);
+    let trimmed_fragments = solids;
+    if !nominal_bead.is_valid() || trimmed_fragments.iter().any(|solid| !solid.is_valid()) {
+        return Err(WeldGeometryArtifactError::InvalidGeometry);
+    }
+    let retained_volume: f64 = trimmed_fragments.iter().map(Solid::volume).sum();
+    if (nominal_bead.volume() - manifest.nominal_volume_mm3).abs()
+            > manifest.nominal_volume_mm3.max(1.0) * 1.0e-6
+        || (retained_volume - manifest.retained_volume_mm3).abs()
+            > manifest.retained_volume_mm3.max(1.0) * 1.0e-5 {
+        return Err(WeldGeometryArtifactError::InvalidGeometry);
+    }
+    Ok(LoadedWeldGeometryArtifact { manifest, nominal_bead, trimmed_fragments })
+}
