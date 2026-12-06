@@ -1054,12 +1054,30 @@ impl MyCadApp {
                 }
                 self.weld_path_evidence = geometric_paths;
                 self.weld_edge_edge_evidence = edge_edge_paths;
-                self.weld_project = mycad_ship_weld::WeldProject {
+                let previous_terminal_records = std::mem::take(&mut self.weld_project.welds)
+                    .into_iter()
+                    .filter(|record| matches!(
+                        record.review_status,
+                        mycad_ship_weld::ReviewStatus::Accepted | mycad_ship_weld::ReviewStatus::Rejected
+                    ))
+                    .collect::<Vec<_>>();
+                let mut next_project = mycad_ship_weld::WeldProject {
                     schema_version: mycad_ship_weld::SCHEMA_VERSION,
                     units: "mm".into(),
                     members,
-                    welds: weld_records,
+                    welds: Vec::new(),
                 };
+                if let Err(error) = mycad_ship_weld::append_review_records(
+                    &mut next_project, previous_terminal_records,
+                ) {
+                    self.log(format!("保留既有审核记录失败：{error:?}"));
+                }
+                if let Err(error) = mycad_ship_weld::append_review_records(
+                    &mut next_project, weld_records,
+                ) {
+                    self.log(format!("新增识别记录写入失败：{error:?}"));
+                }
+                self.weld_project = next_project;
                 let message = format!(
                     "焊缝识别完成：{} 个构件，{} 组空间候选，{} 条 OCCT 路径，生成 {} 条待审核工程记录",
                     self.weld_project.members.len(), count, self.weld_path_evidence.len(), self.weld_project.welds.len()
@@ -1090,7 +1108,7 @@ impl MyCadApp {
         if !self.weld_path_evidence.is_empty() {
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 for (index, path) in self.weld_path_evidence.iter().enumerate() {
-                    ui.collapsing(format!("路径 {} · {:.1} mm · {:.1}°", index + 1, path.path_length_mm, path.dihedral_angle_deg), |ui| {
+                    ui.collapsing(format!("边-面路径 {} · {:.1} mm · {:.1}°", index + 1, path.path_length_mm, path.dihedral_angle_deg), |ui| {
                         ui.label(format!("来源构件：{}", if path.source_is_solid_a { "候选 A" } else { "候选 B" }));
                         ui.label(format!("匹配采样：{} · 平均间距：{:.3} mm", path.matched_samples, path.mean_separation_mm));
                         ui.label(format!("路径点数：{}", path.path_points_mm.len()));
@@ -1098,6 +1116,17 @@ impl MyCadApp {
                     });
                 }
             });
+        }
+        if !self.weld_edge_edge_evidence.is_empty() {
+            egui::CollapsingHeader::new(format!("边-边对接路径（{} 条）", self.weld_edge_edge_evidence.len()))
+                .default_open(false).show(ui, |ui| {
+                    for (index, path) in self.weld_edge_edge_evidence.iter().enumerate() {
+                        ui.label(format!(
+                            "路径 {} · {:.1} mm · 间隙 {:.3} mm · 平行偏差 {:.2}°",
+                            index + 1, path.path_length_mm, path.edge_gap_mm, path.parallel_angle_deg
+                        ));
+                    }
+                });
         }
         ui.horizontal(|ui| {
             ui.label(format!("工程记录：{} 条", self.weld_project.welds.len()));
