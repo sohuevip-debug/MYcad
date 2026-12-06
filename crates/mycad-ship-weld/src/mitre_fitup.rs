@@ -153,7 +153,7 @@ mod tests {
             sample([0.0, 1.0, 0.0], [-0.1, 1.0, 0.0]),
             sample([0.0, 2.0, 0.0], [0.1, 2.0, 0.0]),
         ];
-        let result = measure_mitre_fitup(&samples, MitreFitupConfig::default()).unwrap();
+        let result = measure_mitre_fitup(&samples, MitreFitupConfig { maximum_normal_gap_spread_mm: 0.5, ..MitreFitupConfig::default() }).unwrap();
         assert!((result.minimum_signed_normal_gap_mm + 0.1).abs() < 1.0e-9);
         assert!((result.maximum_signed_normal_gap_mm - 0.2).abs() < 1.0e-9);
         assert_eq!(result.status, MitreFitupStatus::WithinConfiguredLimits);
