@@ -94,7 +94,7 @@ pub fn transported_fillet_frame_hypotheses(
     let tangent = tangents[0];
     let normal_a = normalize(face_normal_a).ok_or(TransportFrameError::InvalidNormal)?;
     let normal_b = normalize(face_normal_b).ok_or(TransportFrameError::InvalidNormal)?;
-    let transverse_limit = 5.0_f64.to_radians().sin();
+    let transverse_limit = angular_tolerance_deg.to_radians().sin();
     if dot(normal_a, tangent).abs() > transverse_limit
         || dot(normal_b, tangent).abs() > transverse_limit
     {
@@ -361,6 +361,18 @@ mod tests {
             16,
         );
         assert_eq!(result.err(),Some(TransportFrameError::ClosedPathRequiresHolonomyPolicy));
+    }
+
+    #[test]
+    fn applies_the_callers_angular_tolerance_to_face_normal_alignment() {
+        let path = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
+        let normal_a = [0.0, 0.05_f64.sin(), 0.05_f64.cos()];
+        let normal_b = [0.0, 0.0, 1.0];
+        assert_eq!(
+            transported_fillet_frame_hypotheses(&path, normal_a, normal_b, 2.0).err(),
+            Some(TransportFrameError::InvalidNormal),
+        );
+        assert!(transported_fillet_frame_hypotheses(&path, normal_a, normal_b, 5.0).is_ok());
     }
 
     #[test]
