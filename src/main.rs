@@ -1019,6 +1019,9 @@ impl MyCadApp {
         // so the weld engine sees components, not arbitrary tessellation chunks.
         let mut grouped: BTreeMap<String, MemberRef> = BTreeMap::new();
         for (index, model) in self.models.iter().enumerate() {
+            if model.hierarchy_keys.first().is_some_and(|key| key == "mycad-weld-artifact") {
+                continue;
+            }
             let document = source_document_for_model(model, self.current_file.as_ref());
             let node_key = if model.hierarchy_keys.is_empty() {
                 format!("{document}/unkeyed-primitive:{index}:{}", model.name)
@@ -1176,6 +1179,8 @@ impl MyCadApp {
                 }
                 self.weld_project = next_project;
                 self.current_model_revision = None;
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
                 let message = format!(
                     "焊缝识别完成：{} 个构件，{} 组空间候选，{} 条边-面路径、{} 条边-边路径，生成 {} 条待审核工程记录",
                     self.weld_project.members.len(), count, self.weld_path_evidence.len(), self.weld_edge_edge_evidence.len(), self.weld_project.welds.len()
@@ -1890,6 +1895,8 @@ impl MyCadApp {
                 let member_count = project.members.len();
                 self.weld_project = project;
                 self.current_model_revision = None;
+                self.weld_frame_evidence.clear();
+                self.weld_frame_selections.clear();
                 self.weld_candidates.clear();
                 self.weld_path_evidence.clear();
                 self.status = format!("焊缝工程已载入：{member_count} 个构件，{weld_count} 条焊缝");
@@ -1948,6 +1955,8 @@ impl MyCadApp {
         };
 
         self.current_model_revision = None;
+        self.weld_frame_evidence.clear();
+        self.weld_frame_selections.clear();
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
             self.open_interchange(path);
@@ -2088,6 +2097,8 @@ impl MyCadApp {
 
     fn open_interchange(&mut self, path: PathBuf) {
         self.current_model_revision = None;
+        self.weld_frame_evidence.clear();
+        self.weld_frame_selections.clear();
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
