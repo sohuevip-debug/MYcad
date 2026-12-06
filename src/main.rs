@@ -1105,7 +1105,8 @@ impl MyCadApp {
                 let current_member_ids = next_project.members.iter().map(|member| member.id.0.clone())
                     .collect::<std::collections::BTreeSet<_>>();
                 let previous_terminal_records = previous_terminal_records.into_iter().filter(|record| {
-                    current_member_ids.contains(&record.member_a.0)
+                    record.validate().is_ok()
+                        && current_member_ids.contains(&record.member_a.0)
                         && record.member_b.as_ref().is_none_or(|member_b| current_member_ids.contains(&member_b.0))
                 }).collect::<Vec<_>>();
                 if let Err(error) = mycad_ship_weld::append_review_records(
