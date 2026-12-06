@@ -764,3 +764,47 @@ mod archive_query_tests {
         assert_eq!(freshness, WeldProductionReportFreshness::StaleRequiresReview);
     }
 }
+
+
+/// Build and append a report from real typed geometry audits, refusing to
+/// archive evidence if it was measured against a different model revision.
+/// The archive is changed only after report construction and validation pass.
+pub fn append_weld_production_report_from_geometry_audits(
+    archive: &mut WeldProductionReportArchive,
+    project_id: impl Into<String>,
+    source_document: impl Into<String>,
+    report_id: impl Into<String>,
+    weld_id: &crate::WeldId,
+    measured_model_revision: &str,
+    current_model_revision: &str,
+    root: &crate::root_continuity::RootContinuityMeasurement,
+    root_evidence_ref: impl Into<String>,
+    parent: &crate::occt_weld::WeldParentInterferenceAudit,
+    parent_evidence_ref: impl Into<String>,
+    fitup: &crate::mitre_fitup::MitreFitupMeasurement,
+    fitup_evidence_ref: impl Into<String>,
+    network: &crate::weld_network::WeldNetworkMitreAudit,
+    network_evidence_ref: impl Into<String>,
+) -> Result<(), AppendGeometryReportError> {
+    if measured_model_revision.trim().is_empty()
+        || current_model_revision.trim().is_empty()
+        || measured_model_revision != current_model_revision
+    {
+        return Err(AppendGeometryReportError::StaleGeometryEvidence);
+    }
+    let report = build_weld_production_report_for_weld(
+        report_id, weld_id, measured_model_revision,
+        root, root_evidence_ref, parent, parent_evidence_ref,
+        fitup, fitup_evidence_ref, network, network_evidence_ref,
+    ).map_err(AppendGeometryReportError::Report)?;
+    append_weld_production_report(archive, project_id, source_document, report)
+        .map_err(AppendGeometryReportError::Archive)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppendGeometryReportError {
+    StaleGeometryEvidence,
+    Report(WeldProductionReportError),
+    Archive(WeldProductionArchiveError),
+}
+
