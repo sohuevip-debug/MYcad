@@ -93,7 +93,9 @@ fn collect_direction(
             // A one-point approximation is unusable as a path too; preserve
             // the exact B-Rep endpoints just as the edge-edge detector does.
             if samples.len() < 2 { samples = vec![edge.start_point(), edge.end_point()]; }
-            samples.retain(|point| point.is_finite());
+            if samples.iter().any(|point| !point.is_finite()) {
+                continue;
+            }
             // Never uniformly downsample a B-Rep approximation: doing so can
             // jump over a short valid contact interval or a narrow gap. Process
             // the complete approximation in bounded overlapping chunks instead.
@@ -103,7 +105,7 @@ fn collect_direction(
                 let mut runs: Vec<Vec<(DVec3, f64, f64)>> = Vec::new();
                 let mut chunk_start = 0usize;
                 while chunk_start + 1 < samples.len() {
-                    let chunk_end = (chunk_start + config.max_samples_per_edge).min(samples.len());
+                    let chunk_end = chunk_start.saturating_add(config.max_samples_per_edge).min(samples.len());
                     let chunk = &samples[chunk_start..chunk_end];
                     let mut run: Vec<(DVec3, f64, f64)> = Vec::new();
                     for point in chunk {
