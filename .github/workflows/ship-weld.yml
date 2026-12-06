@@ -2,6 +2,9 @@ name: Ship weld module checks
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/ship-weld-production
 
 permissions:
   contents: write
