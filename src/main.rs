@@ -1944,14 +1944,14 @@ impl MyCadApp {
         // Production weld identity must include the exact in-memory OCCT
         // geometry, not only the source file. Refuse a revision if any displayed
         // component lacks its exact B-Rep; a mesh-only import is not sufficient.
-        let source_models = self.models.iter()
-            .filter(|model| !model.hierarchy_keys.first()
+        let source_models = self.models.iter().enumerate()
+            .filter(|(_, model)| !model.hierarchy_keys.first()
                 .is_some_and(|key| key == "mycad-weld-artifact"))
             .collect::<Vec<_>>();
         if source_models.is_empty() {
             return Err("当前没有源模型实体；不能仅用已恢复的焊缝实体建立模型指纹".into());
         }
-        let solids = source_models.iter().map(|model| {
+        let solids = source_models.iter().map(|(_, model)| {
             model.solid.as_ref().ok_or_else(|| format!("构件 {} 缺少精确 B-Rep", model.name))
         }).collect::<Result<Vec<_>, _>>()?;
         let mut brep_bytes = Vec::new();
@@ -1966,6 +1966,26 @@ impl MyCadApp {
         let mut geometry_configuration =
             b"mycad-import-geometry-config-v2;units=mm;brep=exact-in-memory;recognition=ship-weld-v2;cadrum-rev=d016cd6a0dfc99291c5f7bc795d01b93a03933ec;occt-adapter=loft-v1".to_vec();
         geometry_configuration.extend_from_slice(&(source_models.len() as u64).to_be_bytes());
+        // Bind B-Rep order to the exact component identity/path used by the
+        // weld member resolver. Geometry alone cannot detect a hierarchy remap.
+        let mut append_identity = |bytes: &[u8]| {
+            geometry_configuration.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+            geometry_configuration.extend_from_slice(bytes);
+        };
+        for (index, model) in &source_models {
+            append_identity(&(*index as u64).to_be_bytes());
+            append_identity(source_document_for_model(model, self.current_file.as_ref()).as_bytes());
+            append_identity(model.name.as_bytes());
+            append_identity(&(model.hierarchy.len() as u64).to_be_bytes());
+            for name in &model.hierarchy {
+                append_identity(name.as_bytes());
+            }
+            append_identity(&(model.hierarchy_keys.len() as u64).to_be_bytes());
+            for key in &model.hierarchy_keys {
+                append_identity(key.as_bytes());
+            }
+        }
+        drop(append_identity);
         geometry_configuration.extend_from_slice(&brep_bytes);
         mycad_ship_weld::compute_model_revision_from_file(
             &self.weld_project, source_path, &geometry_configuration,
