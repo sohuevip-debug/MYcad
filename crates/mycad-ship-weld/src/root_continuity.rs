@@ -59,6 +59,29 @@ pub fn measure_root_continuity(
     if !total_path_length_mm.is_finite() || total_path_length_mm <= 0.0 {
         return Err(RootContinuityError::InvalidPathLength);
     }
+    if samples.is_empty() {
+        return Err(RootContinuityError::TooFewSamples);
+    }
+    // Validate the chainage domain before enforcing the sampling-density
+    // requirement. Even a sparse sample set must not silently extend beyond
+    // the physical weld path.
+    for (index, sample) in samples.iter().enumerate() {
+        if !sample.chainage_mm.is_finite() {
+            return Err(RootContinuityError::NonFiniteChainage);
+        }
+        if index > 0 && sample.chainage_mm <= samples[index - 1].chainage_mm {
+            return Err(RootContinuityError::NonMonotonicChainage);
+        }
+    }
+    let first_chainage = samples[0].chainage_mm;
+    let last_chainage = samples[samples.len() - 1].chainage_mm;
+    if first_chainage < -1.0e-9
+        || last_chainage > total_path_length_mm + 1.0e-9
+        || last_chainage - first_chainage <= 0.0
+        || last_chainage - first_chainage > total_path_length_mm * (1.0 + 1.0e-6)
+    {
+        return Err(RootContinuityError::InvalidPathLength);
+    }
     if samples.len() < config.minimum_samples.max(2) {
         return Err(RootContinuityError::TooFewSamples);
     }
@@ -97,16 +120,8 @@ pub fn measure_root_continuity(
         };
         deviations.push(deviation);
     }
-    let first = samples.first().ok_or(RootContinuityError::TooFewSamples)?.chainage_mm;
-    let last = samples.last().ok_or(RootContinuityError::TooFewSamples)?.chainage_mm;
-    let sampled_length = last - first;
-    if first < -1.0e-9
-        || last > total_path_length_mm + 1.0e-9
-        || sampled_length <= 0.0
-        || sampled_length > total_path_length_mm * (1.0 + 1.0e-6)
-    {
-        return Err(RootContinuityError::InvalidPathLength);
-    }
+    let first = first_chainage;
+    let last = last_chainage;
     let mut total_uncovered_length_mm = 0.0;
     let mut maximum_uncovered_run_mm: f64 = 0.0;
     let mut current_run = 0.0;
