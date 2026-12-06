@@ -76,8 +76,12 @@ jobs:
           $tag = "mycad-occt-8.0.1-rev5-windows-msvc-md"
           $asset = "mycad-occt-install.zip"
           New-Item -ItemType Directory -Force -Path $env:OCCT_ROOT | Out-Null
-          gh release view $tag --repo ${{ github.repository }} *> $null
-          if ($LASTEXITCODE -eq 0) {
+          $previousPreference = $PSNativeCommandUseErrorActionPreference
+          $PSNativeCommandUseErrorActionPreference = $false
+          & gh release view $tag --repo ${{ github.repository }} *> $null
+          $releaseViewExitCode = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $previousPreference
+          if ($releaseViewExitCode -eq 0) {
             $cacheDir = Join-Path $env:RUNNER_TEMP "occt-cache-download"
             New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
             gh release download $tag --repo ${{ github.repository }} --pattern $asset --dir $cacheDir
@@ -126,8 +130,12 @@ jobs:
             Write-Host "OCCT install is incomplete; skipping cache publication."
             exit 0
           }
-          gh release view $tag --repo ${{ github.repository }} *> $null
-          if ($LASTEXITCODE -eq 0) {
+          $previousPreference = $PSNativeCommandUseErrorActionPreference
+          $PSNativeCommandUseErrorActionPreference = $false
+          & gh release view $tag --repo ${{ github.repository }} *> $null
+          $releaseViewExitCode = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $previousPreference
+          if ($releaseViewExitCode -eq 0) {
             Write-Host "Persistent OCCT cache already exists; leaving it unchanged."
             exit 0
           }
