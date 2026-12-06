@@ -65,6 +65,9 @@ pub fn find_edge_face_paths(solid_a: &Solid, solid_b: &Solid, config: EdgeFaceCo
     let mut seen = std::collections::BTreeSet::new();
     report.paths.retain(|path| seen.insert(path_signature(path)));
     merge_adjacent_seam_paths(&mut report.paths, config.tolerance_mm);
+    // Apply the minimum length after consolidation: a single physical seam may
+    // be split into several short OCCT edges in the imported B-Rep topology.
+    report.paths.retain(|path| path.path_length_mm >= config.min_path_length_mm);
     report.paths.sort_by(|a, b| a.source_is_solid_a.cmp(&b.source_is_solid_a)
         .then_with(|| a.source_edge_topology_id.cmp(&b.source_edge_topology_id))
         .then_with(|| a.target_face_topology_id.cmp(&b.target_face_topology_id))
@@ -111,7 +114,6 @@ fn collect_direction(
                     if run.len() < 2 { continue; }
                     let points: Vec<DVec3> = run.iter().map(|s| s.0).collect();
                     let length = polyline_length(&points);
-                    if length < config.min_path_length_mm { continue; }
                     report.paths.push(EdgeFacePathEvidence {
                         source_face_topology_id: source_face.id(),
                         target_face_topology_id: target_face.id(),
