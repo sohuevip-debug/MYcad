@@ -132,11 +132,11 @@ pub fn measure_root_continuity(
     let mean_deviation_mm = if covered_sample_count == 0 { 0.0 }
         else { deviation_sum / covered_sample_count as f64 };
     let mut reasons = Vec::new();
-    if covered_sample_count != samples.len() { reasons.push("missing_bead_correspondence"); }
-    if maximum_deviation_mm > config.maximum_root_deviation_mm { reasons.push("root_deviation_exceeds_limit"); }
-    if total_uncovered_length_mm > config.maximum_uncovered_length_mm { reasons.push("uncovered_length_exceeds_limit"); }
-    if uncovered_fraction > config.maximum_uncovered_fraction { reasons.push("uncovered_fraction_exceeds_limit"); }
-    if leading > 0.0 || trailing > 0.0 { reasons.push("path_end_not_sampled"); }
+    if covered_sample_count != samples.len() { reasons.push("missing_bead_correspondence".to_owned()); }
+    if maximum_deviation_mm > config.maximum_root_deviation_mm { reasons.push("root_deviation_exceeds_limit".to_owned()); }
+    if total_uncovered_length_mm > config.maximum_uncovered_length_mm { reasons.push("uncovered_length_exceeds_limit".to_owned()); }
+    if uncovered_fraction > config.maximum_uncovered_fraction { reasons.push("uncovered_fraction_exceeds_limit".to_owned()); }
+    if leading > 0.0 || trailing > 0.0 { reasons.push("path_end_not_sampled".to_owned()); }
     Ok(RootContinuityMeasurement {
         sample_count: samples.len(), covered_sample_count,
         uncovered_sample_count: samples.len() - covered_sample_count,
