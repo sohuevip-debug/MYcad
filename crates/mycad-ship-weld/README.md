@@ -229,3 +229,12 @@ Before displaying or using a historical report, call `weld_production_report_fre
 The configuration bytes must encode every setting that can change imported geometry or weld audit results, including unit normalization, importer/converter version, geometry healing policy, and relevant recognition/build tolerances. The host must also ensure the weld project reflects the same source model. The function does not hash transient OCCT topology IDs, display names as identity, file timestamps, or tessellation output. It computes a reproducible content identity; it does not prove model authenticity.
 
 The archive now exposes `weld_production_report_history`, `latest_weld_production_report`, and `latest_weld_production_report_freshness`. Queries are scoped by project ID, source document, and WeldId. “Latest” means most recently appended archive entry; it does not infer chronology from opaque report IDs or revision strings. A stale latest snapshot remains stale even if an older snapshot happens to match the current revision.
+
+
+### MYcad desktop review-panel integration
+
+The desktop weld panel now owns an in-memory production-report archive, can load/save its validated JSON sidecar, and displays the latest archived report's freshness per WeldId. The user can refresh the current revision fingerprint from the loaded source file plus the editable weld project. Loading another model, loading another weld project, running recognition, or editing weld-review fields invalidates the cached revision so the UI reports freshness as unknown until refreshed.
+
+The current desktop integration is intentionally conservative: it does not fabricate audit sections or create a “passed” production report. A report can only be appended once the host has real root-continuity, parent-interference, mitre-fitup and network-mitre audit results. The UI currently provides archive persistence and history/freshness display; automatic report generation and live execution of those four audits remain follow-up integration work.
+
+For archive lookup, the desktop currently scopes entries by archive ID and the full loaded source path. Projects that need portable cross-machine identity should replace this host-level scope with a persisted project UUID and a stable source-document identity.
