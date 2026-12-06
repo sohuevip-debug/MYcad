@@ -30,6 +30,8 @@ pub struct WeldGeometryArtifactManifest {
     pub nominal_solid_count: usize,
     pub trimmed_fragment_count: usize,
     pub brep_file: String,
+    /// SHA-256 of the exact serialized B-Rep byte stream.
+    pub brep_sha256: String,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,7 @@ pub enum WeldGeometryArtifactError {
     ManifestDecoding,
     Io,
     UnexpectedSolidCount,
+    BRepChecksumMismatch,
 }
 
 
@@ -105,7 +108,10 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
     if manifest.artifact_id.len() > 96 || !manifest.artifact_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || manifest.weld_id.len() > 128 || !manifest.weld_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
     }
-    if manifest.brep_sha256.len() != 64\n        || !manifest.brep_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {\n        return Err(WeldGeometryArtifactError::InvalidMetadata);\n    }\n    let name = Path::new(&manifest.brep_file);
+    if manifest.brep_sha256.len() != 64
+        || !manifest.brep_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(WeldGeometryArtifactError::InvalidMetadata);
+    }\n    let name = Path::new(&manifest.brep_file);
     if name.components().count() != 1
         || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
         || !manifest.brep_file.ends_with(".brep") {
@@ -153,7 +159,12 @@ pub fn manifest_from_reviewed_straight_fillet(
         nominal_solid_count: 1,
         trimmed_fragment_count: geometry.trimmed_fragments.len(),
         brep_file: format!("{}.brep", record.id.0),
+        brep_sha256: String::new(),
     };
+    let mut manifest = manifest;
+    manifest.brep_sha256 = serialize_weld_solids(&geometry.nominal_bead, &geometry.trimmed_fragments)
+        .map(|bytes| sha256_hex(&bytes))
+        .ok_or(WeldGeometryArtifactError::BRepEncoding)?;
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
@@ -281,6 +292,9 @@ pub fn load_weld_geometry_artifact(
     let brep_path = manifest_path.parent().unwrap_or_else(|| Path::new("."))
         .join(&manifest.brep_file);
     let bytes = std::fs::read(brep_path).map_err(|_| WeldGeometryArtifactError::Io)?;
+    if sha256_hex(&bytes) != manifest.brep_sha256 {
+        return Err(WeldGeometryArtifactError::BRepChecksumMismatch);
+    }
     let mut cursor = Cursor::new(bytes);
     let mut solids = Solid::read_brep(&mut cursor)
         .map_err(|_| WeldGeometryArtifactError::BRepDecoding)?;
@@ -354,7 +368,8 @@ mod tests {
             parent_overlap_fraction: 0.25,
             nominal_solid_count: 1,
             trimmed_fragment_count: 1,
-            brep_file: "artifact-001.brep".into(),\n            brep_sha256: "0".repeat(64),
+            brep_file: "artifact-001.brep".into(),
+            brep_sha256: "0".repeat(64),
         }
     }
 
