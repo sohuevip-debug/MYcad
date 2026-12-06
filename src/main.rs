@@ -13,7 +13,7 @@ use mycad_import_types::ImportedModel;
 use mycad_ship_weld::{detect_candidates, DetectionOptions, JointCandidate, MemberId, MemberKind, MemberRef};
 
 
-fn source_document_for_model(model: &ImportedModel, current_file: Option<&PathBuf>) -> String {
+fn source_document_for_model(model: &ModelItem, current_file: Option<&PathBuf>) -> String {
     model.hierarchy.first().filter(|name| !name.trim().is_empty()).cloned()
         .or_else(|| current_file.and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned()))
@@ -1553,11 +1553,6 @@ impl MyCadApp {
                 match message {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
-                        let document_name = self.loading_path.as_ref()
-                            .and_then(|path| path.file_name())
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("STEP 文档")
-                            .to_string();
                         self.weld_candidates.clear();
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
