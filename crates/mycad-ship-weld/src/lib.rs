@@ -24,6 +24,8 @@ pub mod intermittent;
 pub use intermittent::{build_reviewed_curved_intermittent_fillet, build_reviewed_straight_intermittent_fillet, plan_intermittent_weld, plan_reviewed_intermittent_fillet, IntermittentCurvedWeldGeometrySegment, IntermittentEndPolicy, IntermittentPlanError, IntermittentWeldGeometrySegment, IntermittentWeldPlan, IntermittentWeldSegment};
 pub mod iso2553;
 pub mod root_gap;
+pub mod root_continuity;
+pub use root_continuity::{measure_root_continuity, RootContinuityConfig, RootContinuityError, RootContinuityMeasurement, RootContinuitySample, RootContinuityStatus};
 pub use root_gap::{measure_root_gap, plan_root_gap_compensation, RootGapCompensationMode, RootGapCompensationPlan, RootGapCompensationRequest, RootGapError, RootGapMeasurement, RootGapMeasurementConfig, RootGapSample};
 pub mod mitre_fitup;
 pub use mitre_fitup::{create_mitre_junction_review_record, find_faces_matching_mitre_signature, find_mitre_face_candidates, load_mitre_junction_reviews_json, measure_mitre_end_faces, measure_mitre_face_pair_by_id, measure_mitre_fitup, mitre_face_signature, resolve_mitre_junction_review_faces, save_mitre_junction_reviews_json, validate_mitre_junction_review_records, MitreFaceCandidate, MitreFaceCandidateConfig, MitreFaceResolution, MitreFaceResolutionStatus, MitreFaceSignature, MitreFaceSignatureMatch, MitreFaceSignatureMatchConfig, MitreFitupConfig, MitreFitupError, MitreFitupMeasurement, MitreFitupSample, MitreFitupStatus, MitreJunctionReviewRecord, MitreReviewStoreError};
