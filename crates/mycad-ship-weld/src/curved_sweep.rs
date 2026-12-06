@@ -46,6 +46,7 @@ pub enum CurvedSweepPlanError {
     SectionTurnTooSharp,
     BendRadiusTooSmall,
     InconsistentProfileWinding,
+    SectionFrameDiscontinuity,
     NonAdjacentPathInterference,
     UnsupportedClosedPath,
 }
@@ -184,8 +185,25 @@ pub fn plan_curved_fillet_sweep(
         let section_normal = normalize(cross(frame.leg_a_direction, frame.leg_b_direction))
             .ok_or(CurvedSweepPlanError::DegenerateSectionFrame)?;
         if let Some(previous_normal) = previous_section_normal {
-            if dot(previous_normal, section_normal) < 0.5 {
+            if dot(previous_normal, section_normal) <= 0.0 {
                 return Err(CurvedSweepPlanError::InconsistentProfileWinding);
+            }
+        }
+        if index > 0 {
+            let previous = &frames[index - 1];
+            let minimum_correspondence_dot =
+                config.max_section_turn_deg.to_radians().cos() - 1.0e-5;
+            // The parallel-transport frame must preserve the semantic order
+            // Root -> A-leg -> B-leg at every station. A normal-only test is
+            // insufficient: a half-turn about the tangent can keep the normal
+            // unchanged while swapping/mirroring the loft correspondence.
+            if dot(previous.leg_a_direction, frame.leg_a_direction) < minimum_correspondence_dot
+                || dot(previous.leg_b_direction, frame.leg_b_direction) < minimum_correspondence_dot
+                || dot(normalize(cross(frames[index - 1].leg_a_direction, frames[index - 1].leg_b_direction))
+                    .ok_or(CurvedSweepPlanError::DegenerateSectionFrame)?, section_normal)
+                    < minimum_correspondence_dot
+            {
+                return Err(CurvedSweepPlanError::SectionFrameDiscontinuity);
             }
         }
         previous_section_normal = Some(section_normal);
