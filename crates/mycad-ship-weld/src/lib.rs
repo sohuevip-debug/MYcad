@@ -26,7 +26,7 @@ pub mod iso2553;
 pub mod root_gap;
 pub use root_gap::{measure_root_gap, plan_root_gap_compensation, RootGapCompensationMode, RootGapCompensationPlan, RootGapCompensationRequest, RootGapError, RootGapMeasurement, RootGapMeasurementConfig, RootGapSample};
 pub mod weld_network;
-pub use weld_network::{execute_weld_network_mitres, execute_weld_network_mitres_local, execute_weld_network_mitres_oriented_local, plan_weld_network_mitres, PlannedWeldMitre, WeldNetworkMitreExecution, WeldNetworkMitreJunctionResult, WeldNetworkMitreWeldResult, WeldNetworkMitrePlan, WeldNetworkMitreRequest, WeldNetworkExecutionError, WeldNetworkPlanError};
+pub use weld_network::{audit_weld_network_mitre_execution, execute_weld_network_mitres, execute_weld_network_mitres_local, execute_weld_network_mitres_oriented_local, plan_weld_network_mitres, PlannedWeldMitre, WeldNetworkMitreAudit, WeldNetworkMitreAuditConfig, WeldNetworkMitreAuditStatus, WeldNetworkMitreJunctionAudit, WeldNetworkMitreSideAudit, WeldNetworkMitreExecution, WeldNetworkMitreJunctionResult, WeldNetworkMitreWeldResult, WeldNetworkMitrePlan, WeldNetworkMitreRequest, WeldNetworkExecutionError, WeldNetworkPlanError};
 pub mod mitre;
 pub use mitre::{plan_weld_mitre, MitreBisector, MitrePlanError, MitrePointSide, PlaneOrientation, RetainedHalfSpace, WeldMitrePlane, WeldMitreRequest};
 pub mod occt_weld;
