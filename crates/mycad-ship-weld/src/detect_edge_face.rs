@@ -141,8 +141,13 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
             for j in (i + 1)..paths.len() {
                 let a_meta = &paths[i];
                 let b_meta = &paths[j];
+                // A target planar face may be split into several coplanar
+                // B-Rep patches by seams, trims or import healing. Do not make
+                // target topology identity a continuity requirement: geometric
+                // endpoint, direction, dihedral and separation checks below are
+                // the continuity gate. Keep source direction fixed so paths
+                // discovered from opposite members are never stitched together.
                 if a_meta.source_is_solid_a != b_meta.source_is_solid_a
-                    || a_meta.target_face_topology_id != b_meta.target_face_topology_id
                     || (a_meta.dihedral_angle_deg - b_meta.dihedral_angle_deg).abs() > 3.0
                     || (a_meta.mean_separation_mm - b_meta.mean_separation_mm).abs() > tolerance_mm * 0.5
                     || a_meta.path_points_mm.len() < 2 || b_meta.path_points_mm.len() < 2
