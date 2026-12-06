@@ -1001,23 +1001,31 @@ impl MyCadApp {
             });
         }
 
+        // Index source B-Reps once by stable member identity. This avoids
+        // rescanning and re-hashing every imported primitive for every candidate pair.
+        let mut model_indices_by_member: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, model) in self.models.iter().enumerate() {
+            let document = source_document_for_model(model, self.current_file.as_ref());
+            let key = if model.hierarchy_keys.is_empty() {
+                format!("{document}/unkeyed-primitive:{index}:{}", model.name)
+            } else {
+                format!("{document}/{}", model.hierarchy_keys.join("/"))
+            };
+            let mut hash = 0xcbf29ce484222325_u64;
+            for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
+            model_indices_by_member.entry(format!("member-{hash:016x}")).or_default().push(index);
+        }
+
         let mut members: Vec<MemberRef> = grouped.into_values().collect();
         // Infer thickness only from a complete single-solid member B-Rep. Fragmented
         // members are left unresolved rather than combining unrelated face pairs.
         let mut thickness_notes = Vec::new();
         for member in &mut members {
             if !matches!(&member.kind, MemberKind::Plate) { continue; }
-            let matching_solids = self.models.iter().enumerate().filter_map(|(index, model)| {
-                let document = source_document_for_model(model, self.current_file.as_ref());
-                let key = if model.hierarchy_keys.is_empty() {
-                    format!("{document}/unkeyed-primitive:{index}:{}", model.name)
-                } else {
-                    format!("{document}/{}", model.hierarchy_keys.join("/"))
-                };
-                let mut hash = 0xcbf29ce484222325_u64;
-                for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
-                (format!("member-{hash:016x}") == member.id.0).then_some(model)
-            }).filter_map(|model| model.solid.as_ref()).collect::<Vec<_>>();
+            let matching_solids = model_indices_by_member.get(&member.id.0)
+                .into_iter().flatten()
+                .filter_map(|index| self.models[*index].solid.as_ref())
+                .collect::<Vec<_>>();
             if matching_solids.len() == 1 {
                 let (enriched, report) = mycad_ship_weld::enrich_member_from_brep_mm(
                     member, matching_solids[0], mycad_ship_weld::ThicknessConfig::default(),
@@ -1047,18 +1055,14 @@ impl MyCadApp {
                 for candidate in &self.weld_candidates {
                     let Some(member_a) = members.iter().find(|m| m.id == candidate.member_a) else { continue; };
                     let Some(member_b) = members.iter().find(|m| m.id == candidate.member_b) else { continue; };
-                    let find_solids = |id: &MemberId| self.models.iter().enumerate().filter_map(|(index, model)| {
-                        let document = source_document_for_model(model, self.current_file.as_ref());
-                        let key = if model.hierarchy_keys.is_empty() {
-                            format!("{document}/unkeyed-primitive:{index}:{}", model.name)
-                        } else { format!("{document}/{}", model.hierarchy_keys.join("/")) };
-                        let mut hash = 0xcbf29ce484222325_u64;
-                        for byte in key.bytes() { hash ^= byte as u64; hash = hash.wrapping_mul(0x100000001b3); }
-                        (format!("member-{hash:016x}") == id.0).then_some(model)
-                    }).filter_map(|model| model.solid.as_ref()).collect::<Vec<_>>();
-
-                    let solids_a = find_solids(&candidate.member_a);
-                    let solids_b = find_solids(&candidate.member_b);
+                    let solids_a = model_indices_by_member.get(&candidate.member_a.0)
+                        .into_iter().flatten()
+                        .filter_map(|index| self.models[*index].solid.as_ref())
+                        .collect::<Vec<_>>();
+                    let solids_b = model_indices_by_member.get(&candidate.member_b.0)
+                        .into_iter().flatten()
+                        .filter_map(|index| self.models[*index].solid.as_ref())
+                        .collect::<Vec<_>>();
                     for solid_a in &solids_a {
                         for solid_b in &solids_b {
                             match mycad_ship_weld::recognize_member_pair_records(
