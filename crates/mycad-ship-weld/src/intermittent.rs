@@ -319,6 +319,39 @@ mod tests {
         assert_eq!(plan_intermittent_weld(&source(),30.0,20.0,IntermittentEndPolicy::AllowShortFinalSegment),Err(IntermittentPlanError::InvalidParameters));
     }
     #[test]
+    fn curved_intermittent_builder_requires_one_plan_per_segment() {
+        let mut record = WeldRecord {
+            id: WeldId("curved-intermittent-count".into()), weld_number: "CI-1".into(),
+            member_a: MemberId("A".into()), member_b: Some(MemberId("B".into())),
+            joint_type: JointType::Fillet, path: source(),
+            size: WeldSize::FilletLeg { leg_mm: 4.0 },
+            side: WeldSide::Arrow,
+            continuity: WeldContinuity::Intermittent { segment_length_mm: 30.0, pitch_mm: 40.0 },
+            confidence: 1.0, detection_method: DetectionMethod::Manual,
+            review_status: ReviewStatus::Accepted,
+            process: None, position: None, quality_level: None, wps_id: None,
+        };
+        let parent = Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(2.0));
+        let result = build_reviewed_curved_intermittent_fillet(
+            &record, &[], &WeldSide::Arrow,
+            &MemberId("A".into()), &MemberId("B".into()),
+            &parent, &parent, IntermittentEndPolicy::AllowShortFinalSegment,
+            0.1, 1.0e-8,
+        );
+        assert!(matches!(result, Err(IntermittentPlanError::CurvedPlanCountMismatch)));
+        record.review_status = ReviewStatus::NeedsReview;
+        assert!(matches!(
+            build_reviewed_curved_intermittent_fillet(
+                &record, &[], &WeldSide::Arrow,
+                &MemberId("A".into()), &MemberId("B".into()),
+                &parent, &parent, IntermittentEndPolicy::AllowShortFinalSegment,
+                0.1, 1.0e-8,
+            ),
+            Err(IntermittentPlanError::ReviewNotAccepted)
+        ));
+    }
+
+    #[test]
     fn reviewed_adapter_requires_acceptance() {
         let mut record = WeldRecord {
             id: WeldId("intermittent-plan".into()), weld_number: "IW-1".into(),
