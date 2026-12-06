@@ -176,3 +176,10 @@ After a Boolean rebuild or file reload, `resolve_mitre_junction_review_faces` re
 
 
 The review records also have dedicated `save_mitre_junction_reviews_json` and `load_mitre_junction_reviews_json` sidecar persistence functions. The store validates non-empty unique junction keys, distinct weld IDs, finite signature coordinates, positive face areas, and unit normals before saving or returning data. Duplicate junction keys and malformed records are rejected. A JSON round-trip regression test is included in source; it has not been run under the repository's no-validation development policy.
+
+
+### Nominal weld-to-parent common-volume audit
+
+`audit_weld_bead_parent_interference` measures OCCT Boolean common volume between a nominal weld bead and each explicitly identified parent-member B-Rep. It reports per-member intersection volume and the fraction of nominal bead volume, with caller-configurable review thresholds. Duplicate/blank member keys, invalid solids, malformed thresholds, and Boolean failures are rejected rather than interpreted as zero interference.
+
+This measurement is deliberately performed on the nominal bead before parent subtraction. A conventional fillet weld may intentionally penetrate the parent members so that subsequent subtraction exposes the intended external bead surface; therefore a non-zero common volume is not automatically a defect. The result only flags values outside the supplied limits and never declares a weld acceptable. Pairwise volumes are reported independently; their sum can double-count regions where parent members overlap and is not the volume of a parent-solid union. The audit does not measure root gap, weld throat, lack of fusion, or surface contact quality.
