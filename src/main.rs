@@ -1153,6 +1153,17 @@ impl MyCadApp {
             if ui.button("打开焊缝工程").clicked() { self.open_weld_project_json(); }
             if ui.button("保存焊缝工程").clicked() { self.save_weld_project_json(); }
         });
+        ui.horizontal(|ui| {
+            if ui.button("刷新模型版本指纹").clicked() { self.refresh_weld_model_revision(); }
+            if ui.button("打开报告归档").clicked() { self.open_weld_report_archive(); }
+            if ui.button("保存报告归档").clicked() { self.save_weld_report_archive(); }
+        });
+        if let Some(revision) = &self.current_model_revision {
+            ui.label(format!("当前模型版本：{}…", &revision[..revision.len().min(52)]));
+        } else {
+            ui.colored_label(Color32::YELLOW, "模型版本指纹尚未生成；报告新鲜度未知");
+        }
+        ui.label(format!("生产报告历史：{} 条", self.weld_report_archive.entries.len()));
         if !self.weld_path_evidence.is_empty() {
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                 for (index, path) in self.weld_path_evidence.iter().enumerate() {
@@ -1207,6 +1218,34 @@ impl MyCadApp {
                         ui.label(format!("构件：{} ↔ {}", weld.member_a.0,
                             weld.member_b.as_ref().map(|m| m.0.as_str()).unwrap_or("-")));
                         ui.label(format!("路径点：{}", weld.path.points_mm.len()));
+                        let source_document = self.current_file.as_ref()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "unspecified-document".into());
+                        let report_history = mycad_ship_weld::weld_production_report_history(
+                            &self.weld_report_archive,
+                            &self.weld_report_archive.archive_id,
+                            &source_document,
+                            &weld.id.0,
+                        );
+                        if let Some(revision) = self.current_model_revision.as_deref() {
+                            if let Some((latest, freshness)) = mycad_ship_weld::latest_weld_production_report_freshness(
+                                &self.weld_report_archive,
+                                &self.weld_report_archive.archive_id,
+                                &source_document,
+                                &weld.id.0,
+                                revision,
+                            ) {
+                                let label = match freshness {
+                                    mycad_ship_weld::WeldProductionReportFreshness::Current => "报告版本：当前模型匹配",
+                                    mycad_ship_weld::WeldProductionReportFreshness::StaleRequiresReview => "报告版本：已过期，必须重新审核",
+                                };
+                                ui.label(format!("{label} · 历史 {} 条 · 最新报告 {}", report_history.len(), latest.report.report_id));
+                            } else {
+                                ui.label(format!("尚无生产报告 · 历史 {} 条", report_history.len()));
+                            }
+                        } else {
+                            ui.colored_label(Color32::YELLOW, format!("报告新鲜度未知 · 历史 {} 条", report_history.len()));
+                        }
                         let editable = matches!(&weld.review_status,
                             mycad_ship_weld::ReviewStatus::Pending | mycad_ship_weld::ReviewStatus::NeedsReview);
                         ui.add_enabled_ui(editable, |ui| {
