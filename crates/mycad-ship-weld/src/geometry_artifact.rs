@@ -112,10 +112,17 @@ fn validate_manifest(manifest: &WeldGeometryArtifactManifest) -> Result<(), Weld
         || !manifest.brep_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WeldGeometryArtifactError::InvalidMetadata);
     }
-    let name = Path::new(&manifest.brep_file);
-    if name.components().count() != 1
-        || name.file_name().and_then(|n| n.to_str()) != Some(manifest.brep_file.as_str())
-        || !manifest.brep_file.ends_with(".brep") {
+    // Validate the persisted filename independent of the host OS path
+    // separator rules. A backslash must not become a traversal separator when
+    // an artifact moves between Windows and Unix hosts.
+    let Some(file_stem) = manifest.brep_file.strip_suffix(".brep") else {
+        return Err(WeldGeometryArtifactError::InvalidBrepFileName);
+    };
+    if file_stem != manifest.artifact_id
+        || file_stem.is_empty()
+        || !file_stem.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        || Path::new(&manifest.brep_file).components().count() != 1
+    {
         return Err(WeldGeometryArtifactError::InvalidBrepFileName);
     }
     Ok(())
