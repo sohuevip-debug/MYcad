@@ -220,3 +220,12 @@ Use `build_weld_production_report_for_weld` when producing a report for an indiv
 The report sidecar now has a versioned archive envelope (`WeldProductionReportArchive`) that associates each immutable report snapshot with a project ID and source document while preserving the editable `WeldProject` schema. Append rejects duplicate report IDs and duplicate project/document/weld/model-revision snapshots; existing entries are never overwritten. JSON save/load validates every nested report and the archive schema.
 
 Before displaying or using a historical report, call `weld_production_report_freshness(report, current_model_revision)`. Only an exact non-empty revision match is `Current`; changed or unavailable revisions become `StaleRequiresReview`. The archive deliberately does not calculate the model hash: the host must supply a deterministic revision derived from the actual source model and relevant geometry/configuration inputs. A filename or modification timestamp alone is not a safe geometry revision. This is a history/freshness boundary, not a manufacturing release.
+
+
+### Deterministic model revision and report history lookup
+
+`compute_model_revision` creates a SHA-256 revision token over three length-prefixed inputs: exact source STEP/RVM file bytes, a canonical JSON serialization of the weld project (members and welds sorted by stable IDs), and caller-supplied geometry/import configuration bytes. The token includes the revision schema prefix. `compute_model_revision_from_file` is the file-backed convenience API. Empty source bytes and empty configuration identities are rejected.
+
+The configuration bytes must encode every setting that can change imported geometry or weld audit results, including unit normalization, importer/converter version, geometry healing policy, and relevant recognition/build tolerances. The host must also ensure the weld project reflects the same source model. The function does not hash transient OCCT topology IDs, display names as identity, file timestamps, or tessellation output. It computes a reproducible content identity; it does not prove model authenticity.
+
+The archive now exposes `weld_production_report_history`, `latest_weld_production_report`, and `latest_weld_production_report_freshness`. Queries are scoped by project ID, source document, and WeldId. “Latest” means most recently appended archive entry; it does not infer chronology from opaque report IDs or revision strings. A stale latest snapshot remains stale even if an older snapshot happens to match the current revision.
