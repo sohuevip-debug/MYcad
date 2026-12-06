@@ -104,6 +104,7 @@ pub fn build_curved_fillet_weld_solid(
         let root = points[0];
         let leg_a = points[1] - root;
         let leg_b = points[2] - root;
+        let origin = DVec3::from_array(section.origin_mm);
         let tangent = DVec3::from_array(section.tangent);
         let axis_a = DVec3::from_array(section.leg_a_direction);
         let axis_b = DVec3::from_array(section.leg_b_direction);
@@ -111,9 +112,9 @@ pub fn build_curved_fillet_weld_solid(
         let length_a = leg_a.length();
         let length_b = leg_b.length();
         let expected_area = 0.5 * leg_a.cross(leg_b).length();
-        if !tangent.is_finite() || !axis_a.is_finite() || !axis_b.is_finite() || !normal.is_finite()
+        if !origin.is_finite() || !tangent.is_finite() || !axis_a.is_finite() || !axis_b.is_finite() || !normal.is_finite()
             || !section.distance_mm.is_finite() || !section.turn_from_previous_deg.is_finite()
-            || (root - DVec3::from_array(section.origin_mm)).length() > 1.0e-5
+            || (root - origin).length() > 1.0e-5
             || (length_a - length_b).abs() > 1.0e-5_f64.max(length_a.max(length_b) * 1.0e-5)
             || length_a <= 1.0e-9 || length_b <= 1.0e-9
             || (tangent.length() - 1.0).abs() > 1.0e-4
@@ -122,6 +123,7 @@ pub fn build_curved_fillet_weld_solid(
             || (normal.length() - 1.0).abs() > 1.0e-4
             || tangent.dot(axis_a).abs() > 1.0e-4
             || tangent.dot(axis_b).abs() > 1.0e-4
+            || tangent.dot(normal).abs() > 1.0e-4
             || axis_a.dot(axis_b).abs() > 1.0e-4
             || axis_a.dot(leg_a.normalize()) < 0.999
             || axis_b.dot(leg_b.normalize()) < 0.999
