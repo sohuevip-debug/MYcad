@@ -1195,6 +1195,152 @@ impl MyCadApp {
         }
     }
 
+    fn analyze_weld_frame(&mut self, weld_id: &str) {
+        let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == weld_id).cloned() else {
+            self.status = format!("找不到焊缝记录：{weld_id}");
+            self.log(self.status.clone());
+            return;
+        };
+        if record.path.closed {
+            self.status = "当前实体构建器不支持闭合焊缝路径；未生成方向候选".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let indices_a = self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == record.member_a.0)
+            .map(|(index, _)| index).collect::<Vec<_>>();
+        let indices_b = record.member_b.as_ref().map(|member_b| self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == member_b.0)
+            .map(|(index, _)| index).collect::<Vec<_>>()).unwrap_or_default();
+        if indices_a.len() != 1 || indices_b.len() != 1 {
+            self.status = format!("母材定位不唯一：A={} 个几何实体，B={} 个几何实体；拒绝猜测合并", indices_a.len(), indices_b.len());
+            self.log(self.status.clone());
+            self.weld_frame_evidence.remove(weld_id);
+            self.weld_frame_selections.remove(weld_id);
+            return;
+        }
+        let Some(solid_a) = self.models[indices_a[0]].solid.as_ref() else {
+            self.status = "母材 A 尚无可用 B-Rep".into(); self.log(self.status.clone()); return;
+        };
+        let Some(solid_b) = self.models[indices_b[0]].solid.as_ref() else {
+            self.status = "母材 B 尚无可用 B-Rep".into(); self.log(self.status.clone()); return;
+        };
+        let report = mycad_ship_weld::detect_edge_face::find_edge_face_paths(
+            solid_a, solid_b, mycad_ship_weld::EdgeFaceConfig::default(),
+        );
+        let matches = report.paths.iter().filter(|path| weld_path_matches(
+            &record.path.points_mm, &path.path_points_mm,
+        )).collect::<Vec<_>>();
+        if matches.len() != 1 {
+            self.status = format!("无法唯一关联焊缝与 B-Rep 面证据：匹配 {} 条路径；拒绝自动选择", matches.len());
+            self.log(self.status.clone());
+            self.weld_frame_evidence.remove(weld_id);
+            self.weld_frame_selections.remove(weld_id);
+            return;
+        }
+        let path = matches[0];
+        let (normal_a, normal_b) = if path.source_is_solid_a {
+            (solid_a.iter_face().find(|face| face.id() == path.source_face_topology_id)
+                .and_then(|face| face.surface()).map(|surface| surface.axis_z),
+             solid_b.iter_face().find(|face| face.id() == path.target_face_topology_id)
+                .and_then(|face| face.surface()).map(|surface| surface.axis_z))
+        } else {
+            (solid_a.iter_face().find(|face| face.id() == path.target_face_topology_id)
+                .and_then(|face| face.surface()).map(|surface| surface.axis_z),
+             solid_b.iter_face().find(|face| face.id() == path.source_face_topology_id)
+                .and_then(|face| face.surface()).map(|surface| surface.axis_z))
+        };
+        let (Some(normal_a), Some(normal_b)) = (normal_a, normal_b) else {
+            self.status = "无法从当前 B-Rep 拓扑恢复两侧平面法向；拒绝生成方向假设".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let vector = |v: DVec3| [v.x, v.y, v.z];
+        match mycad_ship_weld::fillet_frame_hypotheses(
+            &record.path.points_mm, vector(normal_a), vector(normal_b), 5.0,
+        ) {
+            Ok(evidence) => {
+                self.weld_frame_evidence.insert(weld_id.to_string(), evidence);
+                self.weld_frame_selections.insert(weld_id.to_string(), 0);
+                self.status = format!("已为 {} 生成 4 种截面方向假设；尚未自动选择", weld_id);
+            }
+            Err(error) => {
+                self.weld_frame_evidence.remove(weld_id);
+                self.weld_frame_selections.remove(weld_id);
+                self.status = format!("截面方向分析拒绝该接头：{error:?}");
+            }
+        }
+        self.log(self.status.clone());
+    }
+
+    fn build_and_archive_reviewed_weld(&mut self, weld_id: &str, frame_index: usize) {
+        let Some(revision) = self.current_model_revision.clone() else {
+            self.status = "请先刷新当前模型版本指纹，再生成焊缝实体".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let Some(record) = self.weld_project.welds.iter().find(|weld| weld.id.0 == weld_id).cloned() else {
+            self.status = format!("找不到焊缝记录：{weld_id}");
+            self.log(self.status.clone());
+            return;
+        };
+        if record.review_status != mycad_ship_weld::ReviewStatus::Accepted {
+            self.status = "只有人工接受的焊缝才能进入实体建模".into();
+            self.log(self.status.clone());
+            return;
+        }
+        let Some(evidence) = self.weld_frame_evidence.get(weld_id) else {
+            self.status = "尚无截面方向证据；请先分析方向候选".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let Some(frame) = evidence.hypotheses.get(frame_index).copied() else {
+            self.status = "截面方向索引无效".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let indices_a = self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == record.member_a.0)
+            .map(|(index, _)| index).collect::<Vec<_>>();
+        let indices_b = record.member_b.as_ref().map(|member_b| self.models.iter().enumerate()
+            .filter(|(index, model)| member_id_for_model(model, *index, self.current_file.as_ref()) == member_b.0)
+            .map(|(index, _)| index).collect::<Vec<_>>()).unwrap_or_default();
+        if indices_a.len() != 1 || indices_b.len() != 1 {
+            self.status = format!("实体生成中止：母材定位不唯一（A={}，B={}）", indices_a.len(), indices_b.len());
+            self.log(self.status.clone());
+            return;
+        }
+        let (Some(parent_a), Some(parent_b)) = (
+            self.models[indices_a[0]].solid.as_ref(),
+            self.models[indices_b[0]].solid.as_ref(),
+        ) else {
+            self.status = "实体生成中止：母材 B-Rep 不完整".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let Some(output_directory) = rfd::FileDialog::new().pick_folder() else { return; };
+        let revision_suffix = revision.chars().filter(|ch| ch.is_ascii_hexdigit()).take(16).collect::<String>();
+        let artifact_id = format!("{}-{}", record.id.0, revision_suffix);
+        let Some(member_b) = record.member_b.as_ref() else {
+            self.status = "实体生成中止：焊缝没有第二母材".into();
+            self.log(self.status.clone());
+            return;
+        };
+        match mycad_ship_weld::build_and_persist_reviewed_straight_fillet(
+            &record, frame, &record.member_a, member_b,
+            parent_a, parent_b, revision, artifact_id, output_directory, 1.0e-6,
+        ) {
+            Ok(result) => {
+                self.status = format!(
+                    "焊缝实体已归档：{}；保留体积 {:.3} mm³，碎片 {}。当前仅保存 B-Rep，尚未加入视口",
+                    result.manifest_path.display(), result.retained_volume_mm3, result.fragment_count,
+                );
+            }
+            Err(error) => self.status = format!("焊缝实体生成/归档失败：{error:?}"),
+        }
+        self.log(self.status.clone());
+    }
+
     fn draw_weld_candidates(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("焊接接头候选");
