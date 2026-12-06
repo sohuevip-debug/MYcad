@@ -67,7 +67,7 @@ pub fn find_edge_face_paths(solid_a: &Solid, solid_b: &Solid, config: EdgeFaceCo
     merge_adjacent_seam_paths(&mut report.paths, config.tolerance_mm);
     // Apply the minimum length after consolidation: a single physical seam may
     // be split into several short OCCT edges in the imported B-Rep topology.
-    report.paths.retain(|path| path.path_length_mm >= config.min_path_length_mm);
+    retain_minimum_seam_length(&mut report.paths, config.min_path_length_mm);
     report.paths.sort_by(|a, b| a.source_is_solid_a.cmp(&b.source_is_solid_a)
         .then_with(|| a.source_edge_topology_id.cmp(&b.source_edge_topology_id))
         .then_with(|| a.target_face_topology_id.cmp(&b.target_face_topology_id))
@@ -187,6 +187,10 @@ fn merge_adjacent_seam_paths(paths: &mut Vec<EdgeFacePathEvidence>, tolerance_mm
     }
 }
 
+fn retain_minimum_seam_length(paths: &mut Vec<EdgeFacePathEvidence>, minimum_mm: f64) {
+    paths.retain(|path| path.path_length_mm.is_finite() && path.path_length_mm >= minimum_mm);
+}
+
 fn point(p: [f64; 3]) -> DVec3 { DVec3::new(p[0], p[1], p[2]) }
 
 fn polyline_length(points: &[[f64; 3]]) -> f64 {
@@ -260,6 +264,25 @@ mod tests {
         assert_eq!(paths.len(), 1);
         assert!((paths[0].path_length_mm - 20.0).abs() < 0.1);
         assert_eq!(paths[0].matched_samples, 10);
+    }
+
+    #[test]
+    fn minimum_length_is_applied_after_fragment_merge() {
+        let make = |edge_id, points: Vec<[f64; 3]>| EdgeFacePathEvidence {
+            source_face_topology_id: 1, target_face_topology_id: 2,
+            source_edge_topology_id: edge_id, source_is_solid_a: true,
+            path_length_mm: polyline_length(&points), matched_samples: 4,
+            mean_separation_mm: 0.02, dihedral_angle_deg: 90.0, path_points_mm: points,
+        };
+        let mut paths = vec![
+            make(20, vec![[0.0,0.0,0.0],[8.0,0.0,0.0]]),
+            make(21, vec![[8.0,0.0,0.0],[16.0,0.0,0.0]]),
+        ];
+        // Neither fragment reaches 10 mm alone; the joined seam does.
+        merge_adjacent_seam_paths(&mut paths, 0.5);
+        retain_minimum_seam_length(&mut paths, 10.0);
+        assert_eq!(paths.len(), 1);
+        assert!((paths[0].path_length_mm - 16.0).abs() < 1.0e-9);
     }
 
     #[test]
