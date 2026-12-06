@@ -146,13 +146,13 @@ pub fn measure_mitre_fitup(
     let spread = maximum - minimum;
     let mut reasons = Vec::new();
     if max_abs > config.maximum_absolute_normal_gap_mm {
-        reasons.push("normal_gap_exceeds_limit");
+        reasons.push("normal_gap_exceeds_limit".to_owned());
     }
     if maximum_lateral > config.maximum_lateral_offset_mm {
-        reasons.push("lateral_offset_exceeds_limit");
+        reasons.push("lateral_offset_exceeds_limit".to_owned());
     }
     if spread > config.maximum_normal_gap_spread_mm {
-        reasons.push("normal_gap_spread_exceeds_limit");
+        reasons.push("normal_gap_spread_exceeds_limit".to_owned());
     }
     let status = if reasons.is_empty() {
         MitreFitupStatus::WithinConfiguredLimits
