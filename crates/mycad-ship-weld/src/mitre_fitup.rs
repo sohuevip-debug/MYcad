@@ -3,7 +3,7 @@
 //! The OCCT adapter provides corresponding points sampled from the trimmed
 //! B-Rep end faces. This module validates and aggregates those pairs.
 //!
-use cadrum::{DVec3, Face, SurfaceKind};
+use cadrum::{DVec3, Face, SurfaceKind, Tessellation};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MitreFitupSample {
@@ -19,6 +19,10 @@ pub struct MitreFitupConfig {
     pub maximum_lateral_offset_mm: f64,
     pub maximum_normal_gap_spread_mm: f64,
     pub minimum_samples: usize,
+    /// Absolute OCCT edge chord deflection in model units (assumed mm).
+    pub edge_sampling_deflection_mm: f64,
+    /// OCCT edge angular deflection in radians.
+    pub edge_sampling_angular_rad: f64,
 }
 
 impl Default for MitreFitupConfig {
@@ -28,6 +32,8 @@ impl Default for MitreFitupConfig {
             maximum_lateral_offset_mm: 0.25,
             maximum_normal_gap_spread_mm: 0.25,
             minimum_samples: 3,
+            edge_sampling_deflection_mm: 0.25,
+            edge_sampling_angular_rad: 0.2,
         }
     }
 }
@@ -77,6 +83,11 @@ pub fn measure_mitre_fitup(
         || config.maximum_lateral_offset_mm < 0.0
         || !config.maximum_normal_gap_spread_mm.is_finite()
         || config.maximum_normal_gap_spread_mm < 0.0
+        || !config.edge_sampling_deflection_mm.is_finite()
+        || config.edge_sampling_deflection_mm <= 0.0
+        || !config.edge_sampling_angular_rad.is_finite()
+        || config.edge_sampling_angular_rad <= 0.0
+        || config.edge_sampling_angular_rad > std::f64::consts::PI
     {
         return Err(MitreFitupError::InvalidTolerance);
     }
@@ -182,8 +193,8 @@ pub fn measure_mitre_end_faces(
     }
 
     let mut samples = Vec::new();
-    append_face_correspondences(face_a, face_b, normal_a, true, &mut samples)?;
-    append_face_correspondences(face_b, face_a, normal_a, false, &mut samples)?;
+    append_face_correspondences(face_a, face_b, normal_a, true, config, &mut samples)?;
+    append_face_correspondences(face_b, face_a, normal_a, false, config, &mut samples)?;
     measure_mitre_fitup(&samples, config)
 }
 
@@ -192,6 +203,7 @@ fn append_face_correspondences(
     target: &Face,
     a_to_b: DVec3,
     source_is_a: bool,
+    config: MitreFitupConfig,
     output: &mut Vec<MitreFitupSample>,
 ) -> Result<(), MitreFitupError> {
     let mut source_points = Vec::new();
@@ -202,8 +214,12 @@ fn append_face_correspondences(
         let end = edge.end_point();
         source_points.push(start);
         source_points.push(end);
-        let midpoint = (start + end) * 0.5;
-        source_points.push(edge.project(midpoint).0);
+        let tessellation = Tessellation {
+            deflection_linear: config.edge_sampling_deflection_mm,
+            deflection_angular: config.edge_sampling_angular_rad,
+            relative_linear: false,
+        };
+        source_points.extend(edge.approximation_segments(tessellation));
     }
 
     for point in source_points {
