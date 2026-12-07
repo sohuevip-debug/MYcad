@@ -389,6 +389,9 @@ pub struct BSplineSurface {
     pub v_multiplicities: Vec<u32>,
     pub u_periodic: bool,
     pub v_periodic: bool,
+    /// Rational weights in the same U-major/V-minor grid as control_points.
+    /// Empty for non-rational surfaces.
+    pub weights: Vec<Vec<f64>>,
     pub rational: bool,
 }
 
@@ -396,12 +399,24 @@ impl BSplineSurface {
     fn is_valid(&self) -> bool {
         let rows = self.control_points.len();
         let cols = self.control_points.first().map_or(0, Vec::len);
-        self.u_degree > 0 && self.v_degree > 0
-            && rows > self.u_degree as usize && cols > self.v_degree as usize
+        let control_grid_valid = rows > self.u_degree as usize
+            && cols > self.v_degree as usize
             && self.control_points.iter().all(|row| row.len() == cols
-                && row.iter().all(|p| finite3(p.0)))
+                && row.iter().all(|p| finite3(p.0)));
+        let weights_valid = if self.rational {
+            self.weights.len() == rows
+                && self.weights.iter().all(|row| row.len() == cols
+                    && row.iter().all(|weight| weight.is_finite() && *weight > 0.0))
+        } else {
+            self.weights.is_empty() || (self.weights.len() == rows
+                && self.weights.iter().all(|row| row.len() == cols
+                    && row.iter().all(|weight| weight.is_finite() && *weight > 0.0)))
+        };
+        self.u_degree > 0 && self.v_degree > 0
+            && control_grid_valid
             && valid_knots(&self.u_knots, &self.u_multiplicities)
             && valid_knots(&self.v_knots, &self.v_multiplicities)
+            && weights_valid
     }
 }
 
