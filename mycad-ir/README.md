@@ -28,8 +28,8 @@ formats: Inventor IPT/IAM, RVM, NWD/NWC, RVT, and VUE.
 - Source-native attribute sets retain original namespaces, field names, typed values, byte/record locations, and fidelity labels alongside normalized properties.
 - The product/occurrence and native-attribute split follows the useful data-modeling ideas in cadmpeg-ir, without taking a cadmpeg dependency or its serialization/codec framework.
 - Analytic line/circle/ellipse and plane/cylinder/cone/sphere/torus descriptors.
-- B-spline curve and surface control data, knots, multiplicities and weights
-  (curve weights are retained when rational).
+- B-spline curve and surface control data, knots, multiplicities and weights;
+  rational surface weights preserve the full two-dimensional control grid.
 
 ## Deliberately not integrated
 
