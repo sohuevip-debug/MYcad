@@ -1884,7 +1884,14 @@ impl MyCadApp {
             let item = &self.models[index];
             ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate())
                 .on_hover_text(&item.name);
+            let hierarchy = item.hierarchy.join("  /  ");
+            ui.label(egui::RichText::new("实例路径").weak().size(10.0));
+            ui.label(egui::RichText::new(&hierarchy).size(11.0))
+                .on_hover_text(&hierarchy);
+            ui.separator();
             let [min, max] = item.bounds;
+            let size = max - min;
+            let center = (min + max) * 0.5;
             egui::Grid::new("property_grid")
                 .num_columns(2)
                 .striped(true)
@@ -1892,6 +1899,12 @@ impl MyCadApp {
                     ui.label("拓扑类型"); ui.label("Solid"); ui.end_row();
                     ui.label("体积"); ui.label(format!("{:.3}", item.volume)); ui.end_row();
                     ui.label("表面积"); ui.label(format!("{:.3}", item.area)); ui.end_row();
+                    ui.label("尺寸 X"); ui.label(format!("{:.3}", size.x)); ui.end_row();
+                    ui.label("尺寸 Y"); ui.label(format!("{:.3}", size.y)); ui.end_row();
+                    ui.label("尺寸 Z"); ui.label(format!("{:.3}", size.z)); ui.end_row();
+                    ui.label("中心 X"); ui.label(format!("{:.3}", center.x)); ui.end_row();
+                    ui.label("中心 Y"); ui.label(format!("{:.3}", center.y)); ui.end_row();
+                    ui.label("中心 Z"); ui.label(format!("{:.3}", center.z)); ui.end_row();
                     ui.label("包围盒 X"); ui.label(format!("{:.3} ～ {:.3}", min.x, max.x)); ui.end_row();
                     ui.label("包围盒 Y"); ui.label(format!("{:.3} ～ {:.3}", min.y, max.y)); ui.end_row();
                     ui.label("包围盒 Z"); ui.label(format!("{:.3} ～ {:.3}", min.z, max.z)); ui.end_row();
