@@ -24,7 +24,9 @@ formats: Inventor IPT/IAM, RVM, NWD/NWC, RVT, and VUE.
   roles), faces, shells, solids and compounds.
 - Face-specific p-curves (including 2D B-spline curves), UV parameter bounds,
   and periodic-surface flags.
-- Reusable assembly/part definitions referenced by placed component instances.
+- Reusable product definitions and placed component occurrences are separate ID-linked arenas; repeated instances share one definition and geometry.
+- Source-native attribute sets retain original namespaces, field names, typed values, byte/record locations, and fidelity labels alongside normalized properties.
+- The product/occurrence and native-attribute split follows the useful data-modeling ideas in cadmpeg-ir, without taking a cadmpeg dependency or its serialization/codec framework.
 - Analytic line/circle/ellipse and plane/cylinder/cone/sphere/torus descriptors.
 - B-spline curve and surface control data, knots, multiplicities and weights
   (curve weights are retained when rational).
