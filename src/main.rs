@@ -1856,8 +1856,6 @@ impl MyCadApp {
     }
 
     fn draw_properties(&self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("▏ 构件属性").strong().size(13.0));
-        ui.separator();
         if let Some(index) = self.selected_model.filter(|i| *i < self.models.len()) {
             let item = &self.models[index];
             ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate())
@@ -1893,6 +1891,19 @@ impl MyCadApp {
             ui.label("请选择模型树中的实体");
         }
     }
+}
+
+fn section_header(ui: &mut egui::Ui, title: &str, trailing: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 6 })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("▏").strong().color(Color32::from_rgb(222, 177, 86)));
+                ui.label(egui::RichText::new(title).strong().size(13.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), trailing);
+            });
+        });
 }
 
 fn apply_cad_theme(ctx: &egui::Context) {
@@ -1970,7 +1981,9 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 7, bottom: 7 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.add_sized([100.0, 42.0], egui::Button::new(egui::RichText::new("打开模型").strong())).clicked() { self.open_step(); }
+                        if ui.add_sized([112.0, 46.0], egui::Button::new(
+                            egui::RichText::new("▱  打开模型").strong().size(13.0)
+                        )).clicked() { self.open_step(); }
                         ui.separator();
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new("当前文档").weak().size(10.0));
@@ -2024,8 +2037,9 @@ impl eframe::App for MyCadApp {
                 ui.set_width(panel_width);
                 ui.set_max_width(340.0);
                 ui.set_min_width(0.0);
-                ui.label(egui::RichText::new("▏ 模型树").strong().size(13.0));
-                ui.separator();
+                section_header(ui, "模型树", |ui| {
+                    ui.label(egui::RichText::new(self.models.len().to_string()).weak().size(10.0));
+                });
                 ui.horizontal(|ui| {
                     if ui.small_button("全部显示").clicked() {
                         for model in &mut self.models {
@@ -2120,7 +2134,19 @@ impl eframe::App for MyCadApp {
             .default_size(310.0)
             .min_size(245.0)
             .resizable(true)
-            .show(ui, |ui| self.draw_properties(ui));
+            .show(ui, |ui| {
+                section_header(ui, "构件属性", |ui| {
+                    if ui.small_button("×").on_hover_text("清除选择").clicked() {
+                        self.selected_model = None;
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                    }
+                });
+                ui.add_space(5.0);
+                self.draw_properties(ui);
+            });
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
     }
