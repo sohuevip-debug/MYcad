@@ -20,8 +20,11 @@ formats: Inventor IPT/IAM, RVM, NWD/NWC, RVT, and VUE.
 - Document, node, source identity, unit system, transform and typed properties.
 - Indexed triangle meshes with face IDs, edge classifications and per-triangle
   material assignments.
-- B-Rep vertices, edges, wires (including outer/inner roles), faces, shells,
-  solids and compounds.
+- B-Rep vertices, edges, oriented edge uses, wires (including outer/inner
+  roles), faces, shells, solids and compounds.
+- Face-specific p-curves (including 2D B-spline curves), UV parameter bounds,
+  and periodic-surface flags.
+- Reusable assembly/part definitions referenced by placed component instances.
 - Analytic line/circle/ellipse and plane/cylinder/cone/sphere/torus descriptors.
 - B-spline curve and surface control data, knots, multiplicities and weights
   (curve weights are retained when rational).
@@ -29,12 +32,9 @@ formats: Inventor IPT/IAM, RVM, NWD/NWC, RVT, and VUE.
 ## Deliberately not integrated
 
 This directory is not part of the root Cargo workspace and is not referenced
-by the application or any importer yet. The standalone crate can be built and
-tested with:
-
-```powershell
-cargo test --manifest-path mycad-ir/Cargo.toml
-```
+by the application or any importer yet. IR is being developed without running
+its own build/test workflow at this stage; project verification remains focused
+on the existing MYcad application and workspace.
 
 The model is in-memory only. It does not serialize geometry and does not
 introduce a cache or database.
