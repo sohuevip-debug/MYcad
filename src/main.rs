@@ -794,6 +794,13 @@ struct MyCadApp {
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
     show_console: bool,
+    saved_view_name: String,
+    saved_views: Vec<(String, Camera)>,
+    review_category: usize,
+    review_target: String,
+    review_content: String,
+    review_remark: String,
+    review_items: Vec<String>,
 }
 
 impl MyCadApp {
@@ -843,6 +850,13 @@ impl MyCadApp {
             loading_path: None,
             loading_started: None,
             show_console: false,
+            saved_view_name: String::new(),
+            saved_views: Vec::new(),
+            review_category: 0,
+            review_target: String::new(),
+            review_content: String::new(),
+            review_remark: String::new(),
+            review_items: Vec::new(),
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -2036,30 +2050,40 @@ impl eframe::App for MyCadApp {
                         self.render_dirty = true;
                     }
                 });
-                ui.menu_button("帮助", |ui| {
-                    ui.label("MYcad Rust Edition");
-                    ui.label("egui 0.38 · wgpu 30 · cadrum 0.9");
+                ui.menu_button("模型切割", |ui| {
+                    ui.label("模型切割工具");
+                    ui.separator();
+                    ui.label("切割平面与剖切实体功能正在接入 OCCT。");
+                    if ui.button("适合窗口").clicked() { self.fit_all(); ui.close(); }
+                });
+                ui.menu_button("校审", |ui| {
+                    ui.label("校审意见记录位于右侧面板");
+                    if ui.button("新建校审意见").clicked() { self.review_content.clear(); ui.close(); }
+                });
+                ui.menu_button("设置", |ui| {
+                    ui.checkbox(&mut self.show_grid, "显示网格");
+                    ui.separator();
+                    ui.label("显示主题：深色 CAD");
                 });
             });
         });
 
         egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
-            egui::Frame::new().fill(ui.visuals().faint_bg_color)
-                .inner_margin(egui::Margin { left: 10, right: 10, top: 7, bottom: 7 })
+            egui::Frame::new().fill(ui.visuals().panel_fill)
+                .inner_margin(egui::Margin { left: 12, right: 12, top: 7, bottom: 7 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.add_sized([112.0, 46.0], egui::Button::new(
-                            egui::RichText::new("▱  打开模型").strong().size(13.0)
-                        )).clicked() { self.open_step(); }
-                        ui.separator();
+                        if ui.add_sized([42.0, 48.0], egui::Button::new(
+                            egui::RichText::new("📂").size(23.0)
+                        )).on_hover_text("打开模型").clicked() { self.open_step(); }
                         ui.vertical(|ui| {
-                            ui.label(egui::RichText::new("当前文档").weak().size(10.0));
-                            ui.label(egui::RichText::new(self.current_file.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("未命名文档")).strong());
+                            ui.label(egui::RichText::new("打开模型").strong().size(13.0));
+                            ui.label(egui::RichText::new(self.current_file.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("模型")).weak().size(10.0));
                         });
-
+                        ui.separator();
                         if ui.button("保存").clicked() { self.save_step(); }
                         if ui.button("适合窗口").clicked() { self.fit_all(); }
-                        if ui.button(if self.show_console { "隐藏日志" } else { "日志" }).clicked() { self.show_console = !self.show_console; }
+                        if ui.button(if self.show_console { "隐藏日志" } else { "运行日志" }).clicked() { self.show_console = !self.show_console; }
                     });
                 });
         });
@@ -2214,23 +2238,99 @@ impl eframe::App for MyCadApp {
             });
 
         egui::Panel::right("properties")
-            .default_size(310.0)
-            .min_size(245.0)
+            .default_size(330.0)
+            .min_size(270.0)
             .resizable(true)
             .show(ui, |ui| {
-                section_header(ui, "构件属性", |ui| {
-                    if ui.small_button("×").on_hover_text("清除选择").clicked() {
-                        self.selected_model = None;
-                        self.selected_face = None;
-                        self.selected_edge = None;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
-                    }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::CollapsingHeader::new("构件属性").default_open(true).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(if self.selected_model.is_some() { "已选择构件" } else { "未选择构件" });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("×").on_hover_text("清除选择").clicked() {
+                                    self.selected_model = None;
+                                    self.selected_face = None;
+                                    self.selected_edge = None;
+                                    self.geometry_dirty = true;
+                                    self.render_dirty = true;
+                                }
+                            });
+                        });
+                        ui.separator();
+                        self.draw_properties(ui);
+                    });
+                    ui.separator();
+                    egui::CollapsingHeader::new("视点").default_open(true).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([ui.available_width() - 78.0, 25.0],
+                                egui::TextEdit::singleline(&mut self.saved_view_name).hint_text("视点名称"));
+                            if ui.button("保存视点").clicked() {
+                                let name = self.saved_view_name.trim();
+                                if !name.is_empty() {
+                                    self.saved_views.push((name.to_string(), self.camera));
+                                    self.saved_view_name.clear();
+                                }
+                            }
+                        });
+                        if self.saved_views.is_empty() {
+                            ui.label(egui::RichText::new("暂无视点").weak());
+                        } else {
+                            let mut remove = None;
+                            for (index, (name, camera)) in self.saved_views.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_label(false, name).clicked() {
+                                        self.camera = *camera;
+                                        self.render_dirty = true;
+                                    }
+                                    if ui.small_button("×").clicked() { remove = Some(index); }
+                                });
+                            }
+                            if let Some(index) = remove { self.saved_views.remove(index); }
+                        }
+                    });
+                    ui.separator();
+                    egui::CollapsingHeader::new("校审意见").default_open(true).show(ui, |ui| {
+                        ui.label("查看分类");
+                        ui.horizontal_wrapped(|ui| {
+                            for (index, label) in ["校核", "审核", "业主", "全部意见"].iter().enumerate() {
+                                if ui.selectable_label(self.review_category == index, *label).clicked() {
+                                    self.review_category = index;
+                                }
+                            }
+                        });
+                        ui.label("记录视点");
+                        egui::ComboBox::from_id_salt("review_viewpoint")
+                            .selected_text("当前画面（新视点）")
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.review_target, "当前画面（新视点）".into(), "当前画面（新视点）");
+                                for (name, _) in &self.saved_views {
+                                    ui.selectable_value(&mut self.review_target, name.clone(), name);
+                                }
+                            });
+                        ui.label("意见内容");
+                        ui.add_sized([ui.available_width(), 58.0],
+                            egui::TextEdit::multiline(&mut self.review_content).hint_text("输入意见内容"));
+                        ui.label("备注（可选）");
+                        ui.text_edit_singleline(&mut self.review_remark);
+                        if ui.button("▦  添加意见").clicked() && !self.review_content.trim().is_empty() {
+                            let category = ["校核", "审核", "业主", "全部意见"][self.review_category];
+                            let target = if self.review_target.is_empty() { "当前画面（新视点）" } else { &self.review_target };
+                            let remark = if self.review_remark.trim().is_empty() { String::new() } else { format!("；备注：{}", self.review_remark.trim()) };
+                            self.review_items.push(format!("[{category}] {target}：{}{remark}", self.review_content.trim()));
+                            self.review_content.clear();
+                            self.review_remark.clear();
+                        }
+                        ui.separator();
+                        if self.review_items.is_empty() {
+                            ui.label(egui::RichText::new("暂无意见").weak());
+                        } else {
+                            for item in self.review_items.iter().rev() {
+                                ui.label(item);
+                                ui.separator();
+                            }
+                        }
+                    });
                 });
-                ui.add_space(5.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.draw_properties(ui));
             });
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
