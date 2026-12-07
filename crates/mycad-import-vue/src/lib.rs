@@ -24,7 +24,7 @@ impl<'a> VueImporter<'a> {
         let Some(node) = self.store.get_node(id).cloned() else { return };
         let label = node_label(self.store, &node);
         if !label.is_empty() {
-            hierarchy.push(label);
+            hierarchy.push(label.clone());
             keys.push(format!("vue-node:{}", id.0));
         }
 
