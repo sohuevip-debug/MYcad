@@ -100,9 +100,14 @@ impl BRepTopology {
             }
         }
         for wire in &self.wires {
+            let edge_use_ids: Vec<_> = wire.edge_uses.iter().map(|use_| use_.edge).collect();
+            let legacy_and_oriented_disagree = !wire.edges.is_empty()
+                && !wire.edge_uses.is_empty()
+                && wire.edges != edge_use_ids;
             if (wire.edges.is_empty() && wire.edge_uses.is_empty())
                 || wire.edges.iter().any(|id| !edge_ids.contains(id))
-                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge)) {
+                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge))
+                || legacy_and_oriented_disagree {
                 errors.push(TopologyError::InvalidWire(wire.id));
             }
         }
@@ -158,7 +163,9 @@ impl BRepTopology {
             }
         }
         for face in &self.faces {
+            let unique_wires: BTreeSet<_> = face.wires.iter().copied().collect();
             if (face.wires.is_empty() && !self.loops.iter().any(|item| item.face == face.id))
+                || unique_wires.len() != face.wires.len()
                 || face.wires.iter().any(|id| !wire_ids.contains(id))
                 || face.wire_roles.len() != face.wires.len()
                 || face.edge_curves.iter().any(|use_| {
@@ -175,12 +182,18 @@ impl BRepTopology {
             }
         }
         for shell in &self.shells {
-            if shell.faces.is_empty() || shell.faces.iter().any(|id| !face_ids.contains(id)) {
+            let unique_faces: BTreeSet<_> = shell.faces.iter().copied().collect();
+            if shell.faces.is_empty()
+                || unique_faces.len() != shell.faces.len()
+                || shell.faces.iter().any(|id| !face_ids.contains(id)) {
                 errors.push(TopologyError::InvalidShell(shell.id));
             }
         }
         for solid in &self.solids {
-            if solid.shells.is_empty() || solid.shells.iter().any(|id| !shell_ids.contains(id)) {
+            let unique_shells: BTreeSet<_> = solid.shells.iter().copied().collect();
+            if solid.shells.is_empty()
+                || unique_shells.len() != solid.shells.len()
+                || solid.shells.iter().any(|id| !shell_ids.contains(id)) {
                 errors.push(TopologyError::InvalidSolid(solid.id));
             }
         }
@@ -246,7 +259,13 @@ impl BRepTopology {
             }
         }
         for compound in &self.compounds {
-            if compound.solids.iter().any(|id| !solid_ids.contains(id))
+            let unique_solids: BTreeSet<_> = compound.solids.iter().copied().collect();
+            let unique_shells: BTreeSet<_> = compound.shells.iter().copied().collect();
+            let unique_faces: BTreeSet<_> = compound.faces.iter().copied().collect();
+            if unique_solids.len() != compound.solids.len()
+                || unique_shells.len() != compound.shells.len()
+                || unique_faces.len() != compound.faces.len()
+                || compound.solids.iter().any(|id| !solid_ids.contains(id))
                 || compound.shells.iter().any(|id| !shell_ids.contains(id))
                 || compound.faces.iter().any(|id| !face_ids.contains(id))
             {
@@ -713,12 +732,21 @@ fn valid_bspline_axis(
     {
         return false;
     }
-    let sum: u64 = multiplicities.iter().map(|value| u64::from(*value)).sum();
-    let poles = pole_count as u64;
+    let Some(sum) = multiplicities.iter().try_fold(0_u64, |total, value| {
+        total.checked_add(u64::from(*value))
+    }) else {
+        return false;
+    };
+    let Ok(poles) = u64::try_from(pole_count) else {
+        return false;
+    };
+    let Some(base) = poles.checked_add(1) else {
+        return false;
+    };
     if periodic {
-        sum >= poles + 1
+        sum >= base
     } else {
-        sum == poles + u64::from(degree) + 1
+        base.checked_add(u64::from(degree)) == Some(sum)
     }
 }
 
