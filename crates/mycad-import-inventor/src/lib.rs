@@ -83,7 +83,7 @@ impl InventorDocument {
         let mut segments = BTreeMap::<String, (Option<String>, Option<String>)>::new();
 
         for stream in &self.streams {
-            let normalized = stream.path.trim_start_matches(['\\', '/']).replace('\\\\', "/");
+            let normalized = stream.path.trim_start_matches(['\\', '/']).replace('\\', "/");
             let lower = normalized.to_ascii_lowercase();
             if lower.starts_with("rsestorage/") {
                 result.has_rse_storage = true;
