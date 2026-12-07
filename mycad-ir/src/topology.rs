@@ -355,6 +355,84 @@ impl BRepTopology {
         Some(result)
     }
 
+    /// Reports whether a shell's boundary representation uses every edge
+    /// exactly twice. A periodic seam may contribute two uses from one face;
+    /// therefore this check counts boundary uses, not distinct incident faces.
+    ///
+    /// Per face, explicit loops take precedence over legacy wires, which take
+    /// precedence over the p-curve list. This avoids double-counting the same
+    /// boundary when an importer preserves both legacy and explicit forms.
+    pub fn shell_closure_report(&self, shell_id: TopologyId) -> Option<ShellClosureReport> {
+        let shell = self.shells.iter().find(|shell| shell.id == shell_id)?;
+        let shell_faces: BTreeSet<_> = shell.faces.iter().copied().collect();
+        let mut counts = BTreeMap::<TopologyId, (usize, BTreeSet<TopologyId>)>::new();
+
+        for face in self.faces.iter().filter(|face| shell_faces.contains(&face.id)) {
+            let mut face_edges = Vec::<TopologyId>::new();
+            let has_loops = self.loops.iter().any(|item| item.face == face.id);
+            if has_loops {
+                for boundary_loop in self.loops.iter().filter(|item| item.face == face.id) {
+                    for coedge_id in &boundary_loop.coedges {
+                        if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
+                            face_edges.push(coedge.edge);
+                        }
+                    }
+                }
+            } else if !face.wires.is_empty() {
+                for wire_id in &face.wires {
+                    if let Some(wire) = self.wires.iter().find(|wire| wire.id == *wire_id) {
+                        if wire.edge_uses.is_empty() {
+                            face_edges.extend(wire.edges.iter().copied());
+                        } else {
+                            face_edges.extend(wire.edge_uses.iter().map(|use_| use_.edge));
+                        }
+                    }
+                }
+            } else {
+                face_edges.extend(face.edge_curves.iter().map(|edge_use| edge_use.edge));
+            }
+
+            for edge_id in face_edges {
+                let entry = counts.entry(edge_id).or_insert_with(|| (0, BTreeSet::new()));
+                entry.0 += 1;
+                entry.1.insert(face.id);
+            }
+        }
+
+        let edges: Vec<_> = counts.into_iter().map(|(edge, (use_count, faces))| {
+            let distinct_face_count = faces.len();
+            let classification = match use_count {
+                0 => ShellEdgeUseKind::Unused,
+                1 => ShellEdgeUseKind::Open,
+                2 if distinct_face_count == 1 => ShellEdgeUseKind::Seam,
+                2 if distinct_face_count == 2 => ShellEdgeUseKind::Shared,
+                2 => ShellEdgeUseKind::InvalidMultiplicity,
+                _ => ShellEdgeUseKind::NonManifold,
+            };
+            ShellEdgeClosure { edge, use_count, faces: faces.into_iter().collect(), classification }
+        }).collect();
+
+        let open_edges: Vec<_> = edges.iter()
+            .filter(|item| item.classification == ShellEdgeUseKind::Open)
+            .map(|item| item.edge).collect();
+        let non_manifold_edges: Vec<_> = edges.iter()
+            .filter(|item| matches!(item.classification,
+                ShellEdgeUseKind::NonManifold | ShellEdgeUseKind::InvalidMultiplicity))
+            .map(|item| item.edge).collect();
+        let has_boundary_data = !edges.is_empty();
+        let closed_by_uses = has_boundary_data && open_edges.is_empty() && non_manifold_edges.is_empty();
+
+        Some(ShellClosureReport {
+            shell: shell_id,
+            declared_closed: shell.is_closed,
+            closed_by_uses,
+            declaration_matches: shell.is_closed == closed_by_uses,
+            open_edges,
+            non_manifold_edges,
+            edges,
+        })
+    }
+
     /// Builds face adjacency from shared topological edges without storing a
     /// second, potentially stale copy of the incidence graph.
     pub fn face_adjacency(&self) -> Vec<FaceAdjacency> {
@@ -385,6 +463,37 @@ impl BRepTopology {
 pub struct EdgeFaceUse {
     pub edge: TopologyId,
     pub face: TopologyId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellEdgeUseKind {
+    Open,
+    Seam,
+    Shared,
+    NonManifold,
+    InvalidMultiplicity,
+    Unused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellEdgeClosure {
+    pub edge: TopologyId,
+    pub use_count: usize,
+    pub faces: Vec<TopologyId>,
+    pub classification: ShellEdgeUseKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellClosureReport {
+    pub shell: TopologyId,
+    pub declared_closed: bool,
+    /// Derived from the available boundary-use representation, not a geometric
+    /// watertightness proof. It does not test gaps, intersections, or normals.
+    pub closed_by_uses: bool,
+    pub declaration_matches: bool,
+    pub open_edges: Vec<TopologyId>,
+    pub non_manifold_edges: Vec<TopologyId>,
+    pub edges: Vec<ShellEdgeClosure>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
