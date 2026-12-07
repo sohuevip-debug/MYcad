@@ -26,9 +26,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           git init
           if ($LASTEXITCODE -ne 0) { throw "git init failed" }
-          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git remote add origin "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git"
           if ($LASTEXITCODE -ne 0) { throw "git remote add failed" }
-          git -c http.extraheader="AUTHORIZATION: bearer $env:GH_TOKEN" fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          git fetch --no-tags --depth=1 origin $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
@@ -89,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -eq 1) {
             git commit -m "Publish MYcad Windows build"
             if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
-            git -c http.extraheader="AUTHORIZATION: bearer $env:GH_TOKEN" push origin "HEAD:$env:GITHUB_REF_NAME"
+            git push origin "HEAD:$env:GITHUB_REF_NAME"
             if ($LASTEXITCODE -ne 0) { throw "git push failed" }
           } elseif ($LASTEXITCODE -ne 0) {
             throw "git diff failed"
