@@ -1114,8 +1114,7 @@ impl MyCadApp {
                 let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
                     if extension == "ipt" || extension == "iam" {
-                        let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
-                        Ok((imported.models, imported.diagnostics))
+                        return Err("当前版本未启用 Inventor（IPT/IAM）导入接口；该接口已从主工作区编译中独立，暂不支持打开此格式。".into());
                     } else if extension == "nwd" || extension == "nwc" {
                         mycad_import_nwd::import_with_diagnostics(&worker_path)
                     } else if extension == "vue" {
