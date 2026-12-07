@@ -44,6 +44,8 @@ pub struct BRepTopology {
     pub faces: Vec<BRepFace>,
     pub shells: Vec<BRepShell>,
     pub solids: Vec<BRepSolid>,
+    pub regions: Vec<BRepRegion>,
+    pub bodies: Vec<BRepBody>,
     pub compounds: Vec<BRepCompound>,
 }
 
@@ -69,6 +71,8 @@ impl BRepTopology {
         register_ids!(&self.faces);
         register_ids!(&self.shells);
         register_ids!(&self.solids);
+        register_ids!(&self.regions);
+        register_ids!(&self.bodies);
         register_ids!(&self.compounds);
 
         let vertex_ids: BTreeSet<_> = self.vertices.iter().map(|v| v.id).collect();
@@ -78,6 +82,7 @@ impl BRepTopology {
         let face_ids: BTreeSet<_> = self.faces.iter().map(|f| f.id).collect();
         let shell_ids: BTreeSet<_> = self.shells.iter().map(|s| s.id).collect();
         let solid_ids: BTreeSet<_> = self.solids.iter().map(|s| s.id).collect();
+        let region_ids: BTreeSet<_> = self.regions.iter().map(|r| r.id).collect();
 
         for vertex in &self.vertices {
             if !finite3(vertex.point.0) || !vertex.tolerance.is_finite() || vertex.tolerance < 0.0 {
@@ -149,6 +154,18 @@ impl BRepTopology {
         for solid in &self.solids {
             if solid.shells.is_empty() || solid.shells.iter().any(|id| !shell_ids.contains(id)) {
                 errors.push(TopologyError::InvalidSolid(solid.id));
+            }
+        }
+        let mut owned_regions = BTreeSet::new();
+        for body in &self.bodies {
+            if body.regions.is_empty() || body.regions.iter().any(|id| !region_ids.contains(id)) || body.regions.iter().any(|id| !owned_regions.insert(*id)) {
+                errors.push(TopologyError::InvalidBody(body.id));
+            }
+        }
+        for region in &self.regions {
+            let mut region_shells = BTreeSet::new();
+            if !shell_ids.contains(&region.outer_shell) || !region_shells.insert(region.outer_shell) || region.void_shells.iter().any(|id| !shell_ids.contains(id) || !region_shells.insert(*id)) {
+                errors.push(TopologyError::InvalidRegion(region.id));
             }
         }
         for compound in &self.compounds {
@@ -323,6 +340,25 @@ pub struct BRepSolid {
     pub shells: Vec<TopologyId>,
 }
 
+/// A connected volume bounded by one outer shell and optional void shells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRepRegion {
+    pub id: TopologyId,
+    pub outer_shell: TopologyId,
+    pub void_shells: Vec<TopologyId>,
+}
+
+/// A semantic body grouping one or more connected regions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRepBody {
+    pub id: TopologyId,
+    pub kind: BRepBodyKind,
+    pub regions: Vec<TopologyId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BRepBodyKind { Solid, Sheet, Mixed, Unknown }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BRepCompound {
     pub id: TopologyId,
@@ -482,6 +518,8 @@ pub enum TopologyError {
     InvalidFace(TopologyId),
     InvalidShell(TopologyId),
     InvalidSolid(TopologyId),
+    InvalidRegion(TopologyId),
+    InvalidBody(TopologyId),
     InvalidCompound(TopologyId),
 }
 
@@ -510,7 +548,7 @@ mod tests {
             }],
             shells: vec![BRepShell { id: TopologyId(5), faces: vec![TopologyId(4)], is_closed: true }],
             solids: vec![BRepSolid { id: TopologyId(6), shells: vec![TopologyId(5)] }],
-            compounds: vec![],
+            regions: vec![], bodies: vec![], compounds: vec![],
         };
         assert!(topology.validate().is_ok());
     }
@@ -526,7 +564,7 @@ mod tests {
                 surface: SurfaceGeometry::Sphere { center: Point3([0.0; 3]), radius: 1.0 },
                 orientation: Orientation::Forward, tolerance: 0.0, material_index: None,
             }],
-            shells: vec![], solids: vec![], compounds: vec![],
+            shells: vec![], solids: vec![], regions: vec![], bodies: vec![], compounds: vec![],
         };
         assert_eq!(topology.validate(), Err(vec![TopologyError::InvalidFace(TopologyId(1))]));
     }
