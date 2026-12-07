@@ -21,8 +21,8 @@ impl<'a> VueImporter<'a> {
     }
 
     fn visit(&mut self, id: NodeId, hierarchy: &mut Vec<String>, keys: &mut Vec<String>) {
-        let Some(node) = self.store.get_node(id) else { return };
-        let label = node_label(self.store, node);
+        let Some(node) = self.store.get_node(id).cloned() else { return };
+        let label = node_label(self.store, &node);
         if !label.is_empty() {
             hierarchy.push(label);
             keys.push(format!("vue-node:{}", id.0));
