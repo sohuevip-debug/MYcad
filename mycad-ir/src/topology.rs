@@ -127,6 +127,27 @@ impl BRepTopology {
                         }
                     }
                 }
+                if boundary_loop.is_closed && boundary_loop.coedges.len() > 1 {
+                    let mut discontinuous = false;
+                    for index in 0..boundary_loop.coedges.len() {
+                        let current_id = boundary_loop.coedges[index];
+                        let next_id = boundary_loop.coedges[(index + 1) % boundary_loop.coedges.len()];
+                        let current = self.coedges.iter().find(|item| item.id == current_id);
+                        let next = self.coedges.iter().find(|item| item.id == next_id);
+                        if let (Some(current), Some(next)) = (current, next) {
+                            let current_edge = self.edges.iter().find(|edge| edge.id == current.edge);
+                            let next_edge = self.edges.iter().find(|edge| edge.id == next.edge);
+                            if let (Some(current_edge), Some(next_edge)) = (current_edge, next_edge) {
+                                if current_edge.vertices.len() == 2 && next_edge.vertices.len() == 2 {
+                                    let end_vertex = if current.orientation == Orientation::Reversed { current_edge.vertices[0] } else { current_edge.vertices[1] };
+                                    let start_vertex = if next.orientation == Orientation::Reversed { next_edge.vertices[1] } else { next_edge.vertices[0] };
+                                    if end_vertex != start_vertex { discontinuous = true; }
+                                }
+                            }
+                        }
+                    }
+                    if discontinuous { errors.push(TopologyError::DiscontinuousLoop(boundary_loop.id)); }
+                }
             }
         }
         for face in &self.faces {
@@ -255,7 +276,7 @@ pub struct BRepCoedge { pub id: TopologyId, pub edge: TopologyId, pub orientatio
 
 /// A trimming loop belonging to exactly one face.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BRepLoop { pub id: TopologyId, pub face: TopologyId, pub role: WireRole, pub coedges: Vec<TopologyId> }
+pub struct BRepLoop { pub id: TopologyId, pub face: TopologyId, pub role: WireRole, pub coedges: Vec<TopologyId>, pub is_closed: bool }
 
 /// A face-specific 2D representation of a topological edge (p-curve).
 #[derive(Clone, Debug, PartialEq)]
@@ -514,6 +535,7 @@ pub enum TopologyError {
     InvalidEdge(TopologyId),
     InvalidWire(TopologyId),
     InvalidLoop(TopologyId),
+    DiscontinuousLoop(TopologyId),
     InvalidCoedge(TopologyId),
     InvalidFace(TopologyId),
     InvalidShell(TopologyId),
