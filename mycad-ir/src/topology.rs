@@ -90,7 +90,9 @@ impl BRepTopology {
             }
         }
         for wire in &self.wires {
-            if wire.edges.is_empty() || wire.edges.iter().any(|id| !edge_ids.contains(id)) {
+            if (wire.edges.is_empty() && wire.edge_uses.is_empty())
+                || wire.edges.iter().any(|id| !edge_ids.contains(id))
+                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge)) {
                 errors.push(TopologyError::InvalidWire(wire.id));
             }
         }
@@ -153,10 +155,20 @@ pub struct BRepEdge {
     pub is_closed: bool,
 }
 
+/// Oriented use of an edge inside one wire. The same edge can be reused with
+/// opposite orientation in another wire or loop without mutating the edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeUse {
+    pub edge: TopologyId,
+    pub orientation: Orientation,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BRepWire {
     pub id: TopologyId,
+    /// Compatibility/reference list; new importers should populate edge_uses.
     pub edges: Vec<TopologyId>,
+    pub edge_uses: Vec<EdgeUse>,
     pub is_closed: bool,
 }
 
@@ -430,7 +442,7 @@ mod tests {
                 range: ParameterRange { start: 0.0, end: 1.0 },
                 orientation: Orientation::Forward, tolerance: 1e-7, is_closed: false,
             }],
-            wires: vec![BRepWire { id: TopologyId(3), edges: vec![TopologyId(2)], is_closed: true }],
+            wires: vec![BRepWire { id: TopologyId(3), edges: vec![TopologyId(2)], edge_uses: vec![EdgeUse { edge: TopologyId(2), orientation: Orientation::Forward }], is_closed: true }],
             faces: vec![BRepFace {
                 id: TopologyId(4), wires: vec![TopologyId(3)],
                 wire_roles: vec![WireRole::Outer], edge_curves: Vec::new(), uv_bounds: None,
