@@ -54,6 +54,15 @@ impl Document {
         }
 
         for (id, node) in &self.nodes {
+            if let Some(definition_id) = node.instance_of {
+                if !self.nodes.contains_key(&definition_id) || definition_id == *id {
+                    errors.push(ValidationError::InvalidInstanceDefinition {
+                        instance: *id,
+                        definition: definition_id,
+                    });
+                }
+            }
+
             if let Some(parent_id) = node.parent {
                 match self.nodes.get(&parent_id) {
                     None => errors.push(ValidationError::MissingNode(parent_id)),
@@ -184,6 +193,9 @@ pub struct Node {
     pub name: String,
     /// Stable identity supplied by the source format where available.
     pub source_id: Option<SourceId>,
+    /// Reusable part/assembly definition referenced by this placed occurrence.
+    /// Multiple component instances may point to the same definition node.
+    pub instance_of: Option<NodeId>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     /// Geometry definitions are shared; placement belongs to the node instance.
@@ -198,6 +210,7 @@ impl Node {
         Self {
             name: name.into(),
             source_id: None,
+            instance_of: None,
             parent: None,
             children: Vec::new(),
             geometries: Vec::new(),
@@ -365,6 +378,7 @@ pub enum ValidationError {
     NonFiniteMeshPosition(GeometryId),
     InvalidMaterialReference { geometry: GeometryId, material: MaterialId },
     InvalidBRepTopology(GeometryId),
+    InvalidInstanceDefinition { instance: NodeId, definition: NodeId },
 }
 
 fn validate_mesh(
