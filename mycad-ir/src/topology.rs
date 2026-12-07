@@ -39,6 +39,8 @@ pub struct BRepTopology {
     pub vertices: Vec<BRepVertex>,
     pub edges: Vec<BRepEdge>,
     pub wires: Vec<BRepWire>,
+    pub loops: Vec<BRepLoop>,
+    pub coedges: Vec<BRepCoedge>,
     pub faces: Vec<BRepFace>,
     pub shells: Vec<BRepShell>,
     pub solids: Vec<BRepSolid>,
@@ -62,6 +64,8 @@ impl BRepTopology {
         register_ids!(&self.vertices);
         register_ids!(&self.edges);
         register_ids!(&self.wires);
+        register_ids!(&self.loops);
+        register_ids!(&self.coedges);
         register_ids!(&self.faces);
         register_ids!(&self.shells);
         register_ids!(&self.solids);
@@ -70,6 +74,7 @@ impl BRepTopology {
         let vertex_ids: BTreeSet<_> = self.vertices.iter().map(|v| v.id).collect();
         let edge_ids: BTreeSet<_> = self.edges.iter().map(|e| e.id).collect();
         let wire_ids: BTreeSet<_> = self.wires.iter().map(|w| w.id).collect();
+        let coedge_ids: BTreeSet<_> = self.coedges.iter().map(|item| item.id).collect();
         let face_ids: BTreeSet<_> = self.faces.iter().map(|f| f.id).collect();
         let shell_ids: BTreeSet<_> = self.shells.iter().map(|s| s.id).collect();
         let solid_ids: BTreeSet<_> = self.solids.iter().map(|s| s.id).collect();
@@ -95,6 +100,13 @@ impl BRepTopology {
                 || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge))) {
                 errors.push(TopologyError::InvalidWire(wire.id));
             }
+        }
+        for coedge in &self.coedges {
+            let pcurves_valid = coedge.pcurve_indices.iter().all(|index| self.faces.iter().any(|face| face.edge_curves.get(*index as usize).is_some_and(|pcurve| pcurve.edge == coedge.edge)));
+            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || !pcurves_valid { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
+        }
+        for boundary_loop in &self.loops {
+            if !face_ids.contains(&boundary_loop.face) || boundary_loop.coedges.is_empty() || boundary_loop.coedges.iter().any(|id| !coedge_ids.contains(id)) { errors.push(TopologyError::InvalidLoop(boundary_loop.id)); }
         }
         for face in &self.faces {
             if face.wires.is_empty()
@@ -203,6 +215,14 @@ pub struct UVBounds {
 impl UVBounds {
     pub fn is_valid(self) -> bool { self.u.is_valid() && self.v.is_valid() }
 }
+
+/// An oriented edge use inside one face boundary loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRepCoedge { pub id: TopologyId, pub edge: TopologyId, pub orientation: Orientation, pub pcurve_indices: Vec<u32> }
+
+/// A trimming loop belonging to exactly one face.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRepLoop { pub id: TopologyId, pub face: TopologyId, pub role: WireRole, pub coedges: Vec<TopologyId> }
 
 /// A face-specific 2D representation of a topological edge (p-curve).
 #[derive(Clone, Debug, PartialEq)]
@@ -441,6 +461,8 @@ pub enum TopologyError {
     InvalidVertex(TopologyId),
     InvalidEdge(TopologyId),
     InvalidWire(TopologyId),
+    InvalidLoop(TopologyId),
+    InvalidCoedge(TopologyId),
     InvalidFace(TopologyId),
     InvalidShell(TopologyId),
     InvalidSolid(TopologyId),
@@ -462,6 +484,7 @@ mod tests {
                 orientation: Orientation::Forward, tolerance: 1e-7, is_closed: false,
             }],
             wires: vec![BRepWire { id: TopologyId(3), edges: vec![TopologyId(2)], edge_uses: vec![EdgeUse { edge: TopologyId(2), orientation: Orientation::Forward }], is_closed: true }],
+            loops: vec![], coedges: vec![],
             faces: vec![BRepFace {
                 id: TopologyId(4), wires: vec![TopologyId(3)],
                 wire_roles: vec![WireRole::Outer], edge_curves: Vec::new(), uv_bounds: None,
@@ -479,7 +502,7 @@ mod tests {
     #[test]
     fn rejects_broken_topology_references() {
         let topology = BRepTopology {
-            vertices: vec![], edges: vec![], wires: vec![],
+            vertices: vec![], edges: vec![], wires: vec![], loops: vec![], coedges: vec![],
             faces: vec![BRepFace {
                 id: TopologyId(1), wires: vec![TopologyId(999)],
                 wire_roles: vec![WireRole::Outer], edge_curves: Vec::new(), uv_bounds: None,
