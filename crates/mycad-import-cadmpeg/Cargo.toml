@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a170bcf65dd9139089395f19096f1dd08965e5d5", features = ["source"] }
+cadrum = { workspace = true }
 cadmpeg-ir = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "683a2ac1c66045a01d4aecb58f1e40b4741147cb" }
 cadmpeg-codec-inventor = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "683a2ac1c66045a01d4aecb58f1e40b4741147cb" }
 cadmpeg-tessellate = { git = "https://github.com/sohuevip-debug/cadmpeg", rev = "683a2ac1c66045a01d4aecb58f1e40b4741147cb" }

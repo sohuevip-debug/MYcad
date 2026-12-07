@@ -19,6 +19,9 @@ members = [
 ]
 resolver = "3"
 
+[workspace.dependencies]
+cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a170bcf65dd9139089395f19096f1dd08965e5d5", features = ["source"] }
+
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
 egui = "0.38"
@@ -26,7 +29,7 @@ egui-wgpu = "0.38"
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 rfd = "0.16"
-cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a170bcf65dd9139089395f19096f1dd08965e5d5", features = ["source"] }
+cadrum = { workspace = true }
 mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
