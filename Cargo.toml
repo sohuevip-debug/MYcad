@@ -15,7 +15,6 @@ members = [
     "crates/mycad-import-types",
     "crates/mycad-import-rvt",
     "crates/mycad-import-rvm",
-    "crates/mycad-import-cadmpeg",
     "crates/mycad-import-vue",
     "crates/mycad-import-nwd",
 ]
@@ -36,7 +35,6 @@ cadrum = { workspace = true }
 mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
-mycad-import-cadmpeg = { path = "crates/mycad-import-cadmpeg" }
 mycad-import-vue = { path = "crates/mycad-import-vue" }
 mycad-import-nwd = { path = "crates/mycad-import-nwd" }
 
