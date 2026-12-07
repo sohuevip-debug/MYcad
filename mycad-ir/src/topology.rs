@@ -97,7 +97,14 @@ impl BRepTopology {
         for face in &self.faces {
             if face.wires.is_empty()
                 || face.wires.iter().any(|id| !wire_ids.contains(id))
-                || face.wire_roles.len() != face.wires.len()\n                || !face.surface.is_valid()
+                || face.wire_roles.len() != face.wires.len()
+                || face.edge_curves.iter().any(|use_| {
+                    !edge_ids.contains(&use_.edge)
+                        || !use_.range.is_valid()
+                        || !use_.curve.is_valid()
+                })
+                || face.uv_bounds.is_some_and(|bounds| !bounds.is_valid())
+                || !face.surface.is_valid()
                 || !face.tolerance.is_finite()
                 || face.tolerance < 0.0
             {
@@ -153,10 +160,102 @@ pub struct BRepWire {
     pub is_closed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireRole {
+    Outer,
+    Inner,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParameterRange2D {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl ParameterRange2D {
+    pub fn is_valid(self) -> bool {
+        self.start.is_finite() && self.end.is_finite() && self.start <= self.end
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point2(pub [f64; 2]);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UVBounds {
+    pub u: ParameterRange2D,
+    pub v: ParameterRange2D,
+}
+
+impl UVBounds {
+    pub fn is_valid(self) -> bool { self.u.is_valid() && self.v.is_valid() }
+}
+
+/// A face-specific 2D representation of a topological edge (p-curve).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeOnFace {
+    pub edge: TopologyId,
+    pub curve: Curve2D,
+    pub range: ParameterRange2D,
+    pub orientation: Orientation,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Curve2D {
+    Line { origin: Point2, direction: Point2 },
+    Circle { center: Point2, radius: f64 },
+    Ellipse { center: Point2, major_radius: f64, minor_radius: f64 },
+    BSpline(BSplineCurve2D),
+    Other { type_name: String },
+}
+
+impl Curve2D {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Line { origin, direction } => finite2(origin.0) && finite2(direction.0),
+            Self::Circle { center, radius } => finite2(center.0) && radius.is_finite() && *radius > 0.0,
+            Self::Ellipse { center, major_radius, minor_radius } =>
+                finite2(center.0) && major_radius.is_finite() && minor_radius.is_finite()
+                    && *major_radius >= *minor_radius && *minor_radius > 0.0,
+            Self::BSpline(curve) => curve.is_valid(),
+            Self::Other { .. } => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BSplineCurve2D {
+    pub degree: u8,
+    pub control_points: Vec<Point2>,
+    pub knots: Vec<f64>,
+    pub multiplicities: Vec<u32>,
+    pub weights: Vec<f64>,
+    pub periodic: bool,
+    pub rational: bool,
+}
+
+impl BSplineCurve2D {
+    fn is_valid(&self) -> bool {
+        self.degree > 0 && self.control_points.len() > self.degree as usize
+            && self.control_points.iter().all(|p| finite2(p.0))
+            && valid_knots(&self.knots, &self.multiplicities)
+            && (!self.rational || self.weights.len() == self.control_points.len())
+            && (self.weights.is_empty() || self.weights.iter().all(|w| w.is_finite() && *w > 0.0))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BRepFace {
     pub id: TopologyId,
     pub wires: Vec<TopologyId>,
+    /// One role per wire, preserving outer and inner trimming boundaries.
+    pub wire_roles: Vec<WireRole>,
+    /// Face-specific p-curves; an edge may have different curves on adjacent faces.
+    pub edge_curves: Vec<EdgeOnFace>,
+    pub uv_bounds: Option<UVBounds>,
+    pub u_periodic: bool,
+    pub v_periodic: bool,
     pub surface: SurfaceGeometry,
     pub orientation: Orientation,
     pub tolerance: f64,
@@ -301,7 +400,7 @@ fn valid_knots(knots: &[f64], multiplicities: &[u32]) -> bool {
         && multiplicities.iter().all(|m| *m > 0)
 }
 
-fn finite3(v: [f64; 3]) -> bool {
+fn finite2(v: [f64; 2]) -> bool {\n    v.iter().all(|x| x.is_finite())\n}\n\nfn finite3(v: [f64; 3]) -> bool {
     v.iter().all(|x| x.is_finite())
 }
 
@@ -334,6 +433,8 @@ mod tests {
             wires: vec![BRepWire { id: TopologyId(3), edges: vec![TopologyId(2)], is_closed: true }],
             faces: vec![BRepFace {
                 id: TopologyId(4), wires: vec![TopologyId(3)],
+                wire_roles: vec![WireRole::Outer], edge_curves: Vec::new(), uv_bounds: None,
+                u_periodic: false, v_periodic: false,
                 surface: SurfaceGeometry::Plane { origin: Point3([0.0, 0.0, 0.0]), normal: Direction3([0.0, 0.0, 1.0]) },
                 orientation: Orientation::Forward, tolerance: 1e-7, material_index: None,
             }],
@@ -350,6 +451,8 @@ mod tests {
             vertices: vec![], edges: vec![], wires: vec![],
             faces: vec![BRepFace {
                 id: TopologyId(1), wires: vec![TopologyId(999)],
+                wire_roles: vec![WireRole::Outer], edge_curves: Vec::new(), uv_bounds: None,
+                u_periodic: false, v_periodic: false,
                 surface: SurfaceGeometry::Sphere { center: Point3([0.0; 3]), radius: 1.0 },
                 orientation: Orientation::Forward, tolerance: 0.0, material_index: None,
             }],
