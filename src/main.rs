@@ -771,7 +771,7 @@ struct MyCadApp {
 impl MyCadApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         startup_log("MyCadApp::new entered.");
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        apply_cad_theme(&cc.egui_ctx);
         let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
             panic!("MYcad 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
         });
@@ -1899,6 +1899,26 @@ impl MyCadApp {
             ui.label("请选择模型树中的实体");
         }
     }
+}
+
+fn apply_cad_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = Color32::from_rgb(23, 27, 34);
+    visuals.window_fill = Color32::from_rgb(28, 33, 41);
+    visuals.extreme_bg_color = Color32::from_rgb(17, 20, 26);
+    visuals.faint_bg_color = Color32::from_rgb(34, 40, 49);
+    visuals.code_bg_color = Color32::from_rgb(20, 24, 30);
+    visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(27, 32, 40);
+    visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(205, 212, 222);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(35, 42, 52);
+    visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(190, 199, 212);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 59, 73);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(56, 76, 98);
+    visuals.selection.bg_fill = Color32::from_rgb(54, 83, 116);
+    visuals.selection.stroke.color = Color32::from_rgb(132, 177, 224);
+    visuals.window_stroke.color = Color32::from_rgb(53, 62, 75);
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|style| { style.spacing.item_spacing = Vec2::new(7.0, 5.0); style.spacing.button_padding = Vec2::new(9.0, 5.0); });
 }
 
 impl eframe::App for MyCadApp {
