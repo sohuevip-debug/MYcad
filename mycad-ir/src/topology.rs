@@ -614,11 +614,7 @@ impl BSplineCurve {
         self.degree > 0
             && self.control_points.len() > self.degree as usize
             && self.control_points.iter().all(|p| finite3(p.0))
-            && !self.knots.is_empty()
-            && self.knots.len() == self.multiplicities.len()
-            && self.knots.iter().all(|k| k.is_finite())
-            && self.knots.windows(2).all(|w| w[0] <= w[1])
-            && self.multiplicities.iter().all(|m| *m > 0)
+            && valid_bspline_axis(&self.knots, &self.multiplicities, self.control_points.len(), self.degree, self.periodic)
             && (!self.rational || self.weights.len() == self.control_points.len())
             && (self.weights.is_empty() || self.weights.iter().all(|w| w.is_finite() && *w > 0.0))
     }
