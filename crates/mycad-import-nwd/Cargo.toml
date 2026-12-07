@@ -1,0 +1,9 @@
+[package]
+name = "mycad-import-nwd"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cadrum = { workspace = true }
+nwdc-rs = { git = "https://github.com/sohuevip-debug/nwdc-rs", rev = "bbd950e835e2d57a3879c6a88859ddc6cf7ca1ff" }
+mycad-import-types = { path = "../mycad-import-types" }
