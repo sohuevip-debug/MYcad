@@ -139,6 +139,10 @@ impl Document {
                     });
                 }
             }
+            let owned: BTreeSet<_> = definition.occurrences.iter().copied().collect();
+            if owned.len() != definition.occurrences.len() {
+                errors.push(ValidationError::DuplicateOwnedOccurrence(definition.id));
+            }
             for occurrence_id in &definition.occurrences {
                 match self.occurrences.iter().find(|item| item.id == *occurrence_id) {
                     None => errors.push(ValidationError::MissingOccurrence(*occurrence_id)),
@@ -156,13 +160,39 @@ impl Document {
                     definition: occurrence.definition,
                 });
             }
-            if let Some(parent) = occurrence.parent {
-                if !occurrence_ids.contains(&parent) {
-                    errors.push(ValidationError::OccurrenceMissingParent {
+            let definition = self.product_definitions.iter()
+                .find(|item| item.id == occurrence.definition);
+            if !definition.is_some_and(|item| item.occurrences.contains(&occurrence.id)) {
+                errors.push(ValidationError::OccurrenceDefinitionMismatch(occurrence.id));
+            }
+            if let Some(parent_id) = occurrence.parent {
+                match self.occurrences.iter().find(|item| item.id == parent_id) {
+                    None => errors.push(ValidationError::OccurrenceMissingParent {
                         occurrence: occurrence.id,
-                        parent,
-                    });
+                        parent: parent_id,
+                    }),
+                    Some(parent) => {
+                        let parent_definition = self.product_definitions.iter()
+                            .find(|item| item.id == parent.definition);
+                        if !parent_definition.is_some_and(|item| item.occurrences.contains(&occurrence.id)) {
+                            errors.push(ValidationError::OccurrenceParentDefinitionMismatch {
+                                occurrence: occurrence.id,
+                                parent: parent_id,
+                            });
+                        }
+                    }
                 }
+            }
+            let mut ancestry = BTreeSet::new();
+            let mut cursor = Some(occurrence.id);
+            while let Some(current) = cursor {
+                if !ancestry.insert(current) {
+                    errors.push(ValidationError::OccurrenceHierarchyCycle(occurrence.id));
+                    break;
+                }
+                cursor = self.occurrences.iter()
+                    .find(|item| item.id == current)
+                    .and_then(|item| item.parent);
             }
             if !occurrence.transform.is_finite() {
                 errors.push(ValidationError::NonFiniteOccurrenceTransform(occurrence.id));
@@ -466,6 +496,9 @@ pub enum ValidationError {
     OccurrenceMissingDefinition { occurrence: OccurrenceId, definition: ProductDefinitionId },
     OccurrenceMissingParent { occurrence: OccurrenceId, parent: OccurrenceId },
     NonFiniteOccurrenceTransform(OccurrenceId),
+    DuplicateOwnedOccurrence(ProductDefinitionId),
+    OccurrenceParentDefinitionMismatch { occurrence: OccurrenceId, parent: OccurrenceId },
+    OccurrenceHierarchyCycle(OccurrenceId),
     NativeAttributeOwnerMissing,
     InvalidNativeAttributeSet,
 }
