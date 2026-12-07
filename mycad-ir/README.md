@@ -42,3 +42,5 @@ The model is in-memory only. It does not serialize geometry and does not
 introduce a cache or database.
 
 - Explicit face-local loops and coedges preserve ordered boundary traversal and per-use edge orientation. Coedges can reference one p-curve or two branches for seam edges on periodic faces.
+
+- B-rep bodies group connected regions; each region identifies one outer shell and optional void shells. Loop continuity and coedge ownership are validated without requiring a geometry kernel.
