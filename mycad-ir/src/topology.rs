@@ -1,0 +1,360 @@
+//! Kernel-neutral boundary-representation topology.
+//!
+//! This module stores analytic/NURBS descriptors and topological incidence.
+//! It deliberately does not own OCCT objects or prescribe a serialized format.
+
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TopologyId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Forward,
+    Reversed,
+    Internal,
+    External,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point3(pub [f64; 3]);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Direction3(pub [f64; 3]);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParameterRange {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl ParameterRange {
+    pub fn is_valid(self) -> bool {
+        self.start.is_finite() && self.end.is_finite() && self.start <= self.end
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepTopology {
+    pub vertices: Vec<BRepVertex>,
+    pub edges: Vec<BRepEdge>,
+    pub wires: Vec<BRepWire>,
+    pub faces: Vec<BRepFace>,
+    pub shells: Vec<BRepShell>,
+    pub solids: Vec<BRepSolid>,
+    pub compounds: Vec<BRepCompound>,
+}
+
+impl BRepTopology {
+    pub fn validate(&self) -> Result<(), Vec<TopologyError>> {
+        let mut errors = Vec::new();
+        let mut ids = BTreeSet::new();
+
+        macro_rules! register_ids {
+            ($items:expr) => {
+                for item in $items {
+                    if !ids.insert(item.id) {
+                        errors.push(TopologyError::DuplicateId(item.id));
+                    }
+                }
+            };
+        }
+        register_ids!(&self.vertices);
+        register_ids!(&self.edges);
+        register_ids!(&self.wires);
+        register_ids!(&self.faces);
+        register_ids!(&self.shells);
+        register_ids!(&self.solids);
+        register_ids!(&self.compounds);
+
+        let vertex_ids: BTreeSet<_> = self.vertices.iter().map(|v| v.id).collect();
+        let edge_ids: BTreeSet<_> = self.edges.iter().map(|e| e.id).collect();
+        let wire_ids: BTreeSet<_> = self.wires.iter().map(|w| w.id).collect();
+        let face_ids: BTreeSet<_> = self.faces.iter().map(|f| f.id).collect();
+        let shell_ids: BTreeSet<_> = self.shells.iter().map(|s| s.id).collect();
+        let solid_ids: BTreeSet<_> = self.solids.iter().map(|s| s.id).collect();
+
+        for vertex in &self.vertices {
+            if !finite3(vertex.point.0) || !vertex.tolerance.is_finite() || vertex.tolerance < 0.0 {
+                errors.push(TopologyError::InvalidVertex(vertex.id));
+            }
+        }
+        for edge in &self.edges {
+            if edge.vertices.iter().any(|id| !vertex_ids.contains(id))
+                || !edge.range.is_valid()
+                || !edge.tolerance.is_finite()
+                || edge.tolerance < 0.0
+                || !edge.curve.is_valid()
+            {
+                errors.push(TopologyError::InvalidEdge(edge.id));
+            }
+        }
+        for wire in &self.wires {
+            if wire.edges.is_empty() || wire.edges.iter().any(|id| !edge_ids.contains(id)) {
+                errors.push(TopologyError::InvalidWire(wire.id));
+            }
+        }
+        for face in &self.faces {
+            if face.wires.is_empty()
+                || face.wires.iter().any(|id| !wire_ids.contains(id))
+                || !face.surface.is_valid()
+                || !face.tolerance.is_finite()
+                || face.tolerance < 0.0
+            {
+                errors.push(TopologyError::InvalidFace(face.id));
+            }
+        }
+        for shell in &self.shells {
+            if shell.faces.is_empty() || shell.faces.iter().any(|id| !face_ids.contains(id)) {
+                errors.push(TopologyError::InvalidShell(shell.id));
+            }
+        }
+        for solid in &self.solids {
+            if solid.shells.is_empty() || solid.shells.iter().any(|id| !shell_ids.contains(id)) {
+                errors.push(TopologyError::InvalidSolid(solid.id));
+            }
+        }
+        for compound in &self.compounds {
+            if compound.solids.iter().any(|id| !solid_ids.contains(id))
+                || compound.shells.iter().any(|id| !shell_ids.contains(id))
+                || compound.faces.iter().any(|id| !face_ids.contains(id))
+            {
+                errors.push(TopologyError::InvalidCompound(compound.id));
+            }
+        }
+
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepVertex {
+    pub id: TopologyId,
+    pub point: Point3,
+    pub tolerance: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepEdge {
+    pub id: TopologyId,
+    /// Zero, one, or two endpoint vertices (closed or degenerate edges may vary).
+    pub vertices: Vec<TopologyId>,
+    pub curve: CurveGeometry,
+    pub range: ParameterRange,
+    pub orientation: Orientation,
+    pub tolerance: f64,
+    pub is_closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepWire {
+    pub id: TopologyId,
+    pub edges: Vec<TopologyId>,
+    pub is_closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepFace {
+    pub id: TopologyId,
+    pub wires: Vec<TopologyId>,
+    pub surface: SurfaceGeometry,
+    pub orientation: Orientation,
+    pub tolerance: f64,
+    pub material_index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepShell {
+    pub id: TopologyId,
+    pub faces: Vec<TopologyId>,
+    pub is_closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepSolid {
+    pub id: TopologyId,
+    pub shells: Vec<TopologyId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BRepCompound {
+    pub id: TopologyId,
+    pub solids: Vec<TopologyId>,
+    pub shells: Vec<TopologyId>,
+    pub faces: Vec<TopologyId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CurveGeometry {
+    Line { origin: Point3, direction: Direction3 },
+    Circle { center: Point3, axis: Direction3, radius: f64 },
+    Ellipse { center: Point3, axis: Direction3, major_radius: f64, minor_radius: f64 },
+    BSpline(BSplineCurve),
+    Other { type_name: String },
+}
+
+impl CurveGeometry {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Line { origin, direction } => finite3(origin.0) && finite3(direction.0),
+            Self::Circle { center, axis, radius } =>
+                finite3(center.0) && finite3(axis.0) && radius.is_finite() && *radius > 0.0,
+            Self::Ellipse { center, axis, major_radius, minor_radius } =>
+                finite3(center.0) && finite3(axis.0) && major_radius.is_finite()
+                    && minor_radius.is_finite() && *major_radius >= *minor_radius
+                    && *minor_radius > 0.0,
+            Self::BSpline(curve) => curve.is_valid(),
+            Self::Other { .. } => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BSplineCurve {
+    pub degree: u8,
+    pub control_points: Vec<Point3>,
+    pub knots: Vec<f64>,
+    pub multiplicities: Vec<u32>,
+    pub weights: Vec<f64>,
+    pub periodic: bool,
+    pub rational: bool,
+}
+
+impl BSplineCurve {
+    fn is_valid(&self) -> bool {
+        self.degree > 0
+            && self.control_points.len() > self.degree as usize
+            && self.control_points.iter().all(|p| finite3(p.0))
+            && !self.knots.is_empty()
+            && self.knots.len() == self.multiplicities.len()
+            && self.knots.iter().all(|k| k.is_finite())
+            && self.knots.windows(2).all(|w| w[0] <= w[1])
+            && self.multiplicities.iter().all(|m| *m > 0)
+            && (!self.rational || self.weights.len() == self.control_points.len())
+            && (self.weights.is_empty() || self.weights.iter().all(|w| w.is_finite() && *w > 0.0))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SurfaceGeometry {
+    Plane { origin: Point3, normal: Direction3 },
+    Cylinder { origin: Point3, axis: Direction3, radius: f64 },
+    Cone { origin: Point3, axis: Direction3, semi_angle: f64 },
+    Sphere { center: Point3, radius: f64 },
+    Torus { center: Point3, axis: Direction3, major_radius: f64, minor_radius: f64 },
+    BSpline(BSplineSurface),
+    Other { type_name: String },
+}
+
+impl SurfaceGeometry {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Plane { origin, normal } => finite3(origin.0) && finite3(normal.0),
+            Self::Cylinder { origin, axis, radius } =>
+                finite3(origin.0) && finite3(axis.0) && radius.is_finite() && *radius > 0.0,
+            Self::Cone { origin, axis, semi_angle } =>
+                finite3(origin.0) && finite3(axis.0) && semi_angle.is_finite()
+                    && *semi_angle > 0.0 && *semi_angle < std::f64::consts::FRAC_PI_2,
+            Self::Sphere { center, radius } =>
+                finite3(center.0) && radius.is_finite() && *radius > 0.0,
+            Self::Torus { center, axis, major_radius, minor_radius } =>
+                finite3(center.0) && finite3(axis.0) && major_radius.is_finite()
+                    && minor_radius.is_finite() && *major_radius > *minor_radius
+                    && *minor_radius > 0.0,
+            Self::BSpline(surface) => surface.is_valid(),
+            Self::Other { .. } => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BSplineSurface {
+    pub u_degree: u8,
+    pub v_degree: u8,
+    pub control_points: Vec<Vec<Point3>>,
+    pub u_knots: Vec<f64>,
+    pub u_multiplicities: Vec<u32>,
+    pub v_knots: Vec<f64>,
+    pub v_multiplicities: Vec<u32>,
+    pub u_periodic: bool,
+    pub v_periodic: bool,
+    pub rational: bool,
+}
+
+impl BSplineSurface {
+    fn is_valid(&self) -> bool {
+        let rows = self.control_points.len();
+        let cols = self.control_points.first().map_or(0, Vec::len);
+        self.u_degree > 0 && self.v_degree > 0
+            && rows > self.u_degree as usize && cols > self.v_degree as usize
+            && self.control_points.iter().all(|row| row.len() == cols
+                && row.iter().all(|p| finite3(p.0)))
+            && valid_knots(&self.u_knots, &self.u_multiplicities)
+            && valid_knots(&self.v_knots, &self.v_multiplicities)
+    }
+}
+
+fn valid_knots(knots: &[f64], multiplicities: &[u32]) -> bool {
+    !knots.is_empty() && knots.len() == multiplicities.len()
+        && knots.iter().all(|k| k.is_finite())
+        && knots.windows(2).all(|w| w[0] <= w[1])
+        && multiplicities.iter().all(|m| *m > 0)
+}
+
+fn finite3(v: [f64; 3]) -> bool {
+    v.iter().all(|x| x.is_finite())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TopologyError {
+    DuplicateId(TopologyId),
+    InvalidVertex(TopologyId),
+    InvalidEdge(TopologyId),
+    InvalidWire(TopologyId),
+    InvalidFace(TopologyId),
+    InvalidShell(TopologyId),
+    InvalidSolid(TopologyId),
+    InvalidCompound(TopologyId),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_minimal_closed_solid_topology() {
+        let topology = BRepTopology {
+            vertices: vec![BRepVertex { id: TopologyId(1), point: Point3([0.0, 0.0, 0.0]), tolerance: 1e-7 }],
+            edges: vec![BRepEdge {
+                id: TopologyId(2), vertices: vec![TopologyId(1)], 
+                curve: CurveGeometry::Line { origin: Point3([0.0, 0.0, 0.0]), direction: Direction3([1.0, 0.0, 0.0]) },
+                range: ParameterRange { start: 0.0, end: 1.0 },
+                orientation: Orientation::Forward, tolerance: 1e-7, is_closed: false,
+            }],
+            wires: vec![BRepWire { id: TopologyId(3), edges: vec![TopologyId(2)], is_closed: true }],
+            faces: vec![BRepFace {
+                id: TopologyId(4), wires: vec![TopologyId(3)],
+                surface: SurfaceGeometry::Plane { origin: Point3([0.0, 0.0, 0.0]), normal: Direction3([0.0, 0.0, 1.0]) },
+                orientation: Orientation::Forward, tolerance: 1e-7, material_index: None,
+            }],
+            shells: vec![BRepShell { id: TopologyId(5), faces: vec![TopologyId(4)], is_closed: true }],
+            solids: vec![BRepSolid { id: TopologyId(6), shells: vec![TopologyId(5)] }],
+            compounds: vec![],
+        };
+        assert!(topology.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_broken_topology_references() {
+        let topology = BRepTopology {
+            vertices: vec![], edges: vec![], wires: vec![],
+            faces: vec![BRepFace {
+                id: TopologyId(1), wires: vec![TopologyId(999)],
+                surface: SurfaceGeometry::Sphere { center: Point3([0.0; 3]), radius: 1.0 },
+                orientation: Orientation::Forward, tolerance: 0.0, material_index: None,
+            }],
+            shells: vec![], solids: vec![], compounds: vec![],
+        };
+        assert_eq!(topology.validate(), Err(vec![TopologyError::InvalidFace(TopologyId(1))]));
+    }
+}

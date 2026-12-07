@@ -6,6 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod topology;
+use topology::BRepTopology;
+
 pub const IR_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,8 +101,15 @@ impl Document {
         }
 
         for (id, geometry) in &self.geometries {
-            if let GeometryData::TriangleMesh(mesh) = &geometry.data {
-                validate_mesh(*id, mesh, &self.materials, &mut errors);
+            match &geometry.data {
+                GeometryData::TriangleMesh(mesh) => {
+                    validate_mesh(*id, mesh, &self.materials, &mut errors);
+                }
+                GeometryData::BRep(topology) => {
+                    if topology.validate().is_err() {
+                        errors.push(ValidationError::InvalidBRepTopology(*id));
+                    }
+                }
             }
         }
 
@@ -252,15 +262,8 @@ pub struct Geometry {
 #[derive(Clone, Debug, PartialEq)]
 pub enum GeometryData {
     TriangleMesh(TriangleMesh),
-    /// Placeholder for native/exact geometry integration. No persistence format
-    /// or OCCT ownership model is imposed by this initial IR.
-    NativeReference(NativeGeometryReference),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NativeGeometryReference {
-    pub kernel: String,
-    pub handle: String,
+    /// Kernel-neutral B-Rep topology and analytic/NURBS geometry descriptors.
+    BRep(BRepTopology),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -361,6 +364,7 @@ pub enum ValidationError {
     InvalidMeshEdge(GeometryId),
     NonFiniteMeshPosition(GeometryId),
     InvalidMaterialReference { geometry: GeometryId, material: MaterialId },
+    InvalidBRepTopology(GeometryId),
 }
 
 fn validate_mesh(
