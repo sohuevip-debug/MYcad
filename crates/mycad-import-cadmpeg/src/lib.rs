@@ -166,7 +166,7 @@ fn walk_external_occurrences(
     definition_by_id: &HashMap<&str, &ProductDefinition>,
     occurrence_by_id: &HashMap<&str, &Occurrence>,
     active_paths: &mut HashSet<PathBuf>,
-    cache: &mut HashMap<(PathBuf, Option<String>), ImportOutput>,
+    cache: &mut HashMap<PathBuf, ImportOutput>,
     output: &mut Vec<ImportedModel>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), String> {
