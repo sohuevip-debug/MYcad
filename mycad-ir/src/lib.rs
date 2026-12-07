@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod topology;
+pub mod products;
 use topology::BRepTopology;
+use products::{ComponentOccurrence, OccurrenceId, ProductDefinition, ProductDefinitionId};
 
 pub const IR_SCHEMA_VERSION: u32 = 1;
 
@@ -20,6 +22,10 @@ pub struct Document {
     pub nodes: BTreeMap<NodeId, Node>,
     pub geometries: BTreeMap<GeometryId, Geometry>,
     pub materials: BTreeMap<MaterialId, Material>,
+    /// Reusable part and assembly definitions, separate from placed instances.
+    pub product_definitions: Vec<ProductDefinition>,
+    /// Assembly occurrences in source order.
+    pub occurrences: Vec<ComponentOccurrence>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -33,6 +39,8 @@ impl Document {
             nodes: BTreeMap::new(),
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),
+            product_definitions: Vec::new(),
+            occurrences: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -106,6 +114,53 @@ impl Document {
         for id in self.nodes.keys() {
             if !reached.contains(id) {
                 errors.push(ValidationError::UnreachableNode(*id));
+            }
+        }
+
+        let definition_ids: BTreeSet<_> = self.product_definitions.iter().map(|item| item.id).collect();
+        let occurrence_ids: BTreeSet<_> = self.occurrences.iter().map(|item| item.id).collect();
+        if definition_ids.len() != self.product_definitions.len() {
+            errors.push(ValidationError::DuplicateProductDefinitionId);
+        }
+        if occurrence_ids.len() != self.occurrences.len() {
+            errors.push(ValidationError::DuplicateOccurrenceId);
+        }
+        for definition in &self.product_definitions {
+            for geometry_id in &definition.geometries {
+                if !self.geometries.contains_key(geometry_id) {
+                    errors.push(ValidationError::ProductDefinitionMissingGeometry {
+                        definition: definition.id,
+                        geometry: *geometry_id,
+                    });
+                }
+            }
+            for occurrence_id in &definition.occurrences {
+                match self.occurrences.iter().find(|item| item.id == *occurrence_id) {
+                    None => errors.push(ValidationError::MissingOccurrence(*occurrence_id)),
+                    Some(occurrence) if occurrence.definition != definition.id => {
+                        errors.push(ValidationError::OccurrenceDefinitionMismatch(*occurrence_id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for occurrence in &self.occurrences {
+            if !definition_ids.contains(&occurrence.definition) {
+                errors.push(ValidationError::OccurrenceMissingDefinition {
+                    occurrence: occurrence.id,
+                    definition: occurrence.definition,
+                });
+            }
+            if let Some(parent) = occurrence.parent {
+                if !occurrence_ids.contains(&parent) {
+                    errors.push(ValidationError::OccurrenceMissingParent {
+                        occurrence: occurrence.id,
+                        parent,
+                    });
+                }
+            }
+            if !occurrence.transform.is_finite() {
+                errors.push(ValidationError::NonFiniteOccurrenceTransform(occurrence.id));
             }
         }
 
@@ -379,6 +434,14 @@ pub enum ValidationError {
     InvalidMaterialReference { geometry: GeometryId, material: MaterialId },
     InvalidBRepTopology(GeometryId),
     InvalidInstanceDefinition { instance: NodeId, definition: NodeId },
+    DuplicateProductDefinitionId,
+    DuplicateOccurrenceId,
+    MissingOccurrence(OccurrenceId),
+    OccurrenceDefinitionMismatch(OccurrenceId),
+    ProductDefinitionMissingGeometry { definition: ProductDefinitionId, geometry: GeometryId },
+    OccurrenceMissingDefinition { occurrence: OccurrenceId, definition: ProductDefinitionId },
+    OccurrenceMissingParent { occurrence: OccurrenceId, parent: OccurrenceId },
+    NonFiniteOccurrenceTransform(OccurrenceId),
 }
 
 fn validate_mesh(
