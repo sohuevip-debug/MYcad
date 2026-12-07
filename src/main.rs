@@ -1855,7 +1855,7 @@ impl MyCadApp {
             },
         )));
 
-        if response.hovered() {
+        if response.hovered() && !self.walk_mode {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
                 self.camera.distance = (self.camera.distance * (-scroll as f64 * 0.0015).exp())
@@ -1907,7 +1907,7 @@ impl MyCadApp {
             if left_key { movement -= right; }
             if up_key { movement += DVec3::Z; }
             if down_key { movement -= DVec3::Z; }
-            if movement.length_squared() > 1.0e-12 {
+            if !exit_key && movement.length_squared() > 1.0e-12 {
                 let eye = self.camera.target + direction * self.camera.distance;
                 let sprint_factor = if sprint { 3.0 } else { 1.0 };
                 let eye = eye + movement.normalize() * self.walk_speed as f64 * sprint_factor * (dt as f64).clamp(0.0, 0.05);
