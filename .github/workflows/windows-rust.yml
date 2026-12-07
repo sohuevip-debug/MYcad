@@ -17,6 +17,10 @@ permissions:
 jobs:
   check:
     runs-on: windows-latest
+    env:
+      # Use the system Git client for Git dependencies. This avoids libgit2's
+      # intermittent EOF failures when cloning larger public repositories.
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout repository without third-party actions
         shell: pwsh

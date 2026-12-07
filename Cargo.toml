@@ -26,9 +26,10 @@ cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a170bcf65dd9
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
 egui = "0.38"
 egui-wgpu = "0.38"
+# egui/eframe 0.38 currently use the wgpu 30 API; keep this major line aligned.
 wgpu = "30"
-bytemuck = { version = "1", features = ["derive"] }
-rfd = "0.16"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+rfd = "0.18.0"
 cadrum = { workspace = true }
 mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }

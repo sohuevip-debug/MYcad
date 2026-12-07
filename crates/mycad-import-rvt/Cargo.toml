@@ -5,6 +5,6 @@ edition = "2024"
 
 [dependencies]
 cadrum = { workspace = true }
-gltf = { version = "1.4", features = ["import"] }
-rvt = "0.27.0"
+gltf = { version = "1.4.1", features = ["import"] }
+rvt = "0.28.0"
 mycad-import-types = { path = "../mycad-import-types" }
