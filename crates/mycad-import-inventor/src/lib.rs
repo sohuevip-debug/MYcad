@@ -56,7 +56,7 @@ impl InventorDocument {
     ) -> Result<Vec<u8>, String> {
         let stream_path = stream_path.as_ref();
         let key = stream_path.to_string_lossy();
-        if !self.streams.iter().any(|stream| stream.path == key) {
+        if !self.streams.iter().any(|stream| stream.path == key.as_ref()) {
             return Err(format!("Inventor 文档中不存在数据流：{key}"));
         }
 
