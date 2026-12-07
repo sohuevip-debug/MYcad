@@ -433,6 +433,85 @@ impl BRepTopology {
         })
     }
 
+    /// Checks traversal orientation across edges shared by two shell faces.
+    /// Face orientation is composed with the local coedge/wire-use orientation.
+    /// Legacy edge-only wires have no per-use direction and are reported as
+    /// unknown rather than guessed.
+    pub fn shell_orientation_report(&self, shell_id: TopologyId) -> Option<ShellOrientationReport> {
+        let shell = self.shells.iter().find(|shell| shell.id == shell_id)?;
+        let shell_faces: BTreeSet<_> = shell.faces.iter().copied().collect();
+        let mut by_edge = BTreeMap::<TopologyId, Vec<ShellOrientedUse>>::new();
+
+        for face in self.faces.iter().filter(|face| shell_faces.contains(&face.id)) {
+            let mut uses = Vec::<(TopologyId, Option<Orientation>)>::new();
+            if self.loops.iter().any(|item| item.face == face.id) {
+                for boundary_loop in self.loops.iter().filter(|item| item.face == face.id) {
+                    for coedge_id in &boundary_loop.coedges {
+                        if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
+                            uses.push((coedge.edge, Some(coedge.orientation)));
+                        }
+                    }
+                }
+            } else if !face.wires.is_empty() {
+                for wire_id in &face.wires {
+                    if let Some(wire) = self.wires.iter().find(|wire| wire.id == *wire_id) {
+                        if wire.edge_uses.is_empty() {
+                            uses.extend(wire.edges.iter().map(|edge| (*edge, None)));
+                        } else {
+                            uses.extend(wire.edge_uses.iter().map(|item| (item.edge, Some(item.orientation))));
+                        }
+                    }
+                }
+            } else {
+                uses.extend(face.edge_curves.iter().map(|item| (item.edge, Some(item.orientation))));
+            }
+
+            for (edge, local_orientation) in uses {
+                let effective = match (face.orientation, local_orientation) {
+                    (Orientation::Forward, Some(Orientation::Forward))
+                    | (Orientation::Reversed, Some(Orientation::Reversed)) => Some(Orientation::Forward),
+                    (Orientation::Forward, Some(Orientation::Reversed))
+                    | (Orientation::Reversed, Some(Orientation::Forward)) => Some(Orientation::Reversed),
+                    _ => None,
+                };
+                by_edge.entry(edge).or_default().push(ShellOrientedUse {
+                    face: face.id,
+                    local_orientation,
+                    effective_orientation: effective,
+                });
+            }
+        }
+
+        let edges: Vec<_> = by_edge.into_iter().map(|(edge, uses)| {
+            let distinct_faces: BTreeSet<_> = uses.iter().map(|item| item.face).collect();
+            let classification = if uses.len() == 2 && distinct_faces.len() == 2 {
+                match (uses[0].effective_orientation, uses[1].effective_orientation) {
+                    (Some(a), Some(b)) if a != b => ShellOrientationKind::Consistent,
+                    (Some(_), Some(_)) => ShellOrientationKind::Conflict,
+                    _ => ShellOrientationKind::Unknown,
+                }
+            } else if uses.len() == 2 && distinct_faces.len() == 1 {
+                ShellOrientationKind::Seam
+            } else if uses.len() == 1 {
+                ShellOrientationKind::Boundary
+            } else if uses.len() > 2 || distinct_faces.len() > 2 {
+                ShellOrientationKind::NonManifold
+            } else {
+                ShellOrientationKind::Unknown
+            };
+            ShellEdgeOrientation { edge, uses, classification }
+        }).collect();
+
+        let conflicting_edges = edges.iter()
+            .filter(|item| item.classification == ShellOrientationKind::Conflict)
+            .map(|item| item.edge).collect();
+        let unknown_edges = edges.iter()
+            .filter(|item| item.classification == ShellOrientationKind::Unknown)
+            .map(|item| item.edge).collect();
+
+        Some(ShellOrientationReport { shell: shell_id, edges, conflicting_edges, unknown_edges })
+    }
+
     /// Builds face adjacency from shared topological edges without storing a
     /// second, potentially stale copy of the incidence graph.
     pub fn face_adjacency(&self) -> Vec<FaceAdjacency> {
@@ -463,6 +542,38 @@ impl BRepTopology {
 pub struct EdgeFaceUse {
     pub edge: TopologyId,
     pub face: TopologyId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellOrientationKind {
+    Consistent,
+    Conflict,
+    Boundary,
+    Seam,
+    NonManifold,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellOrientedUse {
+    pub face: TopologyId,
+    pub local_orientation: Option<Orientation>,
+    pub effective_orientation: Option<Orientation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellEdgeOrientation {
+    pub edge: TopologyId,
+    pub uses: Vec<ShellOrientedUse>,
+    pub classification: ShellOrientationKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellOrientationReport {
+    pub shell: TopologyId,
+    pub edges: Vec<ShellEdgeOrientation>,
+    pub conflicting_edges: Vec<TopologyId>,
+    pub unknown_edges: Vec<TopologyId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
