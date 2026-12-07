@@ -146,13 +146,30 @@ fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
     root
 }
 
+fn tree_node_matches(node: &ModelTreeNode, models: &[ModelItem], needle: &str) -> bool {
+    let needle = needle.to_lowercase();
+    node.name.to_lowercase().contains(&needle)
+        || node.direct_model_indices.iter().any(|&index| {
+            models.get(index).is_some_and(|model| {
+                model.name.to_lowercase().contains(&needle)
+                    || model.hierarchy.iter().any(|part| part.to_lowercase().contains(&needle))
+            })
+        })
+        || node.children.iter().any(|child| tree_node_matches(child, models, &needle))
+}
+
 fn draw_model_tree_node(
     ui: &mut egui::Ui,
     node: &ModelTreeNode,
     models: &[ModelItem],
+    selected_model: Option<usize>,
+    filter: &str,
     actions: &mut Vec<ModelTreeAction>,
 ) {
     for child in &node.children {
+        if !filter.is_empty() && !tree_node_matches(child, models, filter) {
+            continue;
+        }
         let all_visible = !child.model_indices.is_empty()
             && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
         let mut visible = all_visible;
@@ -183,7 +200,7 @@ fn draw_model_tree_node(
                     .show(row_ui, |ui| {
                         ui.set_max_width(row_width);
                         ui.set_min_width(0.0);
-                        draw_model_tree_node(ui, child, models, actions)
+                        draw_model_tree_node(ui, child, models, selected_model, filter, actions)
                     });
                 header.header_response.on_hover_text(&child.name);
             });
@@ -192,7 +209,12 @@ fn draw_model_tree_node(
     for &index in &node.direct_model_indices {
         let Some(model) = models.get(index) else { continue };
         let mut visible = model.visible;
-        let mut selected = false;
+        if !filter.is_empty()
+            && !model.name.to_lowercase().contains(&filter.to_lowercase())
+            && !model.hierarchy.iter().any(|part| part.to_lowercase().contains(&filter.to_lowercase()))
+        {
+            continue;
+        }
         let row_width = ui.available_width().clamp(1.0, 340.0);
         ui.scope(|row_ui| {
             row_ui.set_width(row_width);
@@ -205,15 +227,15 @@ fn draw_model_tree_node(
                 }
                 let label_width = row_ui.available_width().max(1.0);
                 let response = row_ui.add_sized(
-                    [label_width, 20.0],
-                    egui::Label::new(format!("◇ {}", model.name)).truncate(),
+                    [label_width, 22.0],
+                    egui::Button::new(format!("◇ {}", model.name))
+                        .selected(selected_model == Some(index)),
                 );
-                selected = response.on_hover_text(&model.name).clicked();
+                if response.on_hover_text(&model.name).clicked() {
+                    actions.push(ModelTreeAction::Select(index));
+                }
             });
         });
-        if selected {
-            actions.push(ModelTreeAction::Select(index));
-        }
     }
 }
 
@@ -736,6 +758,7 @@ impl CallbackTrait for ViewportCallback {
 struct MyCadApp {
     models: Vec<ModelItem>,
     model_tree_cache: Option<ModelTreeNode>,
+    tree_filter: String,
     meshes: Vec<Mesh>,
     total_triangles: usize,
     visible_triangles: usize,
@@ -784,6 +807,7 @@ impl MyCadApp {
         let mut app = Self {
             models: Vec::new(),
             model_tree_cache: None,
+            tree_filter: String::new(),
             meshes: Vec::new(),
             total_triangles: 0,
             visible_triangles: 0,
@@ -2069,6 +2093,16 @@ impl eframe::App for MyCadApp {
                     ui.label(egui::RichText::new(self.models.len().to_string()).weak().size(10.0));
                 });
                 ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("⌕").color(Color32::from_rgb(145, 165, 190)));
+                    ui.add_sized([panel_width - 76.0, 24.0],
+                        egui::TextEdit::singleline(&mut self.tree_filter)
+                            .hint_text("搜索零件、构件或层级…")
+                            .margin(egui::Margin::symmetric(6, 3)));
+                    if !self.tree_filter.is_empty() && ui.small_button("×").on_hover_text("清除搜索").clicked() {
+                        self.tree_filter.clear();
+                    }
+                });
+                ui.horizontal(|ui| {
                     if ui.small_button("全部显示").clicked() {
                         for model in &mut self.models {
                             model.visible = true;
@@ -2108,7 +2142,7 @@ impl eframe::App for MyCadApp {
                             ui.set_width(panel_width);
                             ui.set_max_width(340.0);
                             ui.set_min_width(0.0);
-                            draw_model_tree_node(ui, tree, &self.models, &mut tree_actions);
+                            draw_model_tree_node(ui, tree, &self.models, self.selected_model, self.tree_filter.trim(), &mut tree_actions);
                         });
                 }
                 for action in tree_actions {
