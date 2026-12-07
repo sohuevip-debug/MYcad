@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod topology;
 pub mod products;
+pub mod attributes;
+use attributes::{AttributeOwner, NativeAttributeSet};
 use topology::BRepTopology;
 use products::{ComponentOccurrence, OccurrenceId, ProductDefinition, ProductDefinitionId};
 
@@ -26,6 +28,8 @@ pub struct Document {
     pub product_definitions: Vec<ProductDefinition>,
     /// Assembly occurrences in source order.
     pub occurrences: Vec<ComponentOccurrence>,
+    /// Original format-specific properties with source provenance and fidelity.
+    pub native_attributes: Vec<NativeAttributeSet>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -41,6 +45,7 @@ impl Document {
             materials: BTreeMap::new(),
             product_definitions: Vec::new(),
             occurrences: Vec::new(),
+            native_attributes: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -161,6 +166,25 @@ impl Document {
             }
             if !occurrence.transform.is_finite() {
                 errors.push(ValidationError::NonFiniteOccurrenceTransform(occurrence.id));
+            }
+        }
+
+        for set in &self.native_attributes {
+            let owner_exists = match set.owner {
+                AttributeOwner::Document => true,
+                AttributeOwner::Node(id) => self.nodes.contains_key(&id),
+                AttributeOwner::Geometry(id) => self.geometries.contains_key(&id),
+                AttributeOwner::Material(id) => self.materials.contains_key(&id),
+                AttributeOwner::ProductDefinition(id) => definition_ids.contains(&id),
+                AttributeOwner::Occurrence(id) => occurrence_ids.contains(&id),
+            };
+            if !owner_exists {
+                errors.push(ValidationError::NativeAttributeOwnerMissing);
+            }
+            if set.namespace.trim().is_empty()
+                || set.attributes.iter().any(|attribute| attribute.name.trim().is_empty())
+            {
+                errors.push(ValidationError::InvalidNativeAttributeSet);
             }
         }
 
@@ -442,6 +466,8 @@ pub enum ValidationError {
     OccurrenceMissingDefinition { occurrence: OccurrenceId, definition: ProductDefinitionId },
     OccurrenceMissingParent { occurrence: OccurrenceId, parent: OccurrenceId },
     NonFiniteOccurrenceTransform(OccurrenceId),
+    NativeAttributeOwnerMissing,
+    InvalidNativeAttributeSet,
 }
 
 fn validate_mesh(
