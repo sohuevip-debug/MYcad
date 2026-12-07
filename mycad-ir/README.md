@@ -40,3 +40,5 @@ on the existing MYcad application and workspace.
 
 The model is in-memory only. It does not serialize geometry and does not
 introduce a cache or database.
+
+- Explicit face-local loops and coedges preserve ordered boundary traversal and per-use edge orientation. Coedges can reference one p-curve or two branches for seam edges on periodic faces.
