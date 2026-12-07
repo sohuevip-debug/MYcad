@@ -107,7 +107,7 @@ impl BRepTopology {
             }
         }
         for coedge in &self.coedges {
-            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || (coedge.pcurve_indices.len() == 2 && coedge.pcurve_indices[0] == coedge.pcurve_indices[1]) { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
+            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || (coedge.pcurve_indices.len() == 2 && coedge.pcurve_indices[0] == coedge.pcurve_indices[1]) || (coedge.orientation != Orientation::Forward && coedge.orientation != Orientation::Reversed) { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
         }
         let mut owned_coedges = BTreeSet::new();
         for boundary_loop in &self.loops {
@@ -202,9 +202,10 @@ impl BRepTopology {
         for region in &self.regions {
             let mut region_shells = BTreeSet::new();
             if !shell_ids.contains(&region.outer_shell)
+                || self.shells.iter().find(|shell| shell.id == region.outer_shell).map_or(true, |shell| !shell.is_closed)
                 || !region_shells.insert(region.outer_shell)
                 || !owned_region_shells.insert(region.outer_shell)
-                || region.void_shells.iter().any(|id| !shell_ids.contains(id) || !region_shells.insert(*id) || !owned_region_shells.insert(*id))
+                || region.void_shells.iter().any(|id| !shell_ids.contains(id) || self.shells.iter().find(|shell| shell.id == *id).map_or(true, |shell| !shell.is_closed) || !region_shells.insert(*id) || !owned_region_shells.insert(*id))
             {
                 errors.push(TopologyError::InvalidRegion(region.id));
             }
