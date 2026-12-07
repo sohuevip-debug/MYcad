@@ -62,6 +62,55 @@ pub struct SegmentMetadataHeader {
     pub version: u16,
 }
 
+/// The complete uncompressed declaration before an RSe metadata body.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SegmentMetadataPreamble {
+    pub declaration: SegmentMetadataHeader,
+    pub header_values: [u16; 8],
+    pub display_name: String,
+    pub segment_id: [u8; 16],
+    pub state_words: [u32; 3],
+    pub created: String,
+    pub modified: String,
+    pub body_form: u8,
+    pub compressed_body_offset: usize,
+    pub compressed_body_len: usize,
+}
+
+/// One entry in the metadata block-size table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MetadataBlockDescriptor {
+    pub ordinal: u32,
+    pub stored: bool,
+    pub payload_len: u32,
+}
+
+/// One record type selected by the low byte of a Bulk record selector.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MetadataTypeDescriptor {
+    pub index: u32,
+    pub id: [u8; 16],
+    pub fields: [(u16, u32); 2],
+}
+
+/// Bounded extent summary for one of the eleven metadata sections.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MetadataSectionSummary {
+    pub number: u8,
+    pub discriminator: u32,
+    pub payload_len: usize,
+}
+
+/// Block and type tables recovered from an expanded RSe metadata body.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SegmentMetadataTables {
+    pub prefix: [u16; 7],
+    pub blocks: Vec<MetadataBlockDescriptor>,
+    pub types: Vec<MetadataTypeDescriptor>,
+    pub sections: Vec<MetadataSectionSummary>,
+    pub terminal_id: [u8; 16],
+}
+
 /// The fixed 18-byte envelope at the start of an RSe bulk stream.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SegmentBulkHeader {
@@ -150,7 +199,7 @@ impl InventorDocument {
     /// Open and index an IPT/IAM compound document.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
-        let mut compound = cfb::open(path)
+        let compound = cfb::open(path)
             .map_err(|error| format!("Inventor CFB 容器打开失败：{}：{error}", path.display()))?;
 
         let entries = compound
@@ -218,7 +267,7 @@ impl InventorDocument {
                 StreamRole::SegmentMetadata | StreamRole::SegmentBulk => {
                     if let Some(name) = direct_rse_child(&normalized) {
                         if let Some((prefix, token)) = segment_child(name) {
-                            let pair = segments.entry(token.to_string()).or_default();
+                            let pair = segments.entry(token.to_ascii_lowercase()).or_default();
                             if prefix == 'M' || prefix == 'm' {
                                 pair.0 = Some(stream.path.clone());
                             } else {
@@ -265,7 +314,7 @@ impl InventorDocument {
             return Err(format!("Inventor 文档中不存在数据流：{key}"));
         }
 
-        let mut stream = self.compound.open_stream(stream_path)
+        let stream = self.compound.open_stream(stream_path)
             .map_err(|error| format!("打开 Inventor 数据流 {key} 失败：{error}"))?;
         let declared_len = stream.len();
         if declared_len > max_bytes as u64 {
@@ -352,6 +401,31 @@ impl InventorDocument {
         }).collect()
     }
 
+    /// Parse block/type tables from an already expanded metadata body.
+    /// Compression is deliberately handled separately so callers can enforce
+    /// their own decompression budget before allocating the expanded bytes.
+    pub fn parse_expanded_metadata_tables(
+        &self,
+        expanded_body: &[u8],
+    ) -> Result<SegmentMetadataTables, String> {
+        parse_expanded_metadata_tables(expanded_body)
+    }
+
+    /// Inspect the complete metadata preamble while leaving the compressed body opaque.
+    pub fn inspect_segment_metadata_preambles(
+        &mut self,
+        max_stream_bytes: usize,
+    ) -> Vec<(String, Result<SegmentMetadataPreamble, String>)> {
+        let paths = self.inventory().segments.into_iter()
+            .filter_map(|pair| pair.metadata_stream)
+            .collect::<Vec<_>>();
+        paths.into_iter().map(|path| {
+            let parsed = self.read_stream(&path, max_stream_bytes)
+                .and_then(|bytes| parse_segment_metadata_preamble(&bytes));
+            (path, parsed)
+        }).collect()
+    }
+
     /// Inspect the fixed envelope of each paired B-stream without expanding it.
     pub fn inspect_segment_bulk_headers(
         &mut self,
@@ -408,7 +482,7 @@ mod tests {
 
     #[test]
     fn parses_empty_rse_registry_and_revision_table() {
-        let registry = [0u8; 12];
+        let registry = [0u8; 16];
         assert_eq!(parse_segment_registry_header(&registry), Ok(SegmentRegistryHeader {
             segments: Vec::new(), primary_ids: Vec::new(), secondary_ids: Vec::new(),
         }));
@@ -443,6 +517,75 @@ mod tests {
     }
 
     #[test]
+    fn parses_expanded_metadata_block_and_type_tables() {
+        let mut bytes = vec![0u8; 14];
+        // One stored block with a three-byte record payload.
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0x8000_0003u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        // Empty metadata sections 2 and 3.
+        for _ in 0..2 {
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&4u32.to_le_bytes());
+        }
+        // One 28-byte type descriptor.
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x33; 16]);
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&42u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&84u32.to_le_bytes());
+        bytes.extend_from_slice(&32u32.to_le_bytes());
+        // The section-4 footer is also section 5's back-span; section 5 is empty.
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        // Reverse-linked sections 6..10 are empty; section 11 has a fixed 72-byte body.
+        for _ in 0..5 {
+            bytes.extend_from_slice(&4u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x5A; 0x48]);
+        bytes.extend_from_slice(&[0xA5; 16]);
+        let parsed = parse_expanded_metadata_tables(&bytes).unwrap();
+        assert_eq!(parsed.blocks.len(), 1);
+        assert!(parsed.blocks[0].stored);
+        assert_eq!(parsed.blocks[0].payload_len, 3);
+        assert_eq!(parsed.types.len(), 1);
+        assert_eq!(parsed.types[0].id, [0x33; 16]);
+        assert_eq!(parsed.types[0].fields, [(1, 42), (2, 84)]);
+        assert_eq!(parsed.sections.len(), 11);
+        assert_eq!(parsed.sections[10].payload_len, 0x48);
+    }
+
+    #[test]
+    fn parses_complete_rse_metadata_preamble() {
+        let marker = b"RSe Meta Stream Version 8";
+        let mut bytes = (marker.len() as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(marker);
+        bytes.extend_from_slice(&8u16.to_le_bytes());
+        for value in 0u16..8 { bytes.extend_from_slice(&value.to_le_bytes()); }
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[b'P', 0, b'1', 0]);
+        bytes.extend_from_slice(&[0x22; 16]);
+        for value in [10u32, 11, 12] { bytes.extend_from_slice(&value.to_le_bytes()); }
+        let created = b"2026-12-07";
+        bytes.extend_from_slice(&(created.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(created);
+        let modified = b"2026-12-08";
+        bytes.extend_from_slice(&(modified.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(modified);
+        bytes.push(1);
+        bytes.extend_from_slice(&[0x78, 0x9c, 0x03, 0x00]);
+        let parsed = parse_segment_metadata_preamble(&bytes).unwrap();
+        assert_eq!(parsed.display_name, "P1");
+        assert_eq!(parsed.created, "2026-12-07");
+        assert_eq!(parsed.body_form, 1);
+        assert_eq!(parsed.compressed_body_len, 4);
+        assert_eq!(bytes[parsed.compressed_body_offset], 0x78);
+    }
+
+    #[test]
     fn parses_rse_bulk_envelope_header() {
         let mut bytes = vec![0xA5; 16];
         bytes.extend_from_slice(&0x0101u16.to_le_bytes());
@@ -460,7 +603,7 @@ mod tests {
 }
 
 fn normalize_path(path: &str) -> String {
-    path.trim_start_matches(['\\\\', '/']).replace('\\\\', "/")
+    path.trim_start_matches(|ch| ch == '\\' || ch == '/').replace('\\', "/")
 }
 
 fn classify_path(path: &str, kind: DirectoryEntryKind) -> StreamRole {
@@ -623,6 +766,13 @@ struct ByteCursor<'a> {
 impl<'a> ByteCursor<'a> {
     fn new(bytes: &'a [u8]) -> Self { Self { bytes, offset: 0 } }
 
+    fn at(bytes: &'a [u8], offset: usize) -> Result<Self, String> {
+        if offset > bytes.len() {
+            return Err(format!("cursor offset {offset} exceeds {} bytes", bytes.len()));
+        }
+        Ok(Self { bytes, offset })
+    }
+
     fn take(&mut self, len: usize, field: &str) -> Result<&'a [u8], String> {
         let end = self.offset.checked_add(len)
             .ok_or_else(|| format!("{field} offset overflow"))?;
@@ -654,6 +804,14 @@ impl<'a> ByteCursor<'a> {
             return Err(format!("{field} exceeds {maximum}: {value}"));
         }
         Ok(value)
+    }
+
+    fn utf8(&mut self, field: &str, maximum: usize) -> Result<String, String> {
+        let count = self.count(field, maximum)?;
+        let bytes = self.take(count, field)?;
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| format!("{field} contains invalid UTF-8"))
     }
 
     fn utf16(&mut self, field: &str, maximum: usize) -> Result<String, String> {
@@ -710,6 +868,148 @@ fn parse_segment_bulk_header(bytes: &[u8]) -> Result<SegmentBulkHeader, String> 
         prefix,
         form,
         compression_method: (form >> 8) as u8,
+    })
+}
+
+fn parse_expanded_metadata_tables(bytes: &[u8]) -> Result<SegmentMetadataTables, String> {
+    const META_PREFIX_BYTES: usize = 14;
+    const TERMINAL_ID_BYTES: usize = 16;
+    const SECTION_11_PAYLOAD_BYTES: usize = 0x48;
+    const MAX_TABLE_ENTRIES: usize = 1_000_000;
+
+    let mut cursor = ByteCursor::new(bytes);
+    let mut prefix = [0u16; 7];
+    for value in &mut prefix { *value = cursor.u16("metadata prefix")?; }
+    let (block_count, block_bytes, section_1_footer) =
+        read_counted_section(&mut cursor, 4, "block-size table", MAX_TABLE_ENTRIES)?;
+    let (section_2_count, section_2_bytes, _) =
+        read_counted_section(&mut cursor, 10, "metadata section 2", MAX_TABLE_ENTRIES)?;
+    let (section_3_count, section_3_bytes, _) =
+        read_counted_section(&mut cursor, 28, "metadata section 3", MAX_TABLE_ENTRIES)?;
+    let (type_count, type_bytes, section_4_footer) =
+        read_counted_section(&mut cursor, 28, "type table", MAX_TABLE_ENTRIES)?;
+
+    let terminal_start = bytes.len().checked_sub(TERMINAL_ID_BYTES)
+        .ok_or_else(|| "expanded metadata body is missing terminal id".to_string())?;
+    let terminal_id: [u8; 16] = bytes[terminal_start..]
+        .try_into().map_err(|_| "metadata terminal id is truncated".to_string())?;
+    let mut reverse_end = terminal_start;
+    let mut previous_payload_len = SECTION_11_PAYLOAD_BYTES;
+    let mut reverse_sections = Vec::with_capacity(7);
+    for number in (5u8..=11).rev() {
+        let header = reverse_end.checked_sub(8)
+            .and_then(|end| end.checked_sub(previous_payload_len))
+            .ok_or_else(|| format!("metadata section {number} chain underflows"))?;
+        let mut back = ByteCursor::at(bytes, header)?;
+        let previous_span = usize::try_from(back.u32("metadata section back span")?)
+            .map_err(|_| "metadata section back span exceeds platform range".to_string())?;
+        let discriminator = back.u32("metadata section discriminator")?;
+        if previous_span < 4 {
+            return Err(format!("metadata section {number} has invalid back span {previous_span}"));
+        }
+        let payload_start = header + 8;
+        reverse_sections.push(MetadataSectionSummary {
+            number, discriminator, payload_len: reverse_end - payload_start,
+        });
+        reverse_end = header;
+        previous_payload_len = previous_span - 4;
+    }
+    if reverse_end != section_4_footer {
+        return Err(format!(
+            "metadata section chain ends at {reverse_end}, expected section 4 footer at {section_4_footer}"
+        ));
+    }
+    let expected_section_1_footer = META_PREFIX_BYTES.checked_add(4)
+        .and_then(|v| v.checked_add(block_count.checked_mul(4)?))
+        .ok_or_else(|| "block table footer offset overflow".to_string())?;
+    if section_1_footer != expected_section_1_footer {
+        return Err(format!("block table footer at {section_1_footer}, expected {expected_section_1_footer}"));
+    }
+
+    let mut blocks = Vec::with_capacity(block_count);
+    let mut block_cursor = ByteCursor::new(block_bytes);
+    for ordinal in 0..block_count {
+        let encoded = block_cursor.u32("block-size entry")?;
+        blocks.push(MetadataBlockDescriptor {
+            ordinal: u32::try_from(ordinal).map_err(|_| "block ordinal exceeds u32".to_string())?,
+            stored: encoded & 0x8000_0000 != 0,
+            payload_len: encoded & 0x7fff_ffff,
+        });
+    }
+
+    let mut types = Vec::with_capacity(type_count);
+    let mut type_cursor = ByteCursor::new(type_bytes);
+    for index in 0..type_count {
+        let id = type_cursor.array::<16>("type descriptor id")?;
+        let fields = [
+            (type_cursor.u16("type descriptor field 0 key")?, type_cursor.u32("type descriptor field 0 value")?),
+            (type_cursor.u16("type descriptor field 1 key")?, type_cursor.u32("type descriptor field 1 value")?),
+        ];
+        types.push(MetadataTypeDescriptor {
+            index: u32::try_from(index).map_err(|_| "type index exceeds u32".to_string())?,
+            id, fields,
+        });
+    }
+    let mut sections = vec![
+        MetadataSectionSummary { number: 1, discriminator: block_count as u32, payload_len: block_bytes.len() },
+        MetadataSectionSummary { number: 2, discriminator: section_2_count as u32, payload_len: section_2_bytes.len() },
+        MetadataSectionSummary { number: 3, discriminator: section_3_count as u32, payload_len: section_3_bytes.len() },
+        MetadataSectionSummary { number: 4, discriminator: type_count as u32, payload_len: type_bytes.len() },
+    ];
+    reverse_sections.reverse();
+    sections.extend(reverse_sections);
+    let _ = cursor;
+    Ok(SegmentMetadataTables { prefix, blocks, types, sections, terminal_id })
+}
+
+fn read_counted_section<'a>(
+    cursor: &mut ByteCursor<'a>,
+    item_width: usize,
+    field: &str,
+    maximum: usize,
+) -> Result<(usize, &'a [u8], usize), String> {
+    let count = cursor.count(field, maximum)?;
+    let payload_len = count.checked_mul(item_width)
+        .ok_or_else(|| format!("{field} payload length overflow"))?;
+    let payload = cursor.take(payload_len, field)?;
+    let footer_offset = cursor.offset;
+    let span = usize::try_from(cursor.u32(field)?)
+        .map_err(|_| format!("{field} span exceeds platform range"))?;
+    let expected = 4usize.checked_add(payload_len)
+        .ok_or_else(|| format!("{field} span overflow"))?;
+    if span != expected {
+        return Err(format!("{field} span is {span}, expected {expected}"));
+    }
+    Ok((count, payload, footer_offset))
+}
+
+fn parse_segment_metadata_preamble(bytes: &[u8]) -> Result<SegmentMetadataPreamble, String> {
+    let declaration = parse_segment_metadata_header(bytes)?;
+    let mut cursor = ByteCursor::new(bytes);
+    let marker_len = cursor.count("RSe metadata marker length", 256)?;
+    cursor.skip(marker_len, "RSe metadata marker")?;
+    let _version = cursor.u16("RSe metadata version")?;
+    let mut header_values = [0u16; 8];
+    for value in &mut header_values {
+        *value = cursor.u16("RSe metadata header value")?;
+    }
+    let display_name = cursor.utf16("RSe metadata display name", 16_384)?;
+    let segment_id = cursor.array::<16>("RSe metadata segment id")?;
+    let mut state_words = [0u32; 3];
+    for value in &mut state_words {
+        *value = cursor.u32("RSe metadata state word")?;
+    }
+    let created = cursor.utf8("RSe metadata creation timestamp", 256)?;
+    let modified = cursor.utf8("RSe metadata modification timestamp", 256)?;
+    let body_form = cursor.array::<1>("RSe metadata body form")?[0];
+    let compressed_body_offset = cursor.offset;
+    let compressed_body_len = bytes.len().saturating_sub(compressed_body_offset);
+    if compressed_body_len == 0 {
+        return Err("RSe metadata stream has no compressed body".into());
+    }
+    Ok(SegmentMetadataPreamble {
+        declaration, header_values, display_name, segment_id, state_words,
+        created, modified, body_form, compressed_body_offset, compressed_body_len,
     })
 }
 
