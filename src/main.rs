@@ -1139,11 +1139,6 @@ impl MyCadApp {
                 match message {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
-                        let document_name = self.loading_path.as_ref()
-                            .and_then(|path| path.file_name())
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("STEP 文档")
-                            .to_string();
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
                             hierarchy_keys: metrics.hierarchy_keys,
