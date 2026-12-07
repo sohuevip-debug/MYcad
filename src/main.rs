@@ -1949,6 +1949,34 @@ impl eframe::App for MyCadApp {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
+                ui.menu_button("模型", |ui| {
+                    if ui.button("全部显示").clicked() {
+                        for model in &mut self.models { model.visible = true; }
+                        self.visible_model_count = self.models.len();
+                        self.visible_triangles = self.total_triangles;
+                        self.mark_all_models_dirty();
+                        self.grid_dirty = true;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                        ui.close();
+                    }
+                    if ui.button("全部隐藏").clicked() {
+                        for model in &mut self.models { model.visible = false; }
+                        self.visible_model_count = 0;
+                        self.visible_triangles = 0;
+                        self.selected_model = None;
+                        self.selected_face = None;
+                        self.selected_edge = None;
+                        self.mark_all_models_dirty();
+                        self.grid_dirty = true;
+                        self.geometry_dirty = true;
+                        self.render_dirty = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.label(format!("实体数：{}", self.models.len()));
+                    ui.label(format!("可见：{}", self.visible_model_count));
+                });
                 ui.menu_button("视图", |ui| {
                     if ui.button("适合窗口").clicked() {
                         self.fit_all();
