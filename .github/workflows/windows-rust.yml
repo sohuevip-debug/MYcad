@@ -12,14 +12,12 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
     runs-on: windows-latest
     env:
-      # Use the system Git client for Git dependencies. This avoids libgit2's
-      # intermittent EOF failures when cloning larger public repositories.
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout repository without third-party actions
@@ -85,10 +83,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "release build failed" }
           if (!(Test-Path target\release\mycad.exe)) { throw "release executable was not produced" }
 
-      - name: Stage and publish executable in mycad directory
+      - name: Stage Windows executable
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path mycad | Out-Null
@@ -101,18 +97,13 @@ jobs:
             "RVM parser: in-process Rust"
             "Built at (UTC): $(Get-Date -AsUTC -Format o)"
           ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A mycad Cargo.lock
-          if ($LASTEXITCODE -ne 0) { throw "git add failed" }
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 1) {
-            git commit -m "Publish MYcad Windows build"
-            if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
-            git push origin "HEAD:$env:GITHUB_REF_NAME"
-            if ($LASTEXITCODE -ne 0) { throw "git push failed" }
-          } elseif ($LASTEXITCODE -ne 0) {
-            throw "git diff failed"
-          } else {
-            Write-Host "The mycad directory already contains this exact build."
-          }
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MYcad-Windows-x86_64
+          path: |
+            mycad/mycad.exe
+            mycad/BUILD_INFO.txt
+          if-no-files-found: error
+          retention-days: 14
