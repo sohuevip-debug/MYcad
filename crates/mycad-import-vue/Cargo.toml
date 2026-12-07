@@ -1,0 +1,10 @@
+[package]
+name = "mycad-import-vue"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cadrum = { workspace = true }
+glam = "0.30"
+mycad-import-types = { path = "../mycad-import-types" }
+vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "HEAD" }
