@@ -624,7 +624,7 @@ mod tests {
         std::fs::write(&assembly, b"").unwrap();
         std::fs::write(&part, b"").unwrap();
 
-        let resolved = resolve_external_path(&assembly, r"C:\old-machine\project\part.sldprt")
+        let resolved = resolve_external_path(&assembly, r"C:\old-machine\project\part.ipt")
             .unwrap();
         assert_eq!(resolved, part);
 
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn repeated_external_instances_keep_independent_world_placements() {
         let base = ImportedModel {
-            hierarchy: vec!["part.sldprt".into(), "Body".into()],
+            hierarchy: vec!["part.ipt".into(), "Body".into()],
             hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
             name: "Body".into(),
             bounds: [DVec3::new(1.0, 2.0, 3.0); 2],
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn reflected_external_instance_reverses_triangle_winding() {
         let mut model = ImportedModel {
-            hierarchy: vec!["part.sldprt".into(), "Body".into()],
+            hierarchy: vec!["part.ipt".into(), "Body".into()],
             hierarchy_keys: vec!["cadmpeg-document".into(), "body:1".into()],
             name: "Body".into(),
             bounds: [DVec3::ZERO; 2],
