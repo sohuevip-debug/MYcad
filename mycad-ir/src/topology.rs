@@ -105,12 +105,16 @@ impl BRepTopology {
             let pcurves_valid = coedge.pcurve_indices.iter().all(|index| self.faces.iter().any(|face| face.edge_curves.get(*index as usize).is_some_and(|pcurve| pcurve.edge == coedge.edge)));
             if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || !pcurves_valid { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
         }
+        let mut owned_coedges = BTreeSet::new();
         for boundary_loop in &self.loops {
             let face = self.faces.iter().find(|face| face.id == boundary_loop.face);
             if face.is_none() || boundary_loop.coedges.is_empty() || boundary_loop.coedges.iter().any(|id| !coedge_ids.contains(id)) {
                 errors.push(TopologyError::InvalidLoop(boundary_loop.id));
             } else if let Some(face) = face {
                 for coedge_id in &boundary_loop.coedges {
+                    if !owned_coedges.insert(*coedge_id) {
+                        errors.push(TopologyError::InvalidLoop(boundary_loop.id));
+                    }
                     if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
                         if coedge.pcurve_indices.iter().any(|index| face.edge_curves.get(*index as usize).map_or(true, |pcurve| pcurve.edge != coedge.edge)) {
                             errors.push(TopologyError::InvalidLoop(boundary_loop.id));
