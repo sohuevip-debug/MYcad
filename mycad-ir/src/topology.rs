@@ -80,7 +80,7 @@ impl BRepTopology {
             }
         }
         for edge in &self.edges {
-            if edge.vertices.iter().any(|id| !vertex_ids.contains(id))
+            if edge.vertices.len() > 2 || edge.vertices.iter().any(|id| !vertex_ids.contains(id))
                 || !edge.range.is_valid()
                 || !edge.tolerance.is_finite()
                 || edge.tolerance < 0.0
@@ -97,7 +97,7 @@ impl BRepTopology {
         for face in &self.faces {
             if face.wires.is_empty()
                 || face.wires.iter().any(|id| !wire_ids.contains(id))
-                || !face.surface.is_valid()
+                || face.wire_roles.len() != face.wires.len()\n                || !face.surface.is_valid()
                 || !face.tolerance.is_finite()
                 || face.tolerance < 0.0
             {

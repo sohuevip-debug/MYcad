@@ -1,29 +1,40 @@
-# MYcad IR (standalone draft)
+# MYcad IR
 
-This directory contains the first implementation of MYcad's format-neutral,
-in-memory document model.
+Standalone, in-memory intermediate representation for MYcad's supported import
+formats: Inventor IPT/IAM, RVM, NWD/NWC, RVT, and VUE.
 
-## Scope
+## Design rules
 
-- Represent document metadata, assembly/tree nodes, transforms, geometry,
-  materials, source identities, and typed properties.
-- Preserve source hierarchy and repeated instances without flattening them.
-- Validate references and triangle-mesh integrity at the IR boundary.
-- Keep the crate independent from the application, OCCT bindings, importer
-  crates, databases, and on-disk cache formats.
+- Importers read the original source file and construct this model directly.
+- No disk cache, database, G3D layer, or intermediate persistence format.
+- Preserve assembly hierarchy, repeated instances, local transforms, source IDs,
+  properties, materials, and diagnostics.
+- Share geometry definitions by ID while keeping placement on each node instance.
+- Keep the core independent of OCCT and the application; exact geometry is
+  represented with kernel-neutral topology descriptors.
+- Do not flatten analytic or NURBS geometry into triangles when the source can
+  provide exact geometry.
+
+## Current model
+
+- Document, node, source identity, unit system, transform and typed properties.
+- Indexed triangle meshes with face IDs, edge classifications and per-triangle
+  material assignments.
+- B-Rep vertices, edges, wires (including outer/inner roles), faces, shells,
+  solids and compounds.
+- Analytic line/circle/ellipse and plane/cylinder/cone/sphere/torus descriptors.
+- B-spline curve and surface control data, knots, multiplicities and weights
+  (curve weights are retained when rational).
 
 ## Deliberately not integrated
 
-This crate is intentionally **not** listed in the root Cargo workspace and is
-not referenced by the application or any importer yet. It can be developed
-and checked independently from the existing MYcad build.
+This directory is not part of the root Cargo workspace and is not referenced
+by the application or any importer yet. The standalone crate can be built and
+tested with:
 
-## Initial geometry model
+```powershell
+cargo test --manifest-path mycad-ir/Cargo.toml
+```
 
-Triangle meshes are represented with indexed positions, optional vertex
-normals, per-triangle source-face identifiers, and optional material indices.
-The document tree refers to geometry by ID, allowing repeated component
-instances to share one geometry definition while retaining distinct transforms.
-
-Exact B-Rep ownership and OCCT handle lifetime will be designed in a later
-stage; this draft does not serialize geometry and does not introduce a cache.
+The model is in-memory only. It does not serialize geometry and does not
+introduce a cache or database.
