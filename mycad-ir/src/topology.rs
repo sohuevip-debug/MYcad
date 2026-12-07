@@ -508,7 +508,7 @@ impl BSplineCurve2D {
     fn is_valid(&self) -> bool {
         self.degree > 0 && self.control_points.len() > self.degree as usize
             && self.control_points.iter().all(|p| finite2(p.0))
-            && valid_knots(&self.knots, &self.multiplicities)
+            && valid_bspline_axis(&self.knots, &self.multiplicities, self.control_points.len(), self.degree, self.periodic)
             && (!self.rational || self.weights.len() == self.control_points.len())
             && (self.weights.is_empty() || self.weights.iter().all(|w| w.is_finite() && *w > 0.0))
     }
@@ -692,17 +692,38 @@ impl BSplineSurface {
         };
         self.u_degree > 0 && self.v_degree > 0
             && control_grid_valid
-            && valid_knots(&self.u_knots, &self.u_multiplicities)
-            && valid_knots(&self.v_knots, &self.v_multiplicities)
+            && valid_bspline_axis(&self.u_knots, &self.u_multiplicities, rows, self.u_degree, self.u_periodic)
+            && valid_bspline_axis(&self.v_knots, &self.v_multiplicities, cols, self.v_degree, self.v_periodic)
             && weights_valid
     }
 }
 
-fn valid_knots(knots: &[f64], multiplicities: &[u32]) -> bool {
-    !knots.is_empty() && knots.len() == multiplicities.len()
-        && knots.iter().all(|k| k.is_finite())
-        && knots.windows(2).all(|w| w[0] <= w[1])
-        && multiplicities.iter().all(|m| *m > 0)
+/// Validates a compact knot vector against its pole count and degree.
+/// Non-periodic splines use the exact sum(multiplicities) = poles + degree + 1
+/// relation. Periodic representations vary between kernels, so only the
+/// conservative lower bound is enforced there.
+fn valid_bspline_axis(
+    knots: &[f64],
+    multiplicities: &[u32],
+    pole_count: usize,
+    degree: u8,
+    periodic: bool,
+) -> bool {
+    if degree == 0 || pole_count <= degree as usize || knots.len() < 2
+        || knots.len() != multiplicities.len()
+        || !knots.iter().all(|k| k.is_finite())
+        || !knots.windows(2).all(|w| w[0] < w[1])
+        || !multiplicities.iter().all(|m| *m > 0)
+    {
+        return false;
+    }
+    let sum: u64 = multiplicities.iter().map(|value| u64::from(*value)).sum();
+    let poles = pole_count as u64;
+    if periodic {
+        sum >= poles + 1
+    } else {
+        sum == poles + u64::from(degree) + 1
+    }
 }
 
 fn finite2(v: [f64; 2]) -> bool {
