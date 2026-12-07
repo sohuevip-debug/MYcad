@@ -1883,15 +1883,20 @@ impl MyCadApp {
         // First-person navigation is active only while the pointer is over the
         // viewport, preventing shortcuts from stealing input from dock panels.
         if self.walk_mode && response.hovered() {
-            let (forward_key, back_key, left_key, right_key, down_key, up_key, dt) = ui.ctx().input(|i| (
+            let (forward_key, back_key, left_key, right_key, down_key, up_key, sprint, exit_key, dt) = ui.ctx().input(|i| (
                 i.key_down(egui::Key::W) || i.key_down(egui::Key::ArrowUp),
                 i.key_down(egui::Key::S) || i.key_down(egui::Key::ArrowDown),
                 i.key_down(egui::Key::A) || i.key_down(egui::Key::ArrowLeft),
                 i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight),
                 i.key_down(egui::Key::Q),
                 i.key_down(egui::Key::E),
+                i.modifiers.shift,
+                i.key_pressed(egui::Key::Escape),
                 i.stable_dt,
             ));
+            if exit_key {
+                self.set_walk_mode(false);
+            }
             let direction = self.camera.direction();
             let forward = DVec3::new(-direction.x, -direction.y, 0.0).normalize_or_zero();
             let right = forward.cross(DVec3::Z).normalize_or_zero();
@@ -1904,14 +1909,15 @@ impl MyCadApp {
             if down_key { movement -= DVec3::Z; }
             if movement.length_squared() > 1.0e-12 {
                 let eye = self.camera.target + direction * self.camera.distance;
-                let eye = eye + movement.normalize() * self.walk_speed as f64 * (dt as f64).clamp(0.0, 0.05);
+                let sprint_factor = if sprint { 3.0 } else { 1.0 };
+                let eye = eye + movement.normalize() * self.walk_speed as f64 * sprint_factor * (dt as f64).clamp(0.0, 0.05);
                 self.camera.target = eye - direction * self.camera.distance;
                 self.render_dirty = true;
             }
         }
 
-        if response.dragged_by(egui::PointerButton::Secondary)
-            || (response.dragged() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle)))
+        if !self.walk_mode && (response.dragged_by(egui::PointerButton::Secondary)
+            || (response.dragged() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle))))
         {
             let delta = response.drag_delta();
             let direction = self.camera.direction();
@@ -2003,7 +2009,7 @@ impl MyCadApp {
             painter.text(
                 rect.left_bottom() + Vec2::new(20.0, -45.0),
                 egui::Align2::LEFT_TOP,
-                format!("漫游中  W/S 前后  A/D 平移  Q/E 升降  鼠标拖动观察  速度 {:.0} mm/s", self.walk_speed),
+                format!("漫游中  W/S 前后  A/D 平移  Q/E 升降  Shift 加速  Esc 退出  速度 {:.0} mm/s", self.walk_speed),
                 egui::FontId::proportional(12.0),
                 Color32::from_rgb(232, 207, 151),
             );
