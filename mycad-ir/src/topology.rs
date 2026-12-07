@@ -102,13 +102,12 @@ impl BRepTopology {
         for wire in &self.wires {
             if (wire.edges.is_empty() && wire.edge_uses.is_empty())
                 || wire.edges.iter().any(|id| !edge_ids.contains(id))
-                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge))) {
+                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge)) {
                 errors.push(TopologyError::InvalidWire(wire.id));
             }
         }
         for coedge in &self.coedges {
-            let pcurves_valid = coedge.pcurve_indices.iter().all(|index| self.faces.iter().any(|face| face.edge_curves.get(*index as usize).is_some_and(|pcurve| pcurve.edge == coedge.edge)));
-            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || (coedge.pcurve_indices.len() == 2 && coedge.pcurve_indices[0] == coedge.pcurve_indices[1]) || !pcurves_valid { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
+            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || (coedge.pcurve_indices.len() == 2 && coedge.pcurve_indices[0] == coedge.pcurve_indices[1]) { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
         }
         let mut owned_coedges = BTreeSet::new();
         for boundary_loop in &self.loops {
@@ -148,6 +147,11 @@ impl BRepTopology {
                     }
                     if discontinuous { errors.push(TopologyError::DiscontinuousLoop(boundary_loop.id)); }
                 }
+            }
+        }
+        if owned_coedges.len() != self.coedges.len() {
+            for coedge in &self.coedges {
+                if !owned_coedges.contains(&coedge.id) { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
             }
         }
         for face in &self.faces {
