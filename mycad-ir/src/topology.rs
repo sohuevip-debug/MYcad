@@ -103,7 +103,7 @@ impl BRepTopology {
         }
         for coedge in &self.coedges {
             let pcurves_valid = coedge.pcurve_indices.iter().all(|index| self.faces.iter().any(|face| face.edge_curves.get(*index as usize).is_some_and(|pcurve| pcurve.edge == coedge.edge)));
-            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || !pcurves_valid { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
+            if !edge_ids.contains(&coedge.edge) || coedge.pcurve_indices.len() > 2 || (coedge.pcurve_indices.len() == 2 && coedge.pcurve_indices[0] == coedge.pcurve_indices[1]) || !pcurves_valid { errors.push(TopologyError::InvalidCoedge(coedge.id)); }
         }
         let mut owned_coedges = BTreeSet::new();
         for boundary_loop in &self.loops {
@@ -125,7 +125,7 @@ impl BRepTopology {
             }
         }
         for face in &self.faces {
-            if face.wires.is_empty()
+            if (face.wires.is_empty() && !self.loops.iter().any(|item| item.face == face.id))
                 || face.wires.iter().any(|id| !wire_ids.contains(id))
                 || face.wire_roles.len() != face.wires.len()
                 || face.edge_curves.iter().any(|use_| {
