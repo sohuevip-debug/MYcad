@@ -109,6 +109,7 @@ struct ModelTreeNode {
 enum ModelTreeAction {
     SetVisibility(Vec<usize>, bool),
     Select(usize),
+    Focus(usize),
 }
 
 fn build_model_tree(models: &[ModelItem]) -> ModelTreeNode {
@@ -231,8 +232,12 @@ fn draw_model_tree_node(
                     egui::Button::new(format!("◇ {}", model.name))
                         .selected(selected_model == Some(index)),
                 );
-                if response.on_hover_text(&model.name).clicked() {
+                let response = response.on_hover_text("单击选择；双击定位到此构件");
+                if response.clicked() {
                     actions.push(ModelTreeAction::Select(index));
+                }
+                if response.double_clicked() {
+                    actions.push(ModelTreeAction::Focus(index));
                 }
             });
         });
@@ -2196,7 +2201,13 @@ impl eframe::App for MyCadApp {
                             self.geometry_dirty = true;
                             self.render_dirty = true;
                         }
-                        ModelTreeAction::Select(_) => {}
+                        ModelTreeAction::Focus(index) if self.models.get(index).is_some_and(|model| model.visible) => {
+                            self.selected_model = Some(index);
+                            self.selected_face = None;
+                            self.selected_edge = None;
+                            self.fit_selected();
+                        }
+                        ModelTreeAction::Select(_) | ModelTreeAction::Focus(_) => {}
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
