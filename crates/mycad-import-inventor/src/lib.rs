@@ -7,9 +7,44 @@
 //! importer.
 
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
 };
+
+
+/// Semantic role of a stream in an Inventor compound document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamRole {
+    RseStorage,
+    SegmentRegistry,
+    DatabaseRevisionInfo,
+    Database,
+    SegmentMetadata,
+    SegmentBulk,
+    Protein,
+    ExternalReference,
+    Other,
+}
+
+/// A paired metadata/bulk segment. Missing sides are retained for diagnostics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SegmentPair {
+    pub token: String,
+    pub metadata_stream: Option<String>,
+    pub bulk_stream: Option<String>,
+}
+
+/// Structural inventory derived from the CFB directory tree.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ContainerInventory {
+    pub has_rse_storage: bool,
+    pub has_segment_registry: bool,
+    pub has_database_revision_info: bool,
+    pub has_protein: bool,
+    pub segments: Vec<SegmentPair>,
+    pub other_streams: Vec<String>,
+}
 
 /// A stream stored inside an Inventor compound document.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +75,49 @@ impl InventorDocument {
             .collect();
 
         Ok(Self { compound, streams })
+    }
+
+    /// Build an Inventor-specific inventory of the RSe stream structure.
+    pub fn inventory(&self) -> ContainerInventory {
+        let mut result = ContainerInventory::default();
+        let mut segments = BTreeMap::<String, (Option<String>, Option<String>)>::new();
+
+        for stream in &self.streams {
+            let normalized = stream.path.trim_start_matches(['\\', '/']);
+            let lower = normalized.to_ascii_lowercase();
+            if lower == "rsestorage" {
+                result.has_rse_storage = true;
+            } else if lower == "rsestorage/rseseginfo" {
+                result.has_segment_registry = true;
+            } else if lower == "rsestorage/rsedbrevisioninfo" {
+                result.has_database_revision_info = true;
+            } else if lower == "protein" {
+                result.has_protein = true;
+            } else if lower.starts_with("rsestorage/refdfiles/") || lower == "ufrxdoc" {
+                result.other_streams.push(stream.path.clone());
+            } else if let Some(name) = direct_rse_child(normalized) {
+                let (prefix, token) = name.split_at(1);
+                if !token.is_empty() && !token.contains('#') && !token.chars().any(char::is_whitespace) {
+                    let pair = segments.entry(token.to_string()).or_default();
+                    if prefix.eq_ignore_ascii_case("m") {
+                        pair.0 = Some(stream.path.clone());
+                    } else if prefix.eq_ignore_ascii_case("b") {
+                        pair.1 = Some(stream.path.clone());
+                    } else {
+                        result.other_streams.push(stream.path.clone());
+                    }
+                } else {
+                    result.other_streams.push(stream.path.clone());
+                }
+            } else {
+                result.other_streams.push(stream.path.clone());
+            }
+        }
+
+        result.segments = segments.into_iter().map(|(token, (metadata_stream, bulk_stream))| {
+            SegmentPair { token, metadata_stream, bulk_stream }
+        }).collect();
+        result
     }
 
     /// Enumerate all streams in the document, in storage-tree traversal order.
@@ -102,4 +180,12 @@ mod tests {
         let result = InventorDocument::open("this-file-does-not-exist.ipt");
         assert!(result.is_err());
     }
+}
+
+fn direct_rse_child(path: &str) -> Option<&str> {
+    let (storage, child) = path.split_once('/')?;
+    if !storage.eq_ignore_ascii_case("RSeStorage") || child.is_empty() || child.contains('/') {
+        return None;
+    }
+    Some(child)
 }
