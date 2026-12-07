@@ -1116,6 +1116,8 @@ impl MyCadApp {
                     if extension == "ipt" || extension == "iam" {
                         let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
                         Ok((imported.models, imported.diagnostics))
+                    } else if extension == "nwd" || extension == "nwc" {
+                        mycad_import_nwd::import_with_diagnostics(&worker_path)
                     } else if extension == "vue" {\n                        mycad_import_vue::import_with_diagnostics(&worker_path)\n                    } else if extension == "rvm" {
                         mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
                     } else if extension == "rvt" {
