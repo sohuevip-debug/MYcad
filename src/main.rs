@@ -1954,7 +1954,6 @@ fn apply_cad_theme(ctx: &egui::Context) {
     visuals.window_fill = Color32::from_rgb(28, 33, 41);
     visuals.extreme_bg_color = Color32::from_rgb(17, 20, 26);
     visuals.faint_bg_color = Color32::from_rgb(34, 40, 49);
-    visuals.code_bg_color = Color32::from_rgb(20, 24, 30);
     visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(27, 32, 40);
     visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(205, 212, 222);
     visuals.widgets.inactive.bg_fill = Color32::from_rgb(35, 42, 52);
@@ -1965,7 +1964,10 @@ fn apply_cad_theme(ctx: &egui::Context) {
     visuals.selection.stroke.color = Color32::from_rgb(132, 177, 224);
     visuals.window_stroke.color = Color32::from_rgb(53, 62, 75);
     ctx.set_visuals(visuals);
-    ctx.style_mut(|style| { style.spacing.item_spacing = Vec2::new(7.0, 5.0); style.spacing.button_padding = Vec2::new(9.0, 5.0); });
+    let mut style = (*ctx.style()).clone();
+    style.spacing.item_spacing = Vec2::new(7.0, 5.0);
+    style.spacing.button_padding = Vec2::new(9.0, 5.0);
+    ctx.set_style(style);
 }
 
 impl eframe::App for MyCadApp {
