@@ -960,14 +960,14 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb", "ipt", "iam"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "glb", "ipt", "iam"])
             .pick_file()
         else {
             return;
         };
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" {
+        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "glb" || extension == "ipt" || extension == "iam" {
             self.open_interchange(path);
             return;
         }
