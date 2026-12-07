@@ -120,7 +120,10 @@ impl BRepTopology {
                         errors.push(TopologyError::InvalidLoop(boundary_loop.id));
                     }
                     if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
-                        if coedge.pcurve_indices.iter().any(|index| face.edge_curves.get(*index as usize).map_or(true, |pcurve| pcurve.edge != coedge.edge)) {
+                        let pcurves_invalid = coedge.pcurve_indices.is_empty()
+                            || coedge.pcurve_indices.iter().any(|index| face.edge_curves.get(*index as usize).map_or(true, |pcurve| pcurve.edge != coedge.edge))
+                            || (coedge.pcurve_indices.len() == 2 && !face.u_periodic && !face.v_periodic);
+                        if pcurves_invalid {
                             errors.push(TopologyError::InvalidLoop(boundary_loop.id));
                             break;
                         }
@@ -181,38 +184,65 @@ impl BRepTopology {
                 errors.push(TopologyError::InvalidSolid(solid.id));
             }
         }
-        let mut owned_regions = BTreeSet::new();
-        let mut owned_body_shells = BTreeSet::new();
+        let mut region_owner_counts = BTreeMap::<TopologyId, usize>::new();
+        let mut body_shell_owner_counts = BTreeMap::<TopologyId, usize>::new();
         for body in &self.bodies {
-            let regions_valid = body.regions.iter().all(|id| region_ids.contains(id))
-                && body.regions.iter().all(|id| owned_regions.insert(*id));
-            let shells_valid = body.shells.iter().all(|id| shell_ids.contains(id))
-                && body.shells.iter().all(|id| owned_body_shells.insert(*id));
+            for id in &body.regions {
+                *region_owner_counts.entry(*id).or_default() += 1;
+            }
+            for id in &body.shells {
+                *body_shell_owner_counts.entry(*id).or_default() += 1;
+            }
             let shape_valid = match body.kind {
                 BRepBodyKind::Solid => !body.regions.is_empty() && body.shells.is_empty(),
                 BRepBodyKind::Sheet => body.regions.is_empty() && !body.shells.is_empty(),
-                BRepBodyKind::Mixed => !body.regions.is_empty() || !body.shells.is_empty(),
+                BRepBodyKind::Mixed => !body.regions.is_empty() && !body.shells.is_empty(),
                 BRepBodyKind::Unknown => !body.regions.is_empty() || !body.shells.is_empty(),
             };
-            if !regions_valid || !shells_valid || !shape_valid {
+            if !shape_valid
+                || body.regions.iter().any(|id| !region_ids.contains(id))
+                || body.shells.iter().any(|id| !shell_ids.contains(id))
+                || body.regions.iter().any(|id| region_owner_counts.get(id).copied().unwrap_or(0) > 1)
+                || body.shells.iter().any(|id| body_shell_owner_counts.get(id).copied().unwrap_or(0) > 1)
+            {
                 errors.push(TopologyError::InvalidBody(body.id));
             }
         }
-        let mut owned_region_shells = BTreeSet::new();
         for region in &self.regions {
+            if region_owner_counts.get(&region.id).copied().unwrap_or(0) != 1 {
+                errors.push(TopologyError::InvalidRegion(region.id));
+            }
+        }
+        let mut region_shell_owner_counts = BTreeMap::<TopologyId, usize>::new();
+        for region in &self.regions {
+            *region_shell_owner_counts.entry(region.outer_shell).or_default() += 1;
+            for id in &region.void_shells {
+                *region_shell_owner_counts.entry(*id).or_default() += 1;
+            }
             let mut region_shells = BTreeSet::new();
             if !shell_ids.contains(&region.outer_shell)
                 || self.shells.iter().find(|shell| shell.id == region.outer_shell).map_or(true, |shell| !shell.is_closed)
                 || !region_shells.insert(region.outer_shell)
-                || !owned_region_shells.insert(region.outer_shell)
-                || region.void_shells.iter().any(|id| !shell_ids.contains(id) || self.shells.iter().find(|shell| shell.id == *id).map_or(true, |shell| !shell.is_closed) || !region_shells.insert(*id) || !owned_region_shells.insert(*id))
+                || region.void_shells.iter().any(|id| !shell_ids.contains(id)
+                    || self.shells.iter().find(|shell| shell.id == *id).map_or(true, |shell| !shell.is_closed)
+                    || !region_shells.insert(*id))
             {
                 errors.push(TopologyError::InvalidRegion(region.id));
             }
         }
-        if owned_regions.len() != self.regions.len() {
-            for region in &self.regions {
-                if !owned_regions.contains(&region.id) { errors.push(TopologyError::InvalidRegion(region.id)); }
+        for (shell_id, owner_count) in &region_shell_owner_counts {
+            if *owner_count != 1 || body_shell_owner_counts.contains_key(shell_id) {
+                errors.push(TopologyError::InvalidRegion(
+                    self.regions.iter().find(|region| region.outer_shell == *shell_id
+                        || region.void_shells.contains(shell_id)).map_or(TopologyId(0), |region| region.id)
+                ));
+            }
+        }
+        for (shell_id, owner_count) in &body_shell_owner_counts {
+            if *owner_count != 1 || region_shell_owner_counts.contains_key(shell_id) {
+                errors.push(TopologyError::InvalidBody(
+                    self.bodies.iter().find(|body| body.shells.contains(shell_id)).map_or(TopologyId(0), |body| body.id)
+                ));
             }
         }
         for compound in &self.compounds {
