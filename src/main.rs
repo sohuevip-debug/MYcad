@@ -1959,10 +1959,10 @@ fn apply_cad_theme(ctx: &egui::Context) {
     visuals.selection.stroke.color = Color32::from_rgb(132, 177, 224);
     visuals.window_stroke.color = Color32::from_rgb(53, 62, 75);
     ctx.set_visuals(visuals);
-    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-    style.spacing.item_spacing = Vec2::new(7.0, 5.0);
-    style.spacing.button_padding = Vec2::new(9.0, 5.0);
-    ctx.set_style_of(egui::Theme::Dark, style);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = Vec2::new(7.0, 5.0);
+        style.spacing.button_padding = Vec2::new(9.0, 5.0);
+    });
 }
 
 impl eframe::App for MyCadApp {
