@@ -289,6 +289,53 @@ impl BRepTopology {
         uses.into_iter().map(|(edge, face)| EdgeFaceUse { edge, face }).collect()
     }
 
+    /// Summarizes every edge's incident faces. Edges with no incident face are
+    /// retained as isolated so importers can distinguish loose construction
+    /// geometry from a boundary edge.
+    pub fn edge_incidence(&self) -> Vec<EdgeIncidence> {
+        let mut by_edge = BTreeMap::<TopologyId, BTreeSet<TopologyId>>::new();
+        for edge in &self.edges { by_edge.entry(edge.id).or_default(); }
+        for incidence in self.edge_face_uses() {
+            by_edge.entry(incidence.edge).or_default().insert(incidence.face);
+        }
+        by_edge.into_iter().map(|(edge, faces)| {
+            let faces: Vec<_> = faces.into_iter().collect();
+            let classification = match faces.len() {
+                0 => EdgeIncidenceKind::Isolated,
+                1 => EdgeIncidenceKind::Boundary,
+                2 => EdgeIncidenceKind::Manifold,
+                _ => EdgeIncidenceKind::NonManifold,
+            };
+            EdgeIncidence { edge, faces, classification }
+        }).collect()
+    }
+
+    /// Returns edge incidence for a shell only. The classification is based on
+    /// distinct faces, not raw coedge count, so seam uses on one periodic face
+    /// do not masquerade as a two-face manifold connection.
+    pub fn shell_edge_incidence(&self, shell_id: TopologyId) -> Option<Vec<EdgeIncidence>> {
+        let shell = self.shells.iter().find(|shell| shell.id == shell_id)?;
+        let shell_faces: BTreeSet<_> = shell.faces.iter().copied().collect();
+        let mut by_edge = BTreeMap::<TopologyId, BTreeSet<TopologyId>>::new();
+        for incidence in self.edge_face_uses() {
+            if shell_faces.contains(&incidence.face) {
+                by_edge.entry(incidence.edge).or_default().insert(incidence.face);
+            }
+        }
+        let mut result: Vec<_> = by_edge.into_iter().map(|(edge, faces)| {
+            let faces: Vec<_> = faces.into_iter().collect();
+            let classification = match faces.len() {
+                0 => EdgeIncidenceKind::Isolated,
+                1 => EdgeIncidenceKind::Boundary,
+                2 => EdgeIncidenceKind::Manifold,
+                _ => EdgeIncidenceKind::NonManifold,
+            };
+            EdgeIncidence { edge, faces, classification }
+        }).collect();
+        result.sort_by_key(|item| item.edge);
+        Some(result)
+    }
+
     /// Builds face adjacency from shared topological edges without storing a
     /// second, potentially stale copy of the incidence graph.
     pub fn face_adjacency(&self) -> Vec<FaceAdjacency> {
@@ -319,6 +366,16 @@ impl BRepTopology {
 pub struct EdgeFaceUse {
     pub edge: TopologyId,
     pub face: TopologyId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeIncidenceKind { Isolated, Boundary, Manifold, NonManifold }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EdgeIncidence {
+    pub edge: TopologyId,
+    pub faces: Vec<TopologyId>,
+    pub classification: EdgeIncidenceKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
