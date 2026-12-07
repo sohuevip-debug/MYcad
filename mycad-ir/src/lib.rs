@@ -110,6 +110,8 @@ impl Document {
 
             if !node.transform.is_finite() {
                 errors.push(ValidationError::NonFiniteTransform(*id));
+            } else if !node.transform.is_affine() {
+                errors.push(ValidationError::NonAffineTransform(*id));
             }
         }
 
@@ -196,6 +198,8 @@ impl Document {
             }
             if !occurrence.transform.is_finite() {
                 errors.push(ValidationError::NonFiniteOccurrenceTransform(occurrence.id));
+            } else if !occurrence.transform.is_affine() {
+                errors.push(ValidationError::NonAffineOccurrenceTransform(occurrence.id));
             }
         }
 
@@ -364,8 +368,84 @@ impl Transform {
         ],
     };
 
+    /// Builds a transform from a column-major 4x4 matrix.
+    pub const fn from_column_major(matrix: [f64; 16]) -> Self {
+        Self { matrix }
+    }
+
     pub fn is_finite(&self) -> bool {
         self.matrix.iter().all(|value| value.is_finite())
+    }
+
+    /// Checks the affine last row [0, 0, 0, 1] within a small tolerance.
+    pub fn is_affine(&self) -> bool {
+        const EPSILON: f64 = 1.0e-12;
+        self.is_finite()
+            && self.matrix[3].abs() <= EPSILON
+            && self.matrix[7].abs() <= EPSILON
+            && self.matrix[11].abs() <= EPSILON
+            && (self.matrix[15] - 1.0).abs() <= EPSILON
+    }
+
+    /// Returns self * rhs. With column vectors, rhs is applied first.
+    /// Use parent.compose(local) to obtain a child occurrence's world transform.
+    pub fn compose(&self, rhs: &Self) -> Self {
+        let mut matrix = [0.0; 16];
+        for column in 0..4 {
+            for row in 0..4 {
+                let mut value = 0.0;
+                for k in 0..4 {
+                    value += self.matrix[k * 4 + row] * rhs.matrix[column * 4 + k];
+                }
+                matrix[column * 4 + row] = value;
+            }
+        }
+        Self { matrix }
+    }
+
+    /// Transforms a point, including translation and homogeneous division.
+    pub fn transform_point(&self, point: [f64; 3]) -> Option<[f64; 3]> {
+        if !self.is_finite() || !point.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let m = &self.matrix;
+        let x = m[0] * point[0] + m[4] * point[1] + m[8] * point[2] + m[12];
+        let y = m[1] * point[0] + m[5] * point[1] + m[9] * point[2] + m[13];
+        let z = m[2] * point[0] + m[6] * point[1] + m[10] * point[2] + m[14];
+        let w = m[3] * point[0] + m[7] * point[1] + m[11] * point[2] + m[15];
+        if !w.is_finite() || w.abs() <= f64::EPSILON {
+            return None;
+        }
+        let result = [x / w, y / w, z / w];
+        result.iter().all(|value| value.is_finite()).then_some(result)
+    }
+
+    /// Transforms a direction; translation is deliberately ignored.
+    pub fn transform_vector(&self, vector: [f64; 3]) -> Option<[f64; 3]> {
+        if !self.is_finite() || !vector.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let m = &self.matrix;
+        let result = [
+            m[0] * vector[0] + m[4] * vector[1] + m[8] * vector[2],
+            m[1] * vector[0] + m[5] * vector[1] + m[9] * vector[2],
+            m[2] * vector[0] + m[6] * vector[1] + m[10] * vector[2],
+        ];
+        result.iter().all(|value| value.is_finite()).then_some(result)
+    }
+
+    /// Determinant of the upper-left 3x3 linear transform.
+    pub fn linear_determinant(&self) -> f64 {
+        let m = &self.matrix;
+        m[0] * (m[5] * m[10] - m[9] * m[6])
+            - m[4] * (m[1] * m[10] - m[9] * m[2])
+            + m[8] * (m[1] * m[6] - m[5] * m[2])
+    }
+
+    /// True when the linear part preserves orientation; false for reflections
+    /// and singular transforms. Non-finite matrices return false.
+    pub fn preserves_orientation(&self) -> bool {
+        self.linear_determinant().is_finite() && self.linear_determinant() > 0.0
     }
 }
 
@@ -479,6 +559,7 @@ pub enum ValidationError {
     HierarchyCycleOrDuplicate(NodeId),
     UnreachableNode(NodeId),
     NonFiniteTransform(NodeId),
+    NonAffineTransform(NodeId),
     InvalidMeshIndices(GeometryId),
     InvalidMeshNormals(GeometryId),
     InvalidFaceIds(GeometryId),
@@ -496,6 +577,7 @@ pub enum ValidationError {
     OccurrenceMissingDefinition { occurrence: OccurrenceId, definition: ProductDefinitionId },
     OccurrenceMissingParent { occurrence: OccurrenceId, parent: OccurrenceId },
     NonFiniteOccurrenceTransform(OccurrenceId),
+    NonAffineOccurrenceTransform(OccurrenceId),
     DuplicateOwnedOccurrence(ProductDefinitionId),
     OccurrenceParentDefinitionMismatch { occurrence: OccurrenceId, parent: OccurrenceId },
     OccurrenceHierarchyCycle(OccurrenceId),
