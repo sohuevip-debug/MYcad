@@ -1,42 +1,74 @@
 name: Windows Rust build
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'mycad/**'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Rust dependencies and build outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: windows-release
-      - name: Check
-        run: cargo check
-      - name: Run tests
-        run: cargo test
-      - name: Build release executable
-        run: cargo build --release
-      - name: Stage build in mycad directory
+      - name: Checkout repository without third-party actions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          git init
+          if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw "git remote add failed" }
+          git -c http.extraheader="AUTHORIZATION: bearer $env:GH_TOKEN" fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
+          git config core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw "git config failed" }
+
+      - name: Install pinned Rust toolchain
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          rustup toolchain install 1.95 --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { throw "Rust 1.95 installation failed" }
+          rustup default 1.95
+          if ($LASTEXITCODE -ne 0) { throw "Rust default toolchain selection failed" }
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw "cargo fmt check failed" }
+
+      - name: Check all workspace targets
+        shell: pwsh
+        run: |
+          cargo check --workspace --all-targets
+          if ($LASTEXITCODE -ne 0) { throw "cargo check failed" }
+
+      - name: Run workspace tests
+        shell: pwsh
+        run: |
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
+
+      - name: Build release executable
+        shell: pwsh
+        run: |
+          cargo build --release --bin mycad
+          if ($LASTEXITCODE -ne 0) { throw "release build failed" }
+          if (!(Test-Path target\release\mycad.exe)) { throw "release executable was not produced" }
+
+      - name: Stage and publish executable in mycad directory
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path mycad | Out-Null
           Copy-Item target\release\mycad.exe mycad\mycad.exe -Force
           @(
@@ -44,27 +76,21 @@ jobs:
             "Workflow run: $env:GITHUB_RUN_ID"
             "Configuration: release"
             "Target: x86_64-pc-windows-msvc"
-            "RVM parser: happyrust/rvm-rs (in-process Rust)"
+            "RVM parser: in-process Rust"
             "Built at (UTC): $(Get-Date -AsUTC -Format o)"
           ) | Set-Content -Path mycad\BUILD_INFO.txt -Encoding utf8
-      - name: Commit executable into mycad directory
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A mycad Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw "git add failed" }
           git diff --cached --quiet
-          if ($LASTEXITCODE -ne 0) {
+          if ($LASTEXITCODE -eq 1) {
             git commit -m "Publish MYcad Windows build"
-            git push origin "HEAD:$env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+            git -c http.extraheader="AUTHORIZATION: bearer $env:GH_TOKEN" push origin "HEAD:$env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) { throw "git push failed" }
+          } elseif ($LASTEXITCODE -ne 0) {
+            throw "git diff failed"
           } else {
             Write-Host "The mycad directory already contains this exact build."
           }
-      - name: Upload MYcad Windows build
-        uses: actions/upload-artifact@v4
-        with:
-          name: mycad-windows-x64
-          path: mycad/
-          if-no-files-found: error
-          retention-days: 14
