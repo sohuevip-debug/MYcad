@@ -1974,23 +1974,26 @@ impl eframe::App for MyCadApp {
         });
 
         egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("SW配置");
-                ui.add(egui::TextEdit::singleline(&mut self.solidworks_configuration).desired_width(120.0).hint_text("留空=当前配置"));
-                if ui.button("📂 打开模型").clicked() {
-                    self.open_step();
-                }
-                if ui.button("💾 保存").clicked() {
-                    self.save_step();
-                }
-                ui.separator();
-                if ui.button("⌖ 适合窗口").clicked() {
-                    self.fit_all();
-                }
-                ui.separator();
-                ui.label(egui::RichText::new("MYcad").strong().color(Color32::from_rgb(120, 180, 235)));
-                ui.label("Rust · egui 0.38 · wgpu 30 · cadrum 0.9");
-            });
+            egui::Frame::new().fill(ui.visuals().faint_bg_color)
+                .inner_margin(egui::Margin { left: 10, right: 10, top: 7, bottom: 7 })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.add_sized([100.0, 42.0], egui::Button::new(egui::RichText::new("打开模型").strong())).clicked() { self.open_step(); }
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("当前文档").weak().size(10.0));
+                            ui.label(egui::RichText::new(self.current_file.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("未命名文档")).strong());
+                        });
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("SW 配置").weak().size(10.0));
+                            ui.add(egui::TextEdit::singleline(&mut self.solidworks_configuration).desired_width(130.0).hint_text("留空 = 当前配置"));
+                        });
+                        if ui.button("保存").clicked() { self.save_step(); }
+                        if ui.button("适合窗口").clicked() { self.fit_all(); }
+                        if ui.button(if self.show_console { "隐藏日志" } else { "日志" }).clicked() { self.show_console = !self.show_console; }
+                    });
+                });
         });
 
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
