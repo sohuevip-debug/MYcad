@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod topology;
 pub mod products;
 pub mod attributes;
+pub mod spatial;
 use attributes::{AttributeOwner, NativeAttributeSet};
 use topology::BRepTopology;
 use products::{ComponentOccurrence, OccurrenceId, ProductDefinition, ProductDefinitionId};
