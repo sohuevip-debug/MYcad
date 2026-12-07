@@ -4,7 +4,7 @@
 //! in an assembly context. This avoids duplicating part geometry for repeated
 //! instances and keeps placement state separate from definition state.
 
-use crate::{GeometryId, SourceId, Transform};
+use crate::{GeometryId, SourceId, Transform, UnitSystem};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProductDefinitionId(pub u64);
@@ -28,6 +28,8 @@ pub struct ProductDefinition {
     pub name: Option<String>,
     pub part_number: Option<String>,
     pub description: Option<String>,
+    /// Units authored by the source document for this definition.
+    pub units: Option<UnitSystem>,
     pub source_id: Option<SourceId>,
     pub geometries: Vec<GeometryId>,
     /// Occurrences owned by this definition, in source order.
@@ -42,6 +44,7 @@ impl ProductDefinition {
             name: None,
             part_number: None,
             description: None,
+            units: None,
             source_id: None,
             geometries: Vec::new(),
             occurrences: Vec::new(),
