@@ -3,7 +3,7 @@
 //! This module stores analytic/NURBS descriptors and topological incidence.
 //! It deliberately does not own OCCT objects or prescribe a serialized format.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TopologyId(pub u64);
