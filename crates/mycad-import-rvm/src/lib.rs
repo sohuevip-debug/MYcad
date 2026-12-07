@@ -5,7 +5,7 @@ use std::{
 };
 
 use cadrum::{Color, DVec3, Mesh};
-use glam::{Affine3A, Vec3};
+use glam::Vec3;
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
 use rvm_rs::{
