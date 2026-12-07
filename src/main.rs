@@ -2028,108 +2028,86 @@ fn apply_cad_theme(ctx: &egui::Context) {
 impl eframe::App for MyCadApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_step_load(ui.ctx());
-        egui::Panel::top("menu").resizable(false).show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("文件", |ui| {
-                    if ui.button("打开模型…").clicked() {
-                        ui.close();
-                        self.open_step();
-                    }
-                    if ui.button("保存").clicked() {
-                        ui.close();
-                        self.save_step();
-                    }
-                    if ui.button("另存为…").clicked() {
-                        ui.close();
-                        self.save_step_as();
-                    }
-                    ui.separator();
-                    if ui.button("退出").clicked() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-                ui.menu_button("模型", |ui| {
-                    if ui.button("全部显示").clicked() {
-                        for model in &mut self.models { model.visible = true; }
-                        self.visible_model_count = self.models.len();
-                        self.visible_triangles = self.total_triangles;
-                        self.mark_all_models_dirty();
-                        self.grid_dirty = true;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
-                        ui.close();
-                    }
-                    if ui.button("全部隐藏").clicked() {
-                        for model in &mut self.models { model.visible = false; }
-                        self.visible_model_count = 0;
-                        self.visible_triangles = 0;
-                        self.selected_model = None;
-                        self.selected_face = None;
-                        self.selected_edge = None;
-                        self.mark_all_models_dirty();
-                        self.grid_dirty = true;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.label(format!("实体数：{}", self.models.len()));
-                    ui.label(format!("可见：{}", self.visible_model_count));
-                });
-                ui.menu_button("视图", |ui| {
-                    if ui.button("适合窗口").clicked() {
-                        self.fit_all();
-                        ui.close();
-                    }
-                    if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
-                        self.grid_dirty = true;
-                        self.geometry_dirty = true;
-                        self.render_dirty = true;
-                    }
-                    ui.separator();
-                    if ui.selectable_label(self.camera.orthographic, "正交投影").clicked() {
-                        self.camera.orthographic = true;
-                        self.render_dirty = true;
-                    }
-                    if ui.selectable_label(!self.camera.orthographic, "透视投影").clicked() {
-                        self.camera.orthographic = false;
-                        self.render_dirty = true;
-                    }
-                });
-                ui.menu_button("模型切割", |ui| {
-                    ui.label("模型切割工具");
-                    ui.separator();
-                    ui.label("切割平面与剖切实体功能正在接入 OCCT。");
-                    if ui.button("适合窗口").clicked() { self.fit_all(); ui.close(); }
-                });
-                ui.menu_button("校审", |ui| {
-                    ui.label("校审意见记录位于右侧面板");
-                    if ui.button("新建校审意见").clicked() { self.review_content.clear(); ui.close(); }
-                });
-                ui.menu_button("设置", |ui| {
-                    ui.checkbox(&mut self.show_grid, "显示网格");
-                    ui.separator();
-                    ui.label("显示主题：深色 CAD");
-                });
-            });
-        });
-
-        egui::Panel::top("toolbar").resizable(false).show(ui, |ui| {
-            egui::Frame::new().fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin { left: 12, right: 12, top: 7, bottom: 7 })
+        // Single-tab CAD ribbon: keep only File > Open / Save, matching the requested UI.
+        egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(35, 42, 53))
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(53, 62, 75)))
+                .inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 7 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.add_sized([42.0, 48.0], egui::Button::new(
-                            egui::RichText::new("📂").size(23.0)
-                        )).on_hover_text("打开模型").clicked() { self.open_step(); }
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new("打开模型").strong().size(13.0));
-                            ui.label(egui::RichText::new(self.current_file.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("模型")).weak().size(10.0));
+                        ui.add_sized(
+                            [58.0, 25.0],
+                            egui::Button::new(
+                                egui::RichText::new("文件")
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgb(55, 91, 133)),
+                        );
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("MYcad")
+                                .strong()
+                                .color(Color32::from_rgb(190, 202, 218)),
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("三维工程设计")
+                                        .weak()
+                                        .size(11.0),
+                                );
+                            },
+                        );
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.vertical_centered(|ui| {
+                            if ui
+                                .add_sized(
+                                    [72.0, 37.0],
+                                    egui::Button::new(
+                                        egui::RichText::new("📂")
+                                            .size(23.0),
+                                    ),
+                                )
+                                .on_hover_text("打开模型文件")
+                                .clicked()
+                            {
+                                self.open_step();
+                            }
+                            ui.label(egui::RichText::new("打开").size(11.0));
                         });
                         ui.separator();
-                        if ui.button("保存").clicked() { self.save_step(); }
-                        if ui.button("适合窗口").clicked() { self.fit_all(); }
-                        if ui.button(if self.show_console { "隐藏日志" } else { "运行日志" }).clicked() { self.show_console = !self.show_console; }
+                        ui.vertical_centered(|ui| {
+                            if ui
+                                .add_sized(
+                                    [72.0, 37.0],
+                                    egui::Button::new(
+                                        egui::RichText::new("💾")
+                                            .size(23.0),
+                                    ),
+                                )
+                                .on_hover_text("保存当前模型")
+                                .clicked()
+                            {
+                                self.save_step();
+                            }
+                            ui.label(egui::RichText::new("保存").size(11.0));
+                        });
+                        ui.separator();
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("当前文件").weak().size(10.0));
+                            ui.label(
+                                self.current_file
+                                    .as_ref()
+                                    .and_then(|path| path.file_name())
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("未打开模型"),
+                            );
+                        });
                     });
                 });
         });
