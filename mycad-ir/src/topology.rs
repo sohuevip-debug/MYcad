@@ -182,15 +182,36 @@ impl BRepTopology {
             }
         }
         let mut owned_regions = BTreeSet::new();
+        let mut owned_body_shells = BTreeSet::new();
         for body in &self.bodies {
-            if body.regions.is_empty() || body.regions.iter().any(|id| !region_ids.contains(id)) || body.regions.iter().any(|id| !owned_regions.insert(*id)) {
+            let regions_valid = body.regions.iter().all(|id| region_ids.contains(id))
+                && body.regions.iter().all(|id| owned_regions.insert(*id));
+            let shells_valid = body.shells.iter().all(|id| shell_ids.contains(id))
+                && body.shells.iter().all(|id| owned_body_shells.insert(*id));
+            let shape_valid = match body.kind {
+                BRepBodyKind::Solid => !body.regions.is_empty() && body.shells.is_empty(),
+                BRepBodyKind::Sheet => body.regions.is_empty() && !body.shells.is_empty(),
+                BRepBodyKind::Mixed => !body.regions.is_empty() || !body.shells.is_empty(),
+                BRepBodyKind::Unknown => !body.regions.is_empty() || !body.shells.is_empty(),
+            };
+            if !regions_valid || !shells_valid || !shape_valid {
                 errors.push(TopologyError::InvalidBody(body.id));
             }
         }
+        let mut owned_region_shells = BTreeSet::new();
         for region in &self.regions {
             let mut region_shells = BTreeSet::new();
-            if !shell_ids.contains(&region.outer_shell) || !region_shells.insert(region.outer_shell) || region.void_shells.iter().any(|id| !shell_ids.contains(id) || !region_shells.insert(*id)) {
+            if !shell_ids.contains(&region.outer_shell)
+                || !region_shells.insert(region.outer_shell)
+                || !owned_region_shells.insert(region.outer_shell)
+                || region.void_shells.iter().any(|id| !shell_ids.contains(id) || !region_shells.insert(*id) || !owned_region_shells.insert(*id))
+            {
                 errors.push(TopologyError::InvalidRegion(region.id));
+            }
+        }
+        if owned_regions.len() != self.regions.len() {
+            for region in &self.regions {
+                if !owned_regions.contains(&region.id) { errors.push(TopologyError::InvalidRegion(region.id)); }
             }
         }
         for compound in &self.compounds {
@@ -379,6 +400,8 @@ pub struct BRepBody {
     pub id: TopologyId,
     pub kind: BRepBodyKind,
     pub regions: Vec<TopologyId>,
+    /// Direct shells for sheet bodies or shell components not forming a volume.
+    pub shells: Vec<TopologyId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
