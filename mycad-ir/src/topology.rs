@@ -92,7 +92,7 @@ impl BRepTopology {
         for wire in &self.wires {
             if (wire.edges.is_empty() && wire.edge_uses.is_empty())
                 || wire.edges.iter().any(|id| !edge_ids.contains(id))
-                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge)) {
+                || wire.edge_uses.iter().any(|use_| !edge_ids.contains(&use_.edge))) {
                 errors.push(TopologyError::InvalidWire(wire.id));
             }
         }
