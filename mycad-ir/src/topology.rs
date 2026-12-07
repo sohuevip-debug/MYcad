@@ -112,7 +112,7 @@ impl BRepTopology {
             } else if let Some(face) = face {
                 for coedge_id in &boundary_loop.coedges {
                     if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
-                        if coedge.pcurve_indices.iter().any(|index| face.edge_curves.get(*index as usize).is_none_or(|pcurve| pcurve.edge != coedge.edge)) {
+                        if coedge.pcurve_indices.iter().any(|index| face.edge_curves.get(*index as usize).map_or(true, |pcurve| pcurve.edge != coedge.edge)) {
                             errors.push(TopologyError::InvalidLoop(boundary_loop.id));
                             break;
                         }
