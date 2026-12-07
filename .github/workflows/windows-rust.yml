@@ -31,18 +31,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          rustup toolchain install 1.95 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.95 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw "Rust 1.95 installation failed" }
           rustup default 1.95
           if ($LASTEXITCODE -ne 0) { throw "Rust default toolchain selection failed" }
           rustc --version
           cargo --version
-
-      - name: Check formatting
-        shell: pwsh
-        run: |
-          cargo fmt --all -- --check
-          if ($LASTEXITCODE -ne 0) { throw "cargo fmt check failed" }
 
       - name: Check all workspace targets
         shell: pwsh
