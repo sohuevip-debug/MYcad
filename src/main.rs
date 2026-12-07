@@ -766,6 +766,7 @@ struct MyCadApp {
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
     solidworks_configuration: String,
+    show_console: bool,
 }
 
 impl MyCadApp {
@@ -814,6 +815,7 @@ impl MyCadApp {
             loading_path: None,
             loading_started: None,
             solidworks_configuration: String::new(),
+            show_console: false,
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
         app.add_demo_model();
@@ -1862,7 +1864,7 @@ impl MyCadApp {
     }
 
     fn draw_properties(&self, ui: &mut egui::Ui) {
-        ui.heading("属性");
+        ui.label(egui::RichText::new("▏ 构件属性").strong().size(13.0));
         ui.separator();
         if let Some(index) = self.selected_model.filter(|i| *i < self.models.len()) {
             let item = &self.models[index];
@@ -2004,35 +2006,25 @@ impl eframe::App for MyCadApp {
             });
         });
 
-        egui::Panel::bottom("console")
-            .default_size(130.0)
-            .resizable(true)
-            .show(ui, |ui| {
+        if self.show_console {
+            egui::Panel::bottom("console").default_size(118.0).resizable(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("输出");
-                    ui.separator();
-                    if ui.button("清空").clicked() {
-                        self.log.clear();
+                    ui.strong("运行日志");
+                    if ui.small_button("清空").clicked() { self.log.clear(); }
+                    if ui.small_button("关闭").clicked() { self.show_console = false; }
+                });
+                egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+                    for line in &self.log {
+                        ui.label(egui::RichText::new(line).monospace().size(11.0).color(Color32::from_rgb(174, 187, 203)));
                     }
                 });
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in &self.log {
-                            ui.label(
-                                egui::RichText::new(line)
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(Color32::from_rgb(190, 198, 210)),
-                            );
-                        }
-                    });
             });
+        }
 
         egui::Panel::left("model_tree")
-            .default_size(230.0)
-            .min_size(165.0)
-            .max_size(340.0)
+            .default_size(278.0)
+            .min_size(205.0)
+            .max_size(380.0)
             .resizable(true)
             .show(ui, |ui| {
                 // The panel, scroll viewport, and each tree row all have a hard
@@ -2041,7 +2033,8 @@ impl eframe::App for MyCadApp {
                 ui.set_width(panel_width);
                 ui.set_max_width(340.0);
                 ui.set_min_width(0.0);
-                ui.heading("模型结构");
+                ui.label(egui::RichText::new("▏ 模型树").strong().size(13.0));
+                ui.separator();
                 ui.horizontal(|ui| {
                     if ui.small_button("全部显示").clicked() {
                         for model in &mut self.models {
@@ -2133,8 +2126,8 @@ impl eframe::App for MyCadApp {
             });
 
         egui::Panel::right("properties")
-            .default_size(270.0)
-            .min_size(220.0)
+            .default_size(310.0)
+            .min_size(245.0)
             .resizable(true)
             .show(ui, |ui| self.draw_properties(ui));
 
