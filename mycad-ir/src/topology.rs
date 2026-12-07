@@ -412,7 +412,11 @@ fn valid_knots(knots: &[f64], multiplicities: &[u32]) -> bool {
         && multiplicities.iter().all(|m| *m > 0)
 }
 
-fn finite2(v: [f64; 2]) -> bool {\n    v.iter().all(|x| x.is_finite())\n}\n\nfn finite3(v: [f64; 3]) -> bool {
+fn finite2(v: [f64; 2]) -> bool {
+    v.iter().all(|x| x.is_finite())
+}
+
+fn finite3(v: [f64; 3]) -> bool {
     v.iter().all(|x| x.is_finite())
 }
 
