@@ -858,9 +858,8 @@ impl MyCadApp {
             review_remark: String::new(),
             review_items: Vec::new(),
         };
-        startup_log("GPU pipelines initialized; creating the built-in demo solid.");
-        app.add_demo_model();
-        startup_log("Built-in demo solid and mesh initialized; desktop UI is ready.");
+        startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
+        app.status = "就绪：请打开模型文件".into();
         app
     }
 
@@ -1884,6 +1883,50 @@ impl MyCadApp {
             }
         }
 
+        if self.models.is_empty() {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "点击「打开模型」载入模型",
+                egui::FontId::proportional(18.0),
+                Color32::from_rgb(190, 198, 210),
+            );
+            painter.text(
+                rect.center() + Vec2::new(0.0, 25.0),
+                egui::Align2::CENTER_CENTER,
+                "左键拖动旋转  ·  滚轮缩放  ·  右键平移",
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(125, 137, 154),
+            );
+        }
+        egui::Area::new(egui::Id::new("mycad_view_cube"))
+            .fixed_pos(rect.right_top() + Vec2::new(-126.0, 12.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(25, 30, 39))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(91, 108, 132)))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(7))
+                    .show(ui, |ui| {
+                        egui::Grid::new("view_cube_grid").spacing(Vec2::new(3.0, 3.0)).show(ui, |ui| {
+                            for (label, view) in [("上", "Top"), ("前", "Front"), ("右", "Right")] {
+                                if ui.add_sized([30.0, 25.0], egui::Button::new(label)).clicked() {
+                                    self.set_standard_view(view);
+                                }
+                            }
+                            ui.end_row();
+                            for (label, view) in [("左", "Left"), ("等", "Iso"), ("后", "Back")] {
+                                if ui.add_sized([30.0, 25.0], egui::Button::new(label)).clicked() {
+                                    self.set_standard_view(view);
+                                }
+                            }
+                            ui.end_row();
+                            if ui.add_sized([30.0, 25.0], egui::Button::new("底")).clicked() { self.set_standard_view("Bottom"); }
+                            if ui.add_sized([63.0, 25.0], egui::Button::new("适合")).clicked() { self.fit_all(); }
+                        });
+                    });
+            });
         painter.text(
             rect.left_top() + Vec2::new(12.0, 10.0),
             egui::Align2::LEFT_TOP,
