@@ -256,6 +256,76 @@ impl BRepTopology {
 
         if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
+
+    /// Returns unique edge/face incidences assembled from p-curves, explicit
+    /// loops, and legacy wire references. The result is sorted by stable IDs.
+    pub fn edge_face_uses(&self) -> Vec<EdgeFaceUse> {
+        let mut uses = BTreeSet::new();
+        for face in &self.faces {
+            for edge_use in &face.edge_curves {
+                uses.insert((edge_use.edge, face.id));
+            }
+            for wire_id in &face.wires {
+                if let Some(wire) = self.wires.iter().find(|wire| wire.id == *wire_id) {
+                    if wire.edge_uses.is_empty() {
+                        for edge in &wire.edges {
+                            uses.insert((*edge, face.id));
+                        }
+                    } else {
+                        for edge_use in &wire.edge_uses {
+                            uses.insert((edge_use.edge, face.id));
+                        }
+                    }
+                }
+            }
+            for boundary_loop in self.loops.iter().filter(|item| item.face == face.id) {
+                for coedge_id in &boundary_loop.coedges {
+                    if let Some(coedge) = self.coedges.iter().find(|item| item.id == *coedge_id) {
+                        uses.insert((coedge.edge, face.id));
+                    }
+                }
+            }
+        }
+        uses.into_iter().map(|(edge, face)| EdgeFaceUse { edge, face }).collect()
+    }
+
+    /// Builds face adjacency from shared topological edges without storing a
+    /// second, potentially stale copy of the incidence graph.
+    pub fn face_adjacency(&self) -> Vec<FaceAdjacency> {
+        let mut by_edge = BTreeMap::<TopologyId, Vec<TopologyId>>::new();
+        for incidence in self.edge_face_uses() {
+            let faces = by_edge.entry(incidence.edge).or_default();
+            if !faces.contains(&incidence.face) {
+                faces.push(incidence.face);
+            }
+        }
+        let mut pairs = BTreeMap::<(TopologyId, TopologyId), Vec<TopologyId>>::new();
+        for (edge, faces) in by_edge {
+            for i in 0..faces.len() {
+                for j in (i + 1)..faces.len() {
+                    let (a, b) = if faces[i] < faces[j] { (faces[i], faces[j]) } else { (faces[j], faces[i]) };
+                    pairs.entry((a, b)).or_default().push(edge);
+                }
+            }
+        }
+        pairs.into_iter().map(|((face_a, face_b), mut shared_edges)| {
+            shared_edges.sort();
+            FaceAdjacency { face_a, face_b, shared_edges }
+        }).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EdgeFaceUse {
+    pub edge: TopologyId,
+    pub face: TopologyId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaceAdjacency {
+    pub face_a: TopologyId,
+    pub face_b: TopologyId,
+    pub shared_edges: Vec<TopologyId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
