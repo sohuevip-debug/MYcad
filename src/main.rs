@@ -2231,7 +2231,9 @@ impl eframe::App for MyCadApp {
                     }
                 });
                 ui.add_space(5.0);
-                self.draw_properties(ui);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.draw_properties(ui));
             });
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
