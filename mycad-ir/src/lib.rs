@@ -170,13 +170,13 @@ impl Document {
         }
 
         for set in &self.native_attributes {
-            let owner_exists = match set.owner {
+            let owner_exists = match &set.owner {
                 AttributeOwner::Document => true,
-                AttributeOwner::Node(id) => self.nodes.contains_key(&id),
-                AttributeOwner::Geometry(id) => self.geometries.contains_key(&id),
-                AttributeOwner::Material(id) => self.materials.contains_key(&id),
-                AttributeOwner::ProductDefinition(id) => definition_ids.contains(&id),
-                AttributeOwner::Occurrence(id) => occurrence_ids.contains(&id),
+                AttributeOwner::Node(id) => self.nodes.contains_key(id),
+                AttributeOwner::Geometry(id) => self.geometries.contains_key(id),
+                AttributeOwner::Material(id) => self.materials.contains_key(id),
+                AttributeOwner::ProductDefinition(id) => definition_ids.contains(id),
+                AttributeOwner::Occurrence(id) => occurrence_ids.contains(id),
             };
             if !owner_exists {
                 errors.push(ValidationError::NativeAttributeOwnerMissing);
