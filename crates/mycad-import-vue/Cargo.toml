@@ -7,4 +7,4 @@ edition = "2024"
 cadrum = { workspace = true }
 glam = "0.30"
 mycad-import-types = { path = "../mycad-import-types" }
-vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "HEAD" }
+vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "cd0613aefc9d2e84a3914e13bcc004d4f797e731" }
