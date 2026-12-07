@@ -765,7 +765,6 @@ struct MyCadApp {
     pending_load: Option<mpsc::Receiver<StepLoadMessage>>,
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
-    solidworks_configuration: String,
     show_console: bool,
 }
 
@@ -814,7 +813,6 @@ impl MyCadApp {
             pending_load: None,
             loading_path: None,
             loading_started: None,
-            solidworks_configuration: String::new(),
             show_console: false,
         };
         startup_log("GPU pipelines initialized; creating the built-in demo solid.");
@@ -920,21 +918,15 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb", "ipt", "iam", "sldprt", "sldasm"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "glb", "ipt", "iam"])
             .pick_file()
         else {
             return;
         };
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
-            let configuration = if extension == "sldprt" || extension == "sldasm" {
-                let value = self.solidworks_configuration.trim();
-                (!value.is_empty()).then(|| value.to_owned())
-            } else {
-                None
-            };
-            self.open_interchange(path, configuration);
+        if extension == "rvt" || extension == "rvm" || extension == "glb" || extension == "ipt" || extension == "iam" {
+            self.open_interchange(path);
             return;
         }
 
@@ -1070,7 +1062,7 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
-    fn open_interchange(&mut self, path: PathBuf, configuration: Option<String>) {
+    fn open_interchange(&mut self, path: PathBuf) {
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
@@ -1079,8 +1071,8 @@ impl MyCadApp {
                 let started = Instant::now();
                 let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
                     let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-                    if extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
-                        let imported = mycad_import_cadmpeg::import_with_configuration(&worker_path, configuration.as_deref())?;
+                    if extension == "ipt" || extension == "iam" {
+                        let imported = mycad_import_cadmpeg::import_with_diagnostics(&worker_path)?;
                         Ok((imported.models, imported.diagnostics))
                     } else if extension == "rvm" {
                         mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
@@ -1984,11 +1976,7 @@ impl eframe::App for MyCadApp {
                             ui.label(egui::RichText::new("当前文档").weak().size(10.0));
                             ui.label(egui::RichText::new(self.current_file.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("未命名文档")).strong());
                         });
-                        ui.separator();
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new("SW 配置").weak().size(10.0));
-                            ui.add(egui::TextEdit::singleline(&mut self.solidworks_configuration).desired_width(130.0).hint_text("留空 = 当前配置"));
-                        });
+
                         if ui.button("保存").clicked() { self.save_step(); }
                         if ui.button("适合窗口").clicked() { self.fit_all(); }
                         if ui.button(if self.show_console { "隐藏日志" } else { "日志" }).clicked() { self.show_console = !self.show_console; }
