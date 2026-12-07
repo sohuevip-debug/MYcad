@@ -1,0 +1,9 @@
+[package]
+name = "mycad-ir"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone in-memory intermediate representation for MYcad importers"
+
+[lib]
+path = "src/lib.rs"
