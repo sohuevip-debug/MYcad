@@ -83,8 +83,11 @@ impl InventorDocument {
         let mut segments = BTreeMap::<String, (Option<String>, Option<String>)>::new();
 
         for stream in &self.streams {
-            let normalized = stream.path.trim_start_matches(['\\', '/']);
+            let normalized = stream.path.trim_start_matches(['\\', '/']).replace('\\\\', "/");
             let lower = normalized.to_ascii_lowercase();
+            if lower.starts_with("rsestorage/") {
+                result.has_rse_storage = true;
+            }
             if lower == "rsestorage" {
                 result.has_rse_storage = true;
             } else if lower == "rsestorage/rseseginfo" {
@@ -95,7 +98,7 @@ impl InventorDocument {
                 result.has_protein = true;
             } else if lower.starts_with("rsestorage/refdfiles/") || lower == "ufrxdoc" {
                 result.other_streams.push(stream.path.clone());
-            } else if let Some(name) = direct_rse_child(normalized) {
+            } else if let Some(name) = direct_rse_child(&normalized) {
                 let (prefix, token) = name.split_at(1);
                 if !token.is_empty() && !token.contains('#') && !token.chars().any(char::is_whitespace) {
                     let pair = segments.entry(token.to_string()).or_default();
