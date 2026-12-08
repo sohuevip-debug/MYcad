@@ -12,7 +12,6 @@ path = "src/main.rs"
 [workspace]
 members = [
     ".",
-    "crates/mycad-import-types",
     "cad-ir-consumer",
     "crates/mycad-import-rvt",
     "crates/mycad-import-rvm",
@@ -20,10 +19,8 @@ members = [
     "crates/mycad-import-nwd",
     "crates/mycad-coordination",
 ]
-# These adapters are deliberately outside the shipping workspace for now:
-# cadmpeg migration is pending; Inventor is explicitly paused.
+# Inventor is dormant until a dedicated inventor-rs parser/adapter exists.
 exclude = [
-    "crates/mycad-import-cadmpeg",
     "crates/mycad-import-inventor",
 ]
 resolver = "3"
