@@ -2634,9 +2634,9 @@ impl MyCadApp {
                     painter.text(p(0.0, 20.0), egui::Align2::CENTER_CENTER, "上", egui::FontId::proportional(11.0), Color32::WHITE);
                     painter.text(p(-15.0, 45.0), egui::Align2::CENTER_CENTER, "左", egui::FontId::proportional(11.0), Color32::WHITE);
                     painter.text(p(15.0, 45.0), egui::Align2::CENTER_CENTER, "前", egui::FontId::proportional(11.0), Color32::WHITE);
-                    if ui.interact(Rect::from_min_max(p(-30.0, 3.0), p(30.0, 37.0)), egui::Id::new("cube_top"), Sense::click()).clicked() { self.set_standard_view("Top"); }
-                    if ui.interact(Rect::from_min_max(p(-30.0, 20.0), p(1.0, 70.0)), egui::Id::new("cube_left"), Sense::click()).clicked() { self.set_standard_view("Left"); }
-                    if ui.interact(Rect::from_min_max(p(0.0, 20.0), p(30.0, 70.0)), egui::Id::new("cube_front"), Sense::click()).clicked() { self.set_standard_view("Front"); }
+                    if ui.interact(Rect::from_min_max(p(-30.0, 3.0), p(30.0, 35.0)), egui::Id::new("cube_top"), Sense::click()).clicked() { self.set_standard_view("Top"); }
+                    if ui.interact(Rect::from_min_max(p(-30.0, 36.0), p(-1.0, 70.0)), egui::Id::new("cube_left"), Sense::click()).clicked() { self.set_standard_view("Left"); }
+                    if ui.interact(Rect::from_min_max(p(1.0, 36.0), p(30.0, 70.0)), egui::Id::new("cube_front"), Sense::click()).clicked() { self.set_standard_view("Front"); }
                     if ui.add_sized([82.0, 23.0], egui::Button::new("⌂  Home")).clicked() { self.fit_all(); }
                 });
             });
