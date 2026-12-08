@@ -12,12 +12,10 @@ pub mod measure;
 pub mod ir_adapter;
 //! Analysis operates on borrowed mesh views; cad-IR metadata projections preserve
 //! source identity, occurrence properties and placement for compatibility workflows.
-//! ImportedModel constructors remain only as migration compatibility helpers.
 
 pub use cad_ir;
 
 use cadrum::{DVec3, Mesh};
-use mycad_import_types::ImportedModel;
 use std::cmp::Ordering;
 
 /// Borrowed view over a displayed model. It avoids duplicating large mesh buffers
@@ -34,9 +32,7 @@ impl<'a> ModelGeometry<'a> {
     pub fn from_parts(name:&'a str,hierarchy_keys:&'a [String],bounds:[DVec3;2],mesh:&'a Mesh)->Self{
         Self{name,hierarchy_keys,bounds:Aabb{min:Vec3::new(bounds[0].x,bounds[0].y,bounds[0].z),max:Vec3::new(bounds[1].x,bounds[1].y,bounds[1].z)},vertices:&mesh.vertices,indices:&mesh.indices}
     }
-    pub fn from_imported(model:&'a ImportedModel)->Self{
-        Self::from_parts(&model.name,&model.hierarchy_keys,model.bounds,&model.mesh)
-    }
+
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
