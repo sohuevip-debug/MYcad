@@ -490,7 +490,7 @@ pub fn weld_closed_section_geometry(
     geometry:&ClosedSectionGeometry,
     tolerance:f64,
 )->SectionGeometryWeldResult {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet,HashMap};
     let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
     let cell=|p:Vec3|->(i64,i64,i64){
         ((p.x/tol).floor() as i64,(p.y/tol).floor() as i64,(p.z/tol).floor() as i64)
@@ -534,7 +534,8 @@ pub fn weld_closed_section_geometry(
     let mut source_triangles=Vec::with_capacity(face_count);
     let mut cap_source_loops=Vec::with_capacity(face_count);
     let mut removed=0usize;
-    let mut invalid=geometry.indices.len()%3;
+    let mut invalid=usize::from(geometry.indices.len()%3!=0);
+    let mut unique_faces=BTreeSet::new();
     for (face,tri) in geometry.indices.chunks_exact(3).enumerate(){
         if tri.iter().any(|index|*index>=remap.len()) {
             invalid+=1;removed+=1;continue;
@@ -545,6 +546,12 @@ pub fn weld_closed_section_geometry(
             ||p.iter().any(|v|!v.finite())
             ||(p[1]-p[0]).cross(p[2]-p[0]).length_squared()<=tol.powi(4) {
             removed+=1;continue;
+        }
+        let mut face_key=mapped;
+        face_key.sort_unstable();
+        if !unique_faces.insert(face_key) {
+            removed+=1;
+            continue;
         }
         indices.extend(mapped);
         source_triangles.push(geometry.source_triangles.get(face).copied().flatten());
