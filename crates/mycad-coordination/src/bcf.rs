@@ -116,7 +116,7 @@ fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str, comment_g
     let topic_status = xml_escape(&topic.topic_status);
     let mut xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<Markup xmlns="http://www.buildingsmart-tech.org/bcf/markup">
+<Markup xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Header />
   <Topic Guid="{topic_guid}" TopicType="{topic_type}" TopicStatus="{topic_status}">
     <Title>{title}</Title>
@@ -125,7 +125,7 @@ fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str, comment_g
     <CreationAuthor>{author}</CreationAuthor>
     <Description>{description}</Description>
   </Topic>
-  <Viewpoints><Viewpoint Guid="{viewpoint_guid}" /></Viewpoints>
+  <Viewpoints Guid="{viewpoint_guid}"><Viewpoint>viewpoint.bcfv</Viewpoint></Viewpoints>
 "#,
     );
     if let Some(comment) = &topic.comment {
@@ -166,8 +166,8 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     let up = up.expect("validated up");
     let component_xml = |c:&BcfComponent| {
         let mut attrs = format!(" IfcGuid=\"{}\"", xml_escape(&c.ifc_guid));
-        if let Some(system) = &c.originating_system { attrs.push_str(&format!(" originatingSystem=\"{}\"", xml_escape(system))); }
-        if let Some(tool) = &c.authoring_tool_id { attrs.push_str(&format!(" authoringToolId=\"{}\"", xml_escape(tool))); }
+        if let Some(system) = &c.originating_system { attrs.push_str(&format!(" OriginatingSystem=\"{}\"", xml_escape(system))); }
+        if let Some(tool) = &c.authoring_tool_id { attrs.push_str(&format!(" AuthoringToolId=\"{}\"", xml_escape(tool))); }
         format!("<Component{attrs} />")
     };
     let selection = topic.components.iter().filter(|c| valid_ifc_guid(&c.ifc_guid)).map(component_xml).collect::<String>();
@@ -177,7 +177,7 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     }).collect::<String>();
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo" Guid="{viewpoint_guid}">
+<VisualizationInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" Guid="{viewpoint_guid}">
   <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /><Coloring>{coloring}</Coloring></Components>
   <PerspectiveCamera>
     {viewpoint}
@@ -233,6 +233,14 @@ pub fn export_bcf21(topics: &[BcfTopic], _project_name: &str) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markup_references_viewpoint_file_using_bcf21_structure() {
+        let topic = BcfTopic::issue("Review", "Description");
+        let xml = topic_xml(&topic, "topic-guid", "view-guid", "comment-guid", "2026-12-08T00:00:00Z");
+        assert!(xml.contains("<Viewpoints Guid=\"view-guid\"><Viewpoint>viewpoint.bcfv</Viewpoint></Viewpoints>"));
+        assert!(!xml.contains("buildingsmart-tech.org/bcf/markup"));
+    }
 
     #[test]
     fn bcf_guid_uses_the_22_character_compressed_form() {
