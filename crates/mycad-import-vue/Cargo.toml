@@ -8,5 +8,5 @@ license = "PolyForm-Noncommercial-1.0.0"
 cadrum = { workspace = true }
 glam = "0.30"
 mycad-import-types = { path = "../mycad-import-types" }
-vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "e3846e4c94b24332930699f081ea6ff5d28cb484", features = ["mycad-ir-bridge"] }
+vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "1e1a8ef8c41744a7f76151dd94004e93f996e43e, features = ["cad-ir-bridge"] }
 cad-ir = { workspace = true }
