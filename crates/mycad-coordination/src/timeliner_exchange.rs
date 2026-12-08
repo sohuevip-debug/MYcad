@@ -146,8 +146,8 @@ pub fn read_timeliner_csv(csv:&str)->Result<TimeLinerSchedule,String>{
   while stack.len()>=level{let t=stack.pop().unwrap();if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
   let raw_start=normalize_csv_date(get("planned start"));let raw_end=normalize_csv_date(get("planned end"));
   let parsed_start=parse_date(&raw_start);let parsed_end=parse_date(&raw_end);
-  let start=match parsed_start{Some(_)=>raw_start,None=>{let d=parsed_end.clone().map(|x|x-chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned start; fallback used",row+2,id));d.to_rfc3339()}};
-  let end=match parsed_end{Some(_)=>raw_end,None=>{let d=parsed_start.clone().map(|x|x+chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned end; fallback used",row+2,id));d.to_rfc3339()}};
+  let start=if parsed_start.is_some(){raw_start}else{let d=parsed_end.clone().map(|x|x-chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned start; fallback used",row+2,id));d.to_rfc3339()};
+  let end=if parsed_end.is_some(){raw_end}else{let d=parsed_start.clone().map(|x|x+chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned end; fallback used",row+2,id));d.to_rfc3339()};
   let actual_start=if get("actual start").trim().is_empty(){None}else{let v=normalize_csv_date(get("actual start"));if parse_date(&v).is_some(){Some(v)}else{schedule.warnings.push(format!("Row {} ('{}'): invalid actual start ignored",row+2,id));None}};
   let actual_end=if get("actual end").trim().is_empty(){None}else{let v=normalize_csv_date(get("actual end"));if parse_date(&v).is_some(){Some(v)}else{schedule.warnings.push(format!("Row {} ('{}'): invalid actual end ignored",row+2,id));None}};
   let parse_cost=|name:&str|get(name).parse::<f64>().ok();
