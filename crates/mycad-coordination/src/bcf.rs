@@ -1,6 +1,7 @@
 //! Building Collaboration Format (BCF) 2.1 issue-package writer.
 
 use std::io::{Cursor, Write};
+use chrono::{SecondsFormat, Utc};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 #[derive(Clone, Debug)]
@@ -78,7 +79,7 @@ fn add_file(zip: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, content: &str) -> 
     zip.write_all(content.as_bytes()).map_err(|e| format!("BCF ZIP 写入失败: {e}"))
 }
 
-fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str) -> String {
+fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str, comment_guid: &str, timestamp: &str) -> String {
     let title = xml_escape(&topic.title);
     let description = xml_escape(&topic.description);
     let author = xml_escape(&topic.author);
@@ -91,7 +92,7 @@ fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str) -> String
   <Topic Guid="{topic_guid}" TopicType="{topic_type}" TopicStatus="{topic_status}">
     <Title>{title}</Title>
     <Index>0</Index>
-    <CreationDate>2026-12-08T00:00:00Z</CreationDate>
+    <CreationDate>{timestamp}</CreationDate>
     <CreationAuthor>{author}</CreationAuthor>
     <Description>{description}</Description>
   </Topic>
@@ -100,8 +101,8 @@ fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str) -> String
     );
     if let Some(comment) = &topic.comment {
         xml.push_str(&format!(
-            "  <Comment Guid=\"{}\"><Date>2026-12-08T00:00:00Z</Date><Author>{author}</Author><Comment>{}</Comment></Comment>\n",
-            guid(9000 + topic_guid.len() as u128),
+            "  <Comment Guid=\"{}\"><Date>{timestamp}</Date><Author>{author}</Author><Comment>{}</Comment></Comment>\n",
+            comment_guid,
             xml_escape(comment)
         ));
     }
@@ -150,13 +151,15 @@ pub fn export_bcf21(topics: &[BcfTopic], project_name: &str) -> Result<Vec<u8>, 
         r#"<?xml version="1.0" encoding="UTF-8"?><ProjectExtension ProjectId="{}" />"#,
         xml_escape(project_name)
     );
+    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     add_file(&mut zip, "project.bcfp", &project)?;
 
     for (index, topic) in topics.iter().enumerate() {
         let topic_guid = guid(100 + index as u128);
         let viewpoint_guid = guid(10_000 + index as u128);
+        let comment_guid = guid(20_000 + index as u128);
         let folder = format!("{topic_guid}/");
-        let markup = topic_xml(topic, &topic_guid, &viewpoint_guid);
+        let markup = topic_xml(topic, &topic_guid, &viewpoint_guid, &comment_guid, &timestamp);
         let viewpoint = viewpoint_xml(topic, &viewpoint_guid)?;
         add_file(&mut zip, &format!("{folder}markup.bcf"), &markup)?;
         add_file(&mut zip, &format!("{folder}viewpoint.bcfv"), &viewpoint)?;
