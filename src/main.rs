@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
 use mycad_coordination::{
     ModelGeometry,
+    detect_hard_clashes,
     bcf::{BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
     ifc::export_ifc4,
@@ -1390,6 +1391,42 @@ impl MyCadApp {
         }
     }
 
+    /// Run a bounded, on-demand clash pass against the currently loaded meshes.
+    /// Results are summarized in the log; the analysis does not mutate model geometry.
+    fn analyze_hard_clashes(&mut self) {
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载，请等待加载完成后再进行碰撞分析".into();
+            return;
+        }
+        if self.models.len() < 2 || self.meshes.len() != self.models.len() {
+            self.status = "碰撞分析至少需要两个已加载的网格模型".into();
+            return;
+        }
+        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
+            .map(|(item, mesh)| ModelGeometry::from_parts(
+                &item.name, &item.hierarchy_keys, item.bounds, mesh
+            ))
+            .collect();
+        let tolerance_mm = 0.1;
+        let clashes = detect_hard_clashes(&views, tolerance_mm);
+        let mut pair_counts = std::collections::BTreeMap::<(usize, usize), usize>::new();
+        for clash in &clashes {
+            *pair_counts.entry((clash.model_a, clash.model_b)).or_default() += 1;
+        }
+        self.status = format!(
+            "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
+            clashes.len(), pair_counts.len(), tolerance_mm
+        );
+        self.log(self.status.clone());
+        for ((a, b), count) in pair_counts.iter().take(30) {
+            self.log(format!("  {} ↔ {}：{} 个三角面接触",
+                self.models[*a].name, self.models[*b].name, count));
+        }
+        if pair_counts.len() > 30 {
+            self.log(format!("  另有 {} 对构件未展开", pair_counts.len() - 30));
+        }
+    }
+
     fn save_step(&mut self) {
         if let Some(path) = self.current_file.clone() {
             self.write_step(path);
@@ -2191,7 +2228,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "模型", "视图", "漫游"].iter().enumerate() {
+                        for (index, label) in ["文件", "模型", "视图", "漫游", "协调"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
                                 [58.0, 27.0],
@@ -2291,6 +2328,17 @@ impl eframe::App for MyCadApp {
                                 if ui.add_sized([76.0, 43.0], egui::Button::new("适合全部")).clicked() {
                                     self.fit_all();
                                 }
+                            }
+                            4 => {
+                                ui.vertical_centered(|ui| {
+                                    if ui.add_sized([92.0, 43.0], egui::Button::new("碰撞检测"))
+                                        .on_hover_text("对当前已加载构件执行三角面级硬碰撞检测").clicked() {
+                                        self.analyze_hard_clashes();
+                                    }
+                                    ui.label(egui::RichText::new("模型协调").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                });
+                                ui.separator();
+                                ui.label(egui::RichText::new("当前默认容差：0.1 mm").size(11.0).weak());
                             }
                             _ => {
                                 ui.vertical_centered(|ui| {
