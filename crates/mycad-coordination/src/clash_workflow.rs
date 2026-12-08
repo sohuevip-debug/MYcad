@@ -3,11 +3,15 @@ use crate::{bcf::{export_bcf21, BcfCamera, BcfComponent, BcfTopic}, clash::{dete
 use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClashDiscipline { pub name:String, pub model_name_contains:Option<String>, pub hierarchy_contains:Option<String> }
+pub struct ClashDiscipline { pub name:String, pub model_name_contains:Option<String>, pub hierarchy_contains:Option<String>, pub discipline_contains:Option<String> }
 impl ClashDiscipline {
  pub fn matches(&self,model:&ModelGeometry<'_>,meta:Option<&ClashElementMetadata>)->bool{
   let name=meta.and_then(|m|m.model_name.as_deref()).unwrap_or(model.name);
   if self.model_name_contains.as_ref().is_some_and(|q|!name.to_ascii_lowercase().contains(&q.to_ascii_lowercase())){return false;}
+  if let Some(q)=&self.discipline_contains {
+   let discipline=meta.and_then(|m|m.discipline.as_deref()).unwrap_or("");
+   if !discipline.eq_ignore_ascii_case(q){return false;}
+  }
   if let Some(q)=&self.hierarchy_contains{if !model.hierarchy_keys.iter().any(|k|k.to_ascii_lowercase().contains(&q.to_ascii_lowercase())){return false;}}
   true
  }
@@ -107,6 +111,6 @@ mod tests{
  use super::*;use cadrum::{DVec3,Mesh};
  fn model<'a>(name:&'a str,keys:&'a[String],mesh:&'a Mesh)->ModelGeometry<'a>{let b=crate::Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap();ModelGeometry{name,hierarchy_keys:keys,bounds:b,vertices:&mesh.vertices,indices:&mesh.indices}}
  fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],indices:vec![0,1,2]}}
- #[test]fn matrix_runs_cross_discipline_pairs(){let a=tri(0.);let b=tri(0.2);let keys=vec![];let models=[model("ARCH",&keys,&a),model("MEP",&keys,&b)];let mut m=ClashMatrix::new("test");m.add_discipline(ClashDiscipline{name:"Architecture".into(),model_name_contains:Some("ARCH".into()),hierarchy_contains:None});m.add_discipline(ClashDiscipline{name:"MEP".into(),model_name_contains:Some("MEP".into()),hierarchy_contains:None});m.populate_standard(0.,ClashTestType::Hard,false);m.execute(&models,&[]);assert_eq!(m.total_clashes(),1);assert_eq!(m.cells[0].results[0].model_a,0);assert_eq!(m.cells[0].results[0].model_b,1);}
+ #[test]fn matrix_runs_cross_discipline_pairs(){let a=tri(0.);let b=tri(0.2);let keys=vec![];let models=[model("ARCH",&keys,&a),model("MEP",&keys,&b)];let mut m=ClashMatrix::new("test");m.add_discipline(ClashDiscipline{name:"Architecture".into(),model_name_contains:Some("ARCH".into()),hierarchy_contains:None,discipline_contains:None});m.add_discipline(ClashDiscipline{name:"MEP".into(),model_name_contains:Some("MEP".into()),hierarchy_contains:None,discipline_contains:None});m.populate_standard(0.,ClashTestType::Hard,false);m.execute(&models,&[]);assert_eq!(m.total_clashes(),1);assert_eq!(m.cells[0].results[0].model_a,0);assert_eq!(m.cells[0].results[0].model_b,1);}
  #[test]fn proximity_grouping_is_transitive(){let mk=|x|ClashPairResult{model_a:0,model_b:1,triangle_a:None,triangle_b:None,point:Vec3::new(x,0.,0.),distance:0.,test_type:ClashTestType::Hard};let rs=[mk(0.),mk(0.9),mk(1.8)];let g=group_clashes(&rs,&[],ClashGrouping::Proximity,1.,2);assert_eq!(g.len(),1);assert_eq!(g[0].result_indices.len(),3);}
 }
