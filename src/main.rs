@@ -106,6 +106,7 @@ struct ModelItem {
     name: String,
     solid: Option<Solid>,
     visible: bool,
+    suppressed: bool,
     bounds: [DVec3; 2],
     volume: f64,
     area: f64,
@@ -194,8 +195,11 @@ fn draw_model_tree_node(
         if !filter.is_empty() && !tree_node_matches(child, models, filter) {
             continue;
         }
-        let all_visible = !child.model_indices.is_empty()
-            && child.model_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
+        let controllable_indices: Vec<usize> = child.model_indices.iter().copied()
+            .filter(|&index| models.get(index).is_some_and(|model| !model.suppressed))
+            .collect();
+        let all_visible = !controllable_indices.is_empty()
+            && controllable_indices.iter().all(|&index| models.get(index).is_some_and(|model| model.visible));
         let mut visible = all_visible;
         // A scope constrains horizontal sizing without fixing row height. This is
         // important: expanded CollapsingHeaders must still reserve their full
@@ -207,8 +211,12 @@ fn draw_model_tree_node(
             row_ui.set_min_width(0.0);
             row_ui.horizontal(|row_ui| {
                 row_ui.set_max_width(row_width);
-                if row_ui.checkbox(&mut visible, "").on_hover_text("显示/隐藏此组及其全部子零件").changed() {
-                    actions.push(ModelTreeAction::SetVisibility(child.model_indices.clone(), visible));
+                let visibility = row_ui.add_enabled(
+                    !controllable_indices.is_empty(),
+                    egui::Checkbox::new(&mut visible, ""),
+                ).on_hover_text("显示/隐藏此组及其全部可控制子零件；源文件中已抑制的实例保持隐藏");
+                if visibility.changed() {
+                    actions.push(ModelTreeAction::SetVisibility(controllable_indices.clone(), visible));
                 }
                 let available = row_ui.available_width().max(1.0);
                 let max_chars = ((available - 28.0) / 8.0).floor().clamp(4.0, 24.0) as usize;
@@ -246,7 +254,11 @@ fn draw_model_tree_node(
             row_ui.set_min_width(0.0);
             row_ui.horizontal(|row_ui| {
                 row_ui.set_max_width(row_width);
-                if row_ui.checkbox(&mut visible, "").changed() {
+                let visibility = row_ui.add_enabled(
+                    !model.suppressed,
+                    egui::Checkbox::new(&mut visible, ""),
+                ).on_hover_text(if model.suppressed { "源文件中已抑制的实例" } else { "显示/隐藏此构件" });
+                if visibility.changed() {
                     actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
                 }
                 let label_width = row_ui.available_width().max(1.0);
@@ -987,6 +999,7 @@ impl MyCadApp {
             name: "示例零件（长方体）".into(),
             solid: Some(solid),
             visible: true,
+            suppressed: false,
             bounds: metrics.bounds,
             volume: metrics.volume,
             area: metrics.area,
@@ -1384,7 +1397,8 @@ impl MyCadApp {
                                 hierarchy_keys: imported.hierarchy_keys,
                                 name: imported.name,
                                 solid: None,
-                                visible: true,
+                                visible: imported.visible,
+                                suppressed: imported.suppressed,
                                 bounds: imported.bounds,
                                 volume: 0.0,
                                 area: 0.0,
@@ -1408,8 +1422,11 @@ impl MyCadApp {
                         self.dirty_models = vec![false; self.meshes.len()];
                         self.gpu_dirty_models = vec![true; self.meshes.len()];
                         self.total_triangles = total_triangles;
-                        self.visible_triangles = total_triangles;
-                        self.visible_model_count = self.models.len();
+                        self.visible_triangles = self.models.iter().zip(self.meshes.iter())
+                            .filter(|(model, _)| model.visible)
+                            .map(|(_, mesh)| mesh.indices.len() / 3)
+                            .sum();
+                        self.visible_model_count = self.models.iter().filter(|model| model.visible).count();
                         self.selected_model = (!self.models.is_empty()).then_some(0);
                         self.selected_face = None;
                         self.selected_edge = None;
