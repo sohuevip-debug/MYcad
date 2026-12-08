@@ -1,17 +1,5 @@
-use cadrum::{Color, DVec3, Mesh};
-use mycad_import_types::ImportedModel;
-use cad_ir::{Diagnostic, DiagnosticSeverity, Document, SourceFormat};
-use nwdc_rs::{
-    hierarchy::Node,
-    model::{self, Model, ModelOptions, Placement},
-};
-use std::{collections::HashMap, fs, path::Path};
-
-
 /// Parse NWD/NWC through nwdc-rs's native Parser-to-IR adapter.
 ///
-/// This is the first production format path that bypasses the legacy
-/// ImportedModel flattening stage. The returned Document retains parser-side
 /// hierarchy, shared geometry, placements, materials and source diagnostics.
 pub fn import_document(path: &Path) -> Result<Document, String> {
     let bytes = fs::read(path).map_err(|error| format!("NWD/NWC 文件读取失败：{error}"))?;
@@ -46,11 +34,9 @@ pub fn import_document(path: &Path) -> Result<Document, String> {
     Ok(report.document)
 }
 
-pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
     import_with_diagnostics(path).map(|(models, _)| models)
 }
 
-pub fn import_with_diagnostics(path: &Path) -> Result<(Vec<ImportedModel>, Vec<String>), String> {
     let bytes = fs::read(path).map_err(|e| format!("NWD/NWC 文件读取失败：{e}"))?;
     let started = std::time::Instant::now();
     let options = ModelOptions::default();
@@ -119,7 +105,6 @@ pub fn import_with_diagnostics(path: &Path) -> Result<(Vec<ImportedModel>, Vec<S
             |(min, max), p| (min.min(*p), max.max(*p)),
         );
         let (hierarchy, hierarchy_keys, name) = hierarchy_for(&model, placement, document);
-        output.push(ImportedModel {
             hierarchy,
             hierarchy_keys,
             name,
