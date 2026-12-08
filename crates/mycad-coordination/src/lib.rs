@@ -680,6 +680,46 @@ pub fn cluster_clashes(clashes:&[ClashResult],cell_size:f64)->Vec<ClashCluster>{
     result
 }
 
+/// Aggregate clash statistics for one unordered model pair.
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClashPairSummary {
+    pub model_a:usize,
+    pub model_b:usize,
+    pub contact_count:usize,
+    pub unique_triangle_pair_count:usize,
+    pub bounds:Option<Aabb>,
+    pub centroid:Vec3,
+}
+/// Summarizes raw triangle contacts per model pair. Bounds and centroid describe
+/// reported contact points only, not the volume of physical interference.
+pub fn summarize_clash_pairs(clashes:&[ClashResult])->Vec<ClashPairSummary>{
+    use std::collections::BTreeMap;
+    let mut groups:BTreeMap<(usize,usize),Vec<&ClashResult>>=BTreeMap::new();
+    for clash in clashes {
+        if clash.point.finite(){
+            groups.entry((clash.model_a.min(clash.model_b),clash.model_a.max(clash.model_b))).or_default().push(clash);
+        }
+    }
+    groups.into_iter().map(|((model_a,model_b),items)|{
+        let mut points=Vec::with_capacity(items.len());
+        let mut pairs=Vec::with_capacity(items.len());
+        let mut sum=Vec3::ZERO;
+        for item in &items {
+            points.push(item.point);
+            sum=sum+item.point;
+            pairs.push((item.triangle_a,item.triangle_b));
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        ClashPairSummary{
+            model_a,model_b,contact_count:items.len(),
+            unique_triangle_pair_count:pairs.len(),
+            bounds:Aabb::from_points(points),
+            centroid:sum/(items.len() as f64),
+        }
+    }).collect()
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum DiffKind { Added,Removed,Modified,Unchanged }
 #[derive(Clone,Debug,PartialEq,Eq)]
