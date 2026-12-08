@@ -619,6 +619,39 @@ pub fn section_models(models:&[ModelGeometry<'_>],plane:SectionPlane,tolerance:f
     }).collect()
 }
 
+/// Closed-section output for one model. Failed contour caps are retained as
+/// diagnostics instead of silently disappearing from the operation result.
+#[derive(Clone,Debug,PartialEq)]
+pub struct ModelClosedSectionResult {
+    pub model_index:usize,
+    pub geometry:ClosedSectionGeometry,
+    pub cap_results:Vec<Result<SectionCap,SectionCapError>>,
+    pub contours:SectionContours,
+}
+/// Clips all models, extracts their section loops, triangulates supported loops,
+/// and assembles each model's display mesh. For the retained positive half-space,
+/// cap faces are oriented toward the discarded side (-plane.normal).
+pub fn section_models_closed(
+    models:&[ModelGeometry<'_>],
+    plane:SectionPlane,
+    tolerance:f64,
+)->Vec<ModelClosedSectionResult>{
+    section_models(models,plane,tolerance).into_iter().map(|section|{
+        let cap_results=if plane.enabled {
+            triangulate_section_caps(&section.contours,plane.normal,tolerance)
+        } else {Vec::new()};
+        let geometry=assemble_closed_section_geometry(
+            &section.clipped,&cap_results,-plane.normal,
+        );
+        ModelClosedSectionResult{
+            model_index:section.model_index,
+            geometry,
+            cap_results,
+            contours:section.contours,
+        }
+    }).collect()
+}
+
 /// Triangulated cap generated from a single simple closed section loop.
 /// Holes and self-intersecting contours are deliberately rejected rather than filled incorrectly.
 #[derive(Clone,Debug,PartialEq)]
