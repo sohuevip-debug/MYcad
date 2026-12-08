@@ -1,4 +1,5 @@
-//! Geometry analysis primitives ported from the NwcIO Compatibility design.\npub mod timeliner;
+//! Geometry analysis primitives ported from the NwcIO Compatibility design.
+pub mod timeliner;
 //! This crate operates on MYcad's shared ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
 
@@ -262,7 +263,9 @@ pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<Clash
                 let tri_box=triangle_bounds(a0,a1,a2);
                 for (tb,tri_b) in mb.indices.chunks_exact(3).enumerate(){
                     let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
-                    let tri_b_box=triangle_bounds(b0,b1,b2);\n                    let expanded_a=Aabb{min:tri_box.min-Vec3::new(tol,tol,tol),max:tri_box.max+Vec3::new(tol,tol,tol)};\n                    if !expanded_a.intersects(tri_b_box){continue;}
+                    let tri_b_box=triangle_bounds(b0,b1,b2);
+                    let expanded_a=Aabb{min:tri_box.min-Vec3::new(tol,tol,tol),max:tri_box.max+Vec3::new(tol,tol,tol)};
+                    if !expanded_a.intersects(tri_b_box){continue;}
                     if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
                         let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);
                         out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(pa+pb)*0.5});
