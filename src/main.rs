@@ -2676,15 +2676,74 @@ impl eframe::App for MyCadApp {
                                 }
                             }
                             4 => {
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized([92.0, 43.0], egui::Button::new("碰撞检测"))
-                                        .on_hover_text("对当前已加载构件执行三角面级硬碰撞检测").clicked() {
-                                        self.analyze_hard_clashes();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([86.0, 43.0], egui::Button::new("碰撞检测"))
+                                            .on_hover_text("执行当前模型三角面级硬碰撞检测").clicked() {
+                                            self.analyze_hard_clashes();
+                                        }
+                                        ui.label(egui::RichText::new("碰撞").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
+                                        ui.label(egui::RichText::new("导出").size(10.0).weak());
+                                    });
+                                    for (label, format) in [("GLB", "GLB"), ("HTML", "HTML"), ("IFC4", "IFC"), ("BCF", "BCF")] {
+                                        if ui.add_sized([62.0, 43.0], egui::Button::new(label))
+                                            .on_hover_text(format!("导出 {format} 协调数据")).clicked() {
+                                            self.export_coordination(format);
+                                        }
                                     }
-                                    ui.label(egui::RichText::new("模型协调").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                    ui.separator();
+                                    for (label, action) in [
+                                        ("剖切分析", 0_u8), ("空间索引", 1), ("射线拾取", 2), ("测量", 3),
+                                    ] {
+                                        if ui.add_sized([76.0, 43.0], egui::Button::new(label)).clicked() {
+                                            match action {
+                                                0 => self.analyze_section(),
+                                                1 => self.analyze_spatial_index(),
+                                                2 => self.raycast_from_camera(),
+                                                _ => self.measure_selected_model(),
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
+                                    if ui.add_sized([76.0, 43.0], egui::Button::new("设为基线"))
+                                        .on_hover_text("保存当前模型快照，作为后续版本比较基准").clicked() {
+                                        self.set_revision_baseline();
+                                    }
+                                    if ui.add_sized([76.0, 43.0], egui::Button::new("版本比较"))
+                                        .on_hover_text("将当前模型与已保存基线比较；先打开新版本模型").clicked() {
+                                        self.compare_revision();
+                                    }
+                                    ui.separator();
+                                    if ui.add_sized([82.0, 43.0], egui::Button::new("时间轴导入"))
+                                        .on_hover_text("导入 Navisworks XML、Primavera XER 或 CSV").clicked() {
+                                        self.import_timeliner();
+                                    }
+                                    if ui.add_sized([82.0, 43.0], egui::Button::new("Navisworks XML"))
+                                        .on_hover_text("导出当前 TimeLiner 任务").clicked() {
+                                        self.export_timeliner("Navisworks XML");
+                                    }
+                                    if ui.add_sized([82.0, 43.0], egui::Button::new("MS Project"))
+                                        .on_hover_text("导出 Microsoft Project XML").clicked() {
+                                        self.export_timeliner("MS Project XML");
+                                    }
+                                    if ui.add_sized([76.0, 43.0], egui::Button::new("Primavera"))
+                                        .on_hover_text("导出 Primavera XER").clicked() {
+                                        self.export_timeliner("Primavera XER");
+                                    }
+                                    if ui.add_sized([58.0, 43.0], egui::Button::new("CSV"))
+                                        .on_hover_text("导出 TimeLiner CSV").clicked() {
+                                        self.export_timeliner("CSV");
+                                    }
                                 });
-                                ui.separator();
-                                ui.label(egui::RichText::new("当前默认容差：0.1 mm").size(11.0).weak());
+                                ui.label(egui::RichText::new(format!(
+                                    "碰撞容差 0.1 mm  |  TimeLiner 任务 {}  |  版本基线 {}",
+                                    self.timeliner_schedule.flatten().len(),
+                                    if self.revision_baseline.is_some() { "已保存" } else { "未设置" }
+                                )).size(10.0).weak());
                             }
                             _ => {
                                 ui.vertical_centered(|ui| {
