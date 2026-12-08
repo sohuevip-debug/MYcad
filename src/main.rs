@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use mycad_import_types::ImportedModel;
+use mycad_import_types::document_from_imported_models;
+use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, SourceDocument, SourceFormat};
+use mycad_ir_consumer::{consume as consume_ir_document, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
@@ -300,8 +302,8 @@ enum StepLoadMessage {
         elapsed: Duration,
     },
     Imported {
-        models: Vec<ImportedModel>,
-        diagnostics: Vec<String>,
+        document: Document,
+        scene: ConsumedScene,
         elapsed: Duration,
     },
     Failed(String),
@@ -792,6 +794,8 @@ struct MyCadApp {
     model_vertex_cache: Vec<(Vec<GpuVertex>, Vec<GpuVertex>)>,
     face_details_by_model: Vec<std::collections::HashMap<u64, FaceInfo>>,
     source_brep: Option<Arc<Vec<u8>>>,
+    /// Retain the validated source-neutral document for properties, topology and future OCCT consumers.
+    ir_document: Option<Arc<Document>>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
@@ -865,6 +869,7 @@ impl MyCadApp {
             model_vertex_cache: Vec::new(),
             face_details_by_model: Vec::new(),
             source_brep: None,
+            ir_document: None,
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
             grid_dirty: true,
@@ -1015,14 +1020,14 @@ impl MyCadApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "glb", "ipt", "iam"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam"])
             .pick_file()
         else {
             return;
         };
 
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "glb" || extension == "ipt" || extension == "iam" {
+        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
             self.open_interchange(path);
             return;
         }
@@ -1166,32 +1171,78 @@ impl MyCadApp {
             .name("mycad-interchange-loader".into())
             .spawn(move || {
                 let started = Instant::now();
-                let result = (|| -> Result<(Vec<ImportedModel>, Vec<String>), String> {
-                    let extension = worker_path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+                let result = (|| -> Result<(Document, ConsumedScene), String> {
+                    let extension = worker_path.extension()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+
                     if extension == "ipt" || extension == "iam" {
                         return Err("当前版本未启用 Inventor（IPT/IAM）导入接口；该接口已从主工作区编译中独立，暂不支持打开此格式。".into());
-                    } else if extension == "nwd" || extension == "nwc" {
-                        mycad_import_nwd::import_with_diagnostics(&worker_path)
-                    } else if extension == "vue" {
-                        mycad_import_vue::import_with_diagnostics(&worker_path)
-                    } else if extension == "rvm" {
-                        mycad_import_rvm::import(&worker_path).map(|models| (models, Vec::new()))
-                    } else if extension == "rvt" {
-                        mycad_import_rvt::import(&worker_path).map(|models| (models, Vec::new()))
-                    } else {
-                        let glb = std::fs::read(&worker_path)
-                            .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
-                        mycad_import_rvt::parse_gltf_models(&glb).map(|models| (models, Vec::new()))
                     }
+
+                    // Source-format dispatch ends at the parser boundary. Every
+                    // importer result is normalized into cad_ir::Document before
+                    // the single, format-neutral Navifuse consumer is invoked.
+                    let (models, importer_diagnostics, source_format) =
+                        if extension == "nwd" {
+                            let (models, diagnostics) = mycad_import_nwd::import_with_diagnostics(&worker_path)?;
+                            (models, diagnostics, SourceFormat::Nwd)
+                        } else if extension == "nwc" {
+                            let (models, diagnostics) = mycad_import_nwd::import_with_diagnostics(&worker_path)?;
+                            (models, diagnostics, SourceFormat::Nwc)
+                        } else if extension == "vue" {
+                            let (models, diagnostics) = mycad_import_vue::import_with_diagnostics(&worker_path)?;
+                            (models, diagnostics, SourceFormat::Vue)
+                        } else if extension == "rvm" {
+                            (mycad_import_rvm::import(&worker_path)?, Vec::new(), SourceFormat::Rvm)
+                        } else if extension == "rvt" {
+                            (mycad_import_rvt::import(&worker_path)?, Vec::new(), SourceFormat::Rvt)
+                        } else {
+                            let glb = std::fs::read(&worker_path)
+                                .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
+                            (mycad_import_rvt::parse_gltf_models(&glb)?, Vec::new(), SourceFormat::Unknown)
+                        };
+
+                    let file_name = worker_path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("未命名模型")
+                        .to_string();
+                    let source = SourceDocument {
+                        format: source_format,
+                        file_name,
+                        source_path: Some(worker_path.display().to_string()),
+                        source_version: None,
+                    };
+                    let mut document = document_from_imported_models(source, models)?;
+
+                    for (index, message) in importer_diagnostics.into_iter().enumerate() {
+                        if !message.trim().is_empty() {
+                            document.diagnostics.push(Diagnostic {
+                                severity: DiagnosticSeverity::Warning,
+                                code: format!("parser.report.{index}"),
+                                message,
+                                source_id: None,
+                            });
+                        }
+                    }
+
+                    let scene = consume_ir_document(&document)
+                        .map_err(|errors| format!("cad-IR Document 验证失败：{errors:#?}"))?;
+                    Ok((document, scene))
                 })();
+
                 match result {
-                    Ok((models, _)) if models.is_empty() => {
-                        let _ = sender.send(StepLoadMessage::Failed("文件已解析，但没有可显示的三角网格。请检查文件内容或对应解析器的格式支持范围。".into()));
+                    Ok((document, scene)) => {
+                        let _ = sender.send(StepLoadMessage::Imported {
+                            document,
+                            scene,
+                            elapsed: started.elapsed(),
+                        });
                     }
-                    Ok((models, diagnostics)) => {
-                        let _ = sender.send(StepLoadMessage::Imported { models, diagnostics, elapsed: started.elapsed() });
+                    Err(error) => {
+                        let _ = sender.send(StepLoadMessage::Failed(error));
                     }
-                    Err(error) => { let _ = sender.send(StepLoadMessage::Failed(error)); }
                 }
             })
             .expect("failed to start interchange loading thread");
@@ -1199,7 +1250,7 @@ impl MyCadApp {
         self.pending_load = Some(receiver);
         self.loading_path = Some(path.clone());
         self.loading_started = Some(Instant::now());
-        self.status = format!("正在后台读取并转换模型：{}", path.display());
+        self.status = format!("正在后台解析并统一为 cad-IR Document：{}", path.display());
         self.log(self.status.clone());
     }
 
@@ -1230,6 +1281,7 @@ impl MyCadApp {
                         self.model_vertex_cache.clear();
                         self.face_details_by_model = Vec::new();
                         self.source_brep = None;
+                        self.ir_document = None;
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
                         self.total_triangles = 0;
@@ -1293,14 +1345,23 @@ impl MyCadApp {
                             path.as_ref().map_or_else(|| "未知文件".into(), |p| p.display().to_string())
                         ));
                     }
-                    StepLoadMessage::Imported { models, diagnostics, elapsed } => {
-                        let mut imported_models = Vec::with_capacity(models.len());
-                        let mut meshes = Vec::with_capacity(models.len());
-                        let mut vertex_cache = Vec::with_capacity(models.len());
+                    StepLoadMessage::Imported { document, scene, elapsed } => {
+                        let ConsumedScene {
+                            models: consumed_models,
+                            diagnostics,
+                            source_format,
+                            units,
+                        } = scene;
+                        let mut imported_models = Vec::with_capacity(consumed_models.len());
+                        let mut meshes = Vec::with_capacity(consumed_models.len());
+                        let mut vertex_cache = Vec::with_capacity(consumed_models.len());
                         let mut total_triangles = 0usize;
-                        for (index, imported) in models.into_iter().enumerate() {
+
+                        for (index, imported) in consumed_models.into_iter().enumerate() {
                             total_triangles += imported.mesh.indices.len() / 3;
-                            vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None, &[]));
+                            vertex_cache.push(Self::build_model_vertices(
+                                &imported.mesh, index, None, None, None, &[]
+                            ));
                             imported_models.push(ModelItem {
                                 hierarchy: imported.hierarchy,
                                 hierarchy_keys: imported.hierarchy_keys,
@@ -1313,6 +1374,7 @@ impl MyCadApp {
                             });
                             meshes.push(imported.mesh);
                         }
+
                         self.clash_pairs.clear();
                         self.clash_contacts.clear();
                         self.selected_clash_pair = None;
@@ -1324,6 +1386,7 @@ impl MyCadApp {
                         self.model_vertex_cache = vertex_cache;
                         self.face_details_by_model.clear();
                         self.source_brep = None;
+                        self.ir_document = Some(Arc::new(document));
                         self.dirty_models = vec![false; self.meshes.len()];
                         self.gpu_dirty_models = vec![true; self.meshes.len()];
                         self.total_triangles = total_triangles;
@@ -1337,15 +1400,26 @@ impl MyCadApp {
                         let path = self.loading_path.take();
                         self.loading_started = None;
                         self.pending_load = None;
-                        self.status = format!("模型载入完成：{} 个网格 / {} 个三角形", self.models.len(), self.total_triangles);
-                        self.log(format!("通用三维模型载入完成：{} 个网格、{} 个三角形，用时 {:.2}s | {}", self.models.len(), self.total_triangles, elapsed.as_secs_f32(), path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())));
+                        self.status = format!(
+                            "cad-IR 消费完成：{} 个网格 / {} 个三角形",
+                            self.models.len(), self.total_triangles
+                        );
+                        self.log(format!(
+                            "统一 IR 导入完成：格式 {:?}，单位 {:?}，{} 个网格、{} 个三角形，用时 {:.2}s | {}",
+                            source_format,
+                            units,
+                            self.models.len(),
+                            self.total_triangles,
+                            elapsed.as_secs_f32(),
+                            path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
+                        ));
                         if !diagnostics.is_empty() {
-                            self.log(format!("CADMPEG 解码诊断：{} 条（当前几何已加载；请留意未转移的语义或几何分支）", diagnostics.len()));
-                            for diagnostic in diagnostics.iter().take(16) {
+                            self.log(format!("IR Consumer / Parser 诊断：{} 条（未静默丢弃）", diagnostics.len()));
+                            for diagnostic in diagnostics.iter().take(24) {
                                 self.log(format!("  {diagnostic}"));
                             }
-                            if diagnostics.len() > 16 {
-                                self.log(format!("  另有 {} 条诊断未展开", diagnostics.len() - 16));
+                            if diagnostics.len() > 24 {
+                                self.log(format!("  另有 {} 条诊断未展开", diagnostics.len() - 24));
                             }
                         }
                         ctx.request_repaint();
