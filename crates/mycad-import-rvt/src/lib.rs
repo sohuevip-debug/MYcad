@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use cadrum::{DMat4, DVec3, Mesh};
 use mycad_import_types::{document_from_imported_models, ImportedModel};
-use mycad_ir::{Document, SourceDocument, SourceFormat};
+use cad_ir::{Document, SourceDocument, SourceFormat};
 use rvt::ifc::{Exporter, RvtDocExporter};
 
 pub fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
