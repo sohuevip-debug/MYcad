@@ -235,7 +235,7 @@ fn record_exact_geometry(
             // Do not drop that payload merely because the canonical IR topology
             // arena is absent for this geometry.
             if !has_occt_brep_attribute(document, geometry_id) {
-                return;
+                return None;
             }
             (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
         }
@@ -244,7 +244,7 @@ fn record_exact_geometry(
             // only enters the exact-geometry hand-off if an explicit OCCT
             // payload exists alongside it.
             if !has_occt_brep_attribute(document, geometry_id) {
-                return;
+                return None;
             }
             (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
         }
