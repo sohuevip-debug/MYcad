@@ -152,11 +152,15 @@ mod linking_tests{
   let keys=vec!["Building-A".to_string(),"Beam-01".to_string()];
   let bounds=crate::Aabb::from_points(mesh.vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z))).unwrap();
   let model=crate::ModelGeometry{name:"Beam-01",hierarchy_keys:&keys,bounds,vertices:&mesh.vertices,indices:&mesh.indices};
-  let task=TimeLinerTask{id:"T1".into(),name:"Beam-01".into(),task_type:TaskType::Construct,planned_start:"2026-01-01T00:00:00Z".into(),planned_end:"2026-01-03T00:00:00Z".into(),actual_start:None,actual_end:None,planned_cost:None,actual_cost:None,progress:0.,selection_set:None,attached_node_ids:vec![],attached_element_keys:vec![],children:vec![]};
+  let task=TimeLinerTask{id:"T1".into(),name:"Beam-01".into(),task_type:TaskType::Construct,planned_start:"2026-01-01T00:00:00Z".into(),planned_end:"2026-01-03T00:00:00Z".into(),actual_start:None,actual_end:None,planned_cost:None,actual_cost:None,progress:0.,selection_set:None,attached_node_ids:vec![42],attached_element_keys:vec![],children:vec![]};
   let mut schedule=TimeLinerSchedule{name:"S".into(),tasks:vec![task],warnings:vec![]};
   assert_eq!(schedule.auto_link_by_model_name(&[model]),1);
   assert_eq!(schedule.tasks[0].attached_element_keys[0],"Building-A/Beam-01");
   let when=DateTime::parse_from_rfc3339("2026-01-02T00:00:00Z").unwrap().with_timezone(&Utc);
   assert_eq!(schedule.element_state_at("Building-A/Beam-01",when),SimulationState::InProgress);
+  assert_eq!(schedule.node_state_at(42,when),SimulationState::InProgress);
+  let end=DateTime::parse_from_rfc3339("2026-01-03T00:00:00Z").unwrap().with_timezone(&Utc);
+  assert_eq!(schedule.tasks[0].state_at(end),SimulationState::InProgress);
+  assert_eq!(schedule.node_state_at(999,end),SimulationState::Completed);
  }
 }
