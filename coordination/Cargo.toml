@@ -1,5 +1,5 @@
 [package]
-name = "mycad-coordination"
+name = "coordination"
 version = "0.1.0"
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
