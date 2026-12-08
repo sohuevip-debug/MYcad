@@ -35,6 +35,10 @@ fn safe_material_name(value:&str)->String {
     let cleaned:String=value.chars().map(|c|if c.is_ascii_alphanumeric()||matches!(c,'_'|'-'|'.'){c}else{'_'}).collect();
     if cleaned.is_empty(){"mycad_material".into()}else{cleaned}
 }
+
+fn obj_comment_value(value:&str)->String {
+    value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
 fn export_color(meta:Option<&MeshExportMetadata>)->[f32;4] {
     meta.map(|m|m.base_color).unwrap_or([0.8,0.8,0.8,1.0]).map(|v|if v.is_finite(){v.clamp(0.0,1.0)}else{0.8})
 }
@@ -83,9 +87,21 @@ pub fn export_obj_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExpor
     for(i,model)in models.iter().enumerate(){
         validate_model(model)?;let meta=metadata.get(i);
         if meta.is_some_and(|m|!m.visible)||model.indices.is_empty(){continue;}
-        let name=export_name(model,meta).replace(['\n','\r']," ");
+        let name=obj_comment_value(&export_name(model,meta));
         let mat=safe_material_name(&material_key(model,meta));materials.insert(mat.clone(),export_color(meta));
-        obj.push_str(&format!("\no {name}\nusemtl {mat}\n"));
+        obj.push_str(&format!("\no {}\n",name.replace(['\\n','\\r']," ")));
+        if let Some(meta)=meta {
+            if let Some(id)=meta.stable_id.as_deref().filter(|v|!v.trim().is_empty()) {
+                obj.push_str(&format!("# stable_id: {}\n",obj_comment_value(id)));
+            }
+            if let Some(layer)=meta.layer.as_deref().filter(|v|!v.trim().is_empty()) {
+                obj.push_str(&format!("# layer: {}\n",obj_comment_value(layer)));
+            }
+            for (key,value) in &meta.properties {
+                obj.push_str(&format!("# property: {}={}\n",obj_comment_value(key),obj_comment_value(value)));
+            }
+        }
+        obj.push_str(&format!("usemtl {mat}\n"));
         for p in model.vertices{obj.push_str(&format!("v {:.9} {:.9} {:.9}\n",p.x,p.y,p.z));}
         for tri in model.indices.chunks_exact(3){obj.push_str(&format!("f {} {} {}\n",tri[0]+vertex_base,tri[1]+vertex_base,tri[2]+vertex_base));}
         vertex_base=vertex_base.saturating_add(model.vertices.len());
@@ -411,6 +427,17 @@ mod tests {
         assert!(bundle.obj.contains("usemtl Steel_S355"));
         assert!(bundle.mtl.contains("Kd 0.200000 0.300000 0.400000"));
         assert!(bundle.mtl.contains("d 0.750000"));
+    }
+
+    #[test]
+    fn obj_exports_stable_identity_layer_and_properties_as_comments() {
+        let mesh=sample();let models=[model(&mesh)];
+        let mut properties=BTreeMap::new();properties.insert("Grade".into(),"S355".into());
+        let meta=[MeshExportMetadata{name:Some("Main Beam".into()),stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel".into()),layer:Some("Structure".into()),properties,base_color:[0.8,0.8,0.8,1.0],visible:true}];
+        let bundle=export_obj_with_metadata(&models,&meta).unwrap();
+        assert!(bundle.obj.contains("# stable_id: cad-ir:beam-1"));
+        assert!(bundle.obj.contains("# layer: Structure"));
+        assert!(bundle.obj.contains("# property: Grade=S355"));
     }
 
     #[test]
