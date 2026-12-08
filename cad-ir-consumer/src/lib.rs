@@ -532,7 +532,7 @@ fn reconstruct_parametric_solids(
             // operand identity or topology history.
             let left_count = left.len();
             let right_count = right.len();
-            let mut operands: Vec<Solid> = left.iter().chain(right.iter())
+            let operands: Vec<Solid> = left.iter().chain(right.iter())
                 .map(Solid::shallow).collect();
             let mut clauses = Vec::new();
             match parametric.boolean_operation {
@@ -667,9 +667,6 @@ fn reconstruct_parametric_solids(
                 Kind::Dish => {
                     let radius = required_positive(parametric, "base_radius")?;
                     let depth = required_positive_depth(parametric)?;
-                    if depth >= radius * 2.0 {
-                        return Err("Dish depth must be less than twice the base radius".into());
-                    }
                     // Circular-arc meridian of a spherical cap, closed by its base.
                     let sphere_radius = (radius * radius + depth * depth) / (2.0 * depth);
                     let center_z = depth - sphere_radius;
@@ -729,12 +726,43 @@ fn reconstruct_parametric_solids(
                     let y_axis = tangent.cross(x_axis).try_normalize()
                         .ok_or_else(|| "Sweep profile frame is degenerate".to_string())?;
                     let profile_origin = path[0];
-                    let edges = profile_edges(profile, profile_origin, x_axis, y_axis)?;
+                    let outer_edges = profile_loop_edges(
+                        &profile.outer, &profile.outer_segments,
+                        profile_origin, x_axis, y_axis, "outer",
+                    )?;
                     let spine: Vec<Edge> = path.windows(2).map(|segment|
                         Edge::line(segment[0], segment[1]).map_err(|e| format!("Sweep spine edge: {e}"))
                     ).collect::<Result<_, _>>()?;
-                    Solid::sweep(&edges, &spine, Frame::Up(up))
-                        .map_err(|e| format!("Sweep: {e}"))?
+                    let outer = Solid::sweep(&outer_edges, &spine, Frame::Up(up))
+                        .map_err(|e| format!("Sweep outer profile: {e}"))?;
+                    if profile.voids.is_empty() {
+                        outer
+                    } else {
+                        let mut operands = vec![outer];
+                        for (index, points) in profile.voids.iter().enumerate() {
+                            let segments = profile.void_segments.get(index)
+                                .ok_or_else(|| format!("Sweep void {index} has no segment list"))?;
+                            let void_edges = profile_loop_edges(
+                                points, segments, profile_origin, x_axis, y_axis,
+                                &format!("void {index}"),
+                            )?;
+                            operands.push(Solid::sweep(&void_edges, &spine, Frame::Up(up))
+                                .map_err(|e| format!("Sweep void {index}: {e}"))?);
+                        }
+                        let mut clauses = vec![1];
+                        clauses.extend((2..=operands.len()).map(|index| -(index as i64)));
+                        clauses.push(0);
+                        let cut = Solid::boolean_build(&operands, &clauses)
+                            .map_err(|e| format!("Sweep profile void subtraction: {e}"))?;
+                        if cut.is_empty() {
+                            return Err("Sweep profile void subtraction returned no solids".into());
+                        }
+                        if cut.len() == 1 {
+                            cut.into_iter().next().expect("length checked")
+                        } else {
+                            return Err(format!("Sweep profile void subtraction produced {} separate solids", cut.len()));
+                        }
+                    }
                 }
                 _ => unreachable!("parametric kind handled above"),
             };
