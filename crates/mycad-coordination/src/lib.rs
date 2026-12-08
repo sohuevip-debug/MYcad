@@ -7,6 +7,7 @@ pub mod bcf;
 pub mod clash;
 pub mod clash_workflow;
 pub mod revision_diff;
+pub mod measure;
 pub mod diff;
 //! This crate operates on MYcad's shared ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
