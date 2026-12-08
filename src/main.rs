@@ -836,6 +836,7 @@ struct MyCadApp {
     review_remark: String,
     review_items: Vec<String>,
     ribbon_tab: usize,
+    theme: usize,
     walk_mode: bool,
     walk_speed: f32,
 }
@@ -843,7 +844,7 @@ struct MyCadApp {
 impl MyCadApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         startup_log("MyCadApp::new entered.");
-        apply_cad_theme(&cc.egui_ctx);
+        apply_cad_theme(&cc.egui_ctx, 0);
         let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
             panic!("MYcad 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
         });
@@ -908,6 +909,7 @@ impl MyCadApp {
             review_remark: String::new(),
             review_items: Vec::new(),
             ribbon_tab: 0,
+            theme: 0,
             walk_mode: false,
             walk_speed: 1800.0,
         };
@@ -1703,6 +1705,7 @@ impl MyCadApp {
         let (extension, filename) = match format {
             "HTML" => ("html", "clash-report.html"),
             "Navisworks XML" => ("xml", "clash-report.xml"),
+            "Collision XML" => ("xml", "collision-report.xml"),
             "BCF 2.1" => ("bcfzip", "clash-report.bcfzip"),
             _ => ("json", "clash-report.json"),
         };
@@ -1712,7 +1715,7 @@ impl MyCadApp {
         let metadata = self.current_clash_metadata();
         let content: Result<Vec<u8>, String> = match format {
             "HTML" => Ok(export_html_clash_report(matrix, &views).into_bytes()),
-            "Navisworks XML" => Ok(serialize_navisworks_clash_report_xml(matrix, &views, &metadata).into_bytes()),
+            "Navisworks XML" | "Collision XML" => Ok(serialize_navisworks_clash_report_xml(matrix, &views, &metadata).into_bytes()),
             "BCF 2.1" => matrix.export_bcf21_with_metadata(&views, &metadata),
             _ => Ok(matrix.to_json(&views).into_bytes()),
         };
@@ -2423,7 +2426,12 @@ impl MyCadApp {
         let available = ui.available_size().max(Vec2::splat(80.0));
         let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(23, 27, 33));
+        let viewport_fill = match self.theme {
+            1 => Color32::from_rgb(15, 23, 36),
+            2 => Color32::from_rgb(250, 252, 255),
+            _ => Color32::from_rgb(23, 27, 33),
+        };
+        painter.rect_filled(rect, 2.0, viewport_fill);
 
         let aspect = rect.width() / rect.height().max(1.0);
         if self.render_dirty || (aspect - self.last_aspect).abs() > 0.002 {
@@ -2737,23 +2745,60 @@ fn section_header(ui: &mut egui::Ui, title: &str, trailing: impl FnOnce(&mut egu
         });
 }
 
-fn apply_cad_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = Color32::from_rgb(23, 27, 34);
-    visuals.window_fill = Color32::from_rgb(28, 33, 41);
-    visuals.extreme_bg_color = Color32::from_rgb(17, 20, 26);
-    visuals.faint_bg_color = Color32::from_rgb(34, 40, 49);
-    visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(27, 32, 40);
-    visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(205, 212, 222);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(35, 42, 52);
-    visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(190, 199, 212);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 59, 73);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(56, 76, 98);
-    visuals.selection.bg_fill = Color32::from_rgb(54, 83, 116);
-    visuals.selection.stroke.color = Color32::from_rgb(132, 177, 224);
-    visuals.window_stroke.color = Color32::from_rgb(53, 62, 75);
+fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
+    let mut visuals = if theme == 2 { egui::Visuals::light() } else { egui::Visuals::dark() };
+    match theme {
+        1 => {
+            // Deep navy / blue-gray CAD workspace.
+            visuals.panel_fill = Color32::from_rgb(20, 29, 43);
+            visuals.window_fill = Color32::from_rgb(25, 37, 54);
+            visuals.extreme_bg_color = Color32::from_rgb(12, 19, 31);
+            visuals.faint_bg_color = Color32::from_rgb(31, 47, 67);
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(24, 36, 52);
+            visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(211, 222, 237);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(34, 51, 72);
+            visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(196, 211, 231);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(46, 70, 98);
+            visuals.widgets.active.bg_fill = Color32::from_rgb(45, 91, 135);
+            visuals.selection.bg_fill = Color32::from_rgb(38, 91, 145);
+            visuals.selection.stroke.color = Color32::from_rgb(125, 190, 244);
+            visuals.window_stroke.color = Color32::from_rgb(54, 76, 103);
+        }
+        2 => {
+            // Neutral engineering light theme.
+            visuals.panel_fill = Color32::from_rgb(235, 239, 244);
+            visuals.window_fill = Color32::from_rgb(250, 251, 253);
+            visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+            visuals.faint_bg_color = Color32::from_rgb(225, 231, 238);
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(242, 245, 249);
+            visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(45, 56, 70);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(231, 236, 243);
+            visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(48, 61, 78);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(215, 228, 243);
+            visuals.widgets.active.bg_fill = Color32::from_rgb(192, 215, 241);
+            visuals.selection.bg_fill = Color32::from_rgb(190, 216, 245);
+            visuals.selection.stroke.color = Color32::from_rgb(52, 112, 178);
+            visuals.window_stroke.color = Color32::from_rgb(190, 199, 210);
+        }
+        _ => {
+            // SolidCraft-inspired industrial graphite theme.
+            visuals.panel_fill = Color32::from_rgb(23, 27, 34);
+            visuals.window_fill = Color32::from_rgb(28, 33, 41);
+            visuals.extreme_bg_color = Color32::from_rgb(17, 20, 26);
+            visuals.faint_bg_color = Color32::from_rgb(34, 40, 49);
+            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(27, 32, 40);
+            visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(205, 212, 222);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(35, 42, 52);
+            visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(190, 199, 212);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 59, 73);
+            visuals.widgets.active.bg_fill = Color32::from_rgb(56, 76, 98);
+            visuals.selection.bg_fill = Color32::from_rgb(54, 83, 116);
+            visuals.selection.stroke.color = Color32::from_rgb(132, 177, 224);
+            visuals.window_stroke.color = Color32::from_rgb(53, 62, 75);
+        }
+    }
     ctx.set_visuals(visuals);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
+    ctx.style_mut(|style| {
         style.spacing.item_spacing = Vec2::new(7.0, 5.0);
         style.spacing.button_padding = Vec2::new(9.0, 5.0);
     });
@@ -2762,168 +2807,80 @@ fn apply_cad_theme(ctx: &egui::Context) {
 impl eframe::App for MyCadApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_step_load(ui.ctx());
-        // Ribbon layout follows the supplied MYcad reference screenshot:
-        // compact tab strip above a shallow command band, with docked CAD panels below.
+        // Four task-oriented workspaces: review, coordination and export are separated.
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
             egui::Frame::new()
-                .fill(Color32::from_rgb(24, 28, 35))
-                .inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 })
+                .fill(ui.visuals().faint_bg_color)
+                .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "模型", "视图", "漫游", "协同"].iter().enumerate() {
+                        ui.label(egui::RichText::new("MYcad").strong().size(15.0));
+                        ui.separator();
+                        for (index, label) in ["文件", "校审", "协同", "导出"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
-                                [58.0, 27.0],
-                                egui::Button::new(
-                                    egui::RichText::new(*label).size(13.0)
-                                        .color(if selected { Color32::from_rgb(238, 196, 105) } else { Color32::from_rgb(194, 202, 213) })
-                                )
-                                .fill(if selected { Color32::from_rgb(35, 42, 52) } else { Color32::TRANSPARENT })
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }),
+                                [64.0, 29.0],
+                                egui::Button::new(egui::RichText::new(*label).size(13.0).strong())
+                                    .selected(selected),
                             );
-                            if response.clicked() {
-                                self.ribbon_tab = index;
-                            }
+                            if response.clicked() { self.ribbon_tab = index; }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_sized([44.0, 22.0], egui::Button::new(
-                                egui::RichText::new("浅色").size(11.0).color(Color32::from_rgb(185, 195, 208))
-                            ));
+                            egui::ComboBox::from_id_salt("mycad_theme_selector")
+                                .selected_text(["深色·工业", "深色·蓝灰", "浅色·工程"][self.theme.min(2)])
+                                .width(116.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [(0, "深色·工业"), (1, "深色·蓝灰"), (2, "浅色·工程")] {
+                                        if ui.selectable_value(&mut self.theme, value, label).changed() {
+                                            apply_cad_theme(ui.ctx(), self.theme);
+                                        }
+                                    }
+                                });
+                            ui.separator();
+                            ui.label(egui::RichText::new("工程协同工作台").weak().size(11.0));
                         });
                     });
                 });
             egui::Frame::new()
-                .fill(Color32::from_rgb(25, 29, 36))
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(45, 52, 63)))
-                .inner_margin(egui::Margin { left: 10, right: 10, top: 5, bottom: 5 })
+                .fill(ui.visuals().panel_fill)
+                .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
+                .inner_margin(egui::Margin { left: 12, right: 12, top: 6, bottom: 6 })
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        match self.ribbon_tab {
-                            0 => {
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized(
-                                        [86.0, 43.0],
-                                        egui::Button::new(
-                                            egui::RichText::new("📂\n打开模型").size(13.0)
-                                        ).fill(Color32::from_rgb(31, 37, 46))
-                                    ).on_hover_text("打开 STEP、RVM、RVT、VUE、NWD 等支持的模型文件").clicked() {
-                                        self.open_step();
-                                    }
-                                    ui.label(egui::RichText::new("模型").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                                if !self.models.is_empty() {
-                                    ui.separator();
+                    egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            match self.ribbon_tab {
+                                0 => {
                                     ui.vertical_centered(|ui| {
-                                        if ui.add_sized(
-                                            [76.0, 43.0],
-                                            egui::Button::new(egui::RichText::new("💾\n保存").size(12.0))
-                                        ).on_hover_text("保存当前模型").clicked() {
-                                            self.save_step();
+                                        if ui.add_sized([88.0, 45.0], egui::Button::new("📂\n打开模型"))
+                                            .on_hover_text("打开 STEP、RVM、RVT、VUE、NWD 等支持的模型文件").clicked() {
+                                            self.open_step();
                                         }
-                                        ui.label(egui::RichText::new("文件").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                        ui.label(egui::RichText::new("模型").size(10.0).weak());
                                     });
                                     ui.separator();
-                                    for (label, format) in [("OBJ", "OBJ"), ("GLB", "GLB"), ("HTML", "HTML"), ("IFC", "IFC"), ("BCF", "BCF")] {
-                                        if ui.add_sized([55.0, 43.0], egui::Button::new(label))
-                                            .on_hover_text(format!("导出 {format} 协调模型")).clicked() {
-                                            self.export_coordination(format);
-                                        }
-                                    }
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([78.0, 45.0], egui::Button::new("💾\n保存"))
+                                            .on_hover_text("保存当前 STEP 模型").clicked() { self.save_step(); }
+                                        ui.label(egui::RichText::new("文件").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([78.0, 45.0], egui::Button::new("运行日志"))
+                                            .clicked() { self.show_console = !self.show_console; }
+                                        ui.label(egui::RichText::new("窗口").size(10.0).weak());
+                                    });
                                 }
-                            }
-                            1 => {
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new("适合窗口")).clicked() {
-                                        self.fit_all();
-                                    }
-                                    ui.label(egui::RichText::new("视图范围").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                                ui.separator();
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new(if self.show_grid { "隐藏网格" } else { "显示网格" })).clicked() {
-                                        self.show_grid = !self.show_grid;
-                                        self.grid_dirty = true;
-                                        self.render_dirty = true;
-                                    }
-                                    ui.label(egui::RichText::new("显示").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                                ui.separator();
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new(if self.edge_selection_mode { "面选择" } else { "边选择" })).clicked() {
-                                        self.edge_selection_mode = !self.edge_selection_mode;
-                                        self.selected_face = None;
-                                        self.selected_edge = None;
-                                        self.geometry_dirty = true;
-                                        self.render_dirty = true;
-                                    }
-                                    ui.label(egui::RichText::new("选择模式").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                            }
-                            2 => {
-                                for (label, view) in [("上", "Top"), ("前", "Front"), ("右", "Right"), ("左", "Left"), ("等轴测", "Iso"), ("后", "Back"), ("底", "Bottom")] {
-                                    if ui.add_sized([48.0, 43.0], egui::Button::new(label)).clicked() {
-                                        self.set_standard_view(view);
-                                    }
-                                }
-                                ui.separator();
-                                if ui.add_sized([76.0, 43.0], egui::Button::new("适合全部")).clicked() {
-                                    self.fit_all();
-                                }
-                            }
-                            4 => {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([86.0, 43.0], egui::Button::new("碰撞检测"))
-                                            .on_hover_text("执行当前模型三角面级硬碰撞检测").clicked() {
-                                            self.analyze_hard_clashes();
-                                        }
-                                        ui.label(egui::RichText::new("碰撞").size(10.0).weak());
-                                    });
-                                    ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        ui.add(egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
-                                        ui.checkbox(&mut self.clash_selected_only, "仅检测所选构件");
-                                        ui.checkbox(&mut self.clash_ignore_same_layer, "忽略同层碰撞");
-                                        ui.checkbox(&mut self.clash_ignore_same_group, "忽略同组碰撞");
-                                        ui.checkbox(&mut self.clash_ignore_same_model, "忽略同源模型碰撞");
-                                    });
-                                    ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        ui.add(egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
-                                        ui.label(egui::RichText::new("邻近聚类阈值").size(10.0).weak());
-                                    });
-                                    ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
-                                        ui.label(egui::RichText::new("导出").size(10.0).weak());
-                                    });
-                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3), ("导入Clash XML", 4), ("矩阵BCF", 5)] {
-                                        if ui.add_sized([88.0, 43.0], egui::Button::new(label))
-                                            .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按可配置半径对接触点进行邻近聚类", 2 => "导出独立 HTML 碰撞报告", 3 => "导出 Navisworks Clash Report XML", 4 => "导入 Navisworks Clash Report XML", _ => "将矩阵碰撞结果导出为 buildingSMART BCF 2.1" }).clicked() {
-                                            match action {
-                                                0 => self.analyze_clash_matrix(),
-                                                1 => self.group_clash_matrix_results(),
-                                                2 => self.export_clash_matrix_report("HTML"),
-                                                3 => self.export_clash_matrix_report("Navisworks XML"),
-                                                4 => self.import_clash_matrix_xml(),
-                                                _ => self.export_clash_matrix_report("BCF 2.1"),
-                                            }
-                                        }
-                                    }
-                                    ui.separator();
-                                    for (label, format) in [("GLB", "GLB"), ("HTML", "HTML"), ("IFC4", "IFC"), ("BCF", "BCF")] {
-                                        if ui.add_sized([62.0, 43.0], egui::Button::new(label))
-                                            .on_hover_text(format!("导出 {format} 协调数据")).clicked() {
-                                            self.export_coordination(format);
-                                        }
-                                    }
-                                    ui.separator();
+                                1 => {
                                     for (label, action) in [
-                                        ("剖切分析", 0_u8), ("空间索引", 1), ("射线拾取", 2), ("测量", 3),
+                                        ("剖切分析", 0_u8), ("空间索引", 1), ("射线拾取", 2), ("构件测量", 3),
                                     ] {
-                                        if ui.add_sized([76.0, 43.0], egui::Button::new(label))
-                                            .on_hover_text(if action == 0 { "在当前模型 Z 中心平面提取剖切轮廓，不修改原模型" } else { "执行空间/拾取/测量分析并在状态栏与日志显示结果" }).clicked() {
+                                        if ui.add_sized([82.0, 45.0], egui::Button::new(label))
+                                            .on_hover_text(match action {
+                                                0 => "按当前模型 Z 中心平面提取截面轮廓",
+                                                1 => "建立空间索引并查询首个构件包围盒",
+                                                2 => "从当前相机方向执行射线拾取",
+                                                _ => "测量所选构件的表面积、体积和质心",
+                                            }).clicked() {
                                             match action {
                                                 0 => self.analyze_section(),
                                                 1 => self.analyze_spatial_index(),
@@ -2933,72 +2890,98 @@ impl eframe::App for MyCadApp {
                                         }
                                     }
                                     ui.separator();
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new("设为基线"))
-                                        .on_hover_text("保存当前模型快照，作为后续版本比较基准").clicked() {
-                                        self.set_revision_baseline();
+                                    for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
+                                        if ui.add_sized([58.0, 45.0], egui::Button::new(label)).clicked() {
+                                            self.set_standard_view(view);
+                                        }
                                     }
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new("版本比较"))
-                                        .on_hover_text("将当前模型与已保存基线比较；先打开新版本模型").clicked() {
-                                        self.compare_revision();
-                                    }
-                                    ui.separator();
-                                    if ui.add_sized([82.0, 43.0], egui::Button::new("时间轴导入"))
-                                        .on_hover_text("导入 Navisworks XML、Primavera XER 或 CSV").clicked() {
-                                        self.import_timeliner();
-                                    }
-                                    if ui.add_sized([82.0, 43.0], egui::Button::new("Navisworks XML"))
-                                        .on_hover_text("导出当前 TimeLiner 任务").clicked() {
-                                        self.export_timeliner("Navisworks XML");
-                                    }
-                                    if ui.add_sized([82.0, 43.0], egui::Button::new("MS Project"))
-                                        .on_hover_text("导出 Microsoft Project XML").clicked() {
-                                        self.export_timeliner("MS Project XML");
-                                    }
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new("Primavera"))
-                                        .on_hover_text("导出 Primavera XER").clicked() {
-                                        self.export_timeliner("Primavera XER");
-                                    }
-                                    if ui.add_sized([58.0, 43.0], egui::Button::new("CSV"))
-                                        .on_hover_text("导出 TimeLiner CSV").clicked() {
-                                        self.export_timeliner("CSV");
-                                    }
-                                });
-                                ui.label(egui::RichText::new(format!(
-                                    "硬碰撞最小穿透 {:.2} mm  |  邻近分组半径 {:.0} mm  |  TimeLiner 任务 {}  |  版本基线 {}",
-                                    self.clash_tolerance_mm, self.clash_group_radius_mm, self.timeliner_schedule.flatten().len(),
-                                    if self.revision_baseline.is_some() { "已保存" } else { "未设置" }
-                                )).size(10.0).weak());
-                            }
-                            _ => {
-                                ui.vertical_centered(|ui| {
-                                    let label = if self.walk_mode { "⏹\n结束漫游" } else { "🚶\n开始漫游" };
-                                    if ui.add_sized([88.0, 43.0], egui::Button::new(label))
-                                        .on_hover_text("进入/退出第一人称模型漫游").clicked() {
-                                        self.set_walk_mode(!self.walk_mode);
-                                    }
-                                    ui.label(egui::RichText::new("漫游控制").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                                ui.separator();
-                                ui.vertical_centered(|ui| {
-                                    ui.add(egui::Slider::new(&mut self.walk_speed, 200.0..=8000.0).text("速度").suffix(" mm/s"));
-                                    ui.label(egui::RichText::new("移动速度").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
-                                ui.separator();
-                                ui.vertical_centered(|ui| {
-                                    if ui.add_sized([76.0, 43.0], egui::Button::new("回到全模型")).clicked() {
-                                        self.set_walk_mode(false);
+                                    if ui.add_sized([76.0, 45.0], egui::Button::new("适合全部")).clicked() {
                                         self.fit_all();
                                     }
-                                    ui.label(egui::RichText::new("导航").size(10.0).color(Color32::from_rgb(145, 155, 170)));
-                                });
+                                    ui.separator();
+                                    if ui.add_sized([76.0, 45.0], egui::Button::new(if self.edge_selection_mode { "面选择" } else { "边选择" }))
+                                        .on_hover_text("切换视口拓扑边/面选择").clicked() {
+                                        self.edge_selection_mode = !self.edge_selection_mode;
+                                        self.selected_face = None;
+                                        self.selected_edge = None;
+                                        self.geometry_dirty = true;
+                                        self.render_dirty = true;
+                                    }
+                                }
+                                2 => {
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([88.0, 45.0], egui::Button::new("碰撞检测"))
+                                            .on_hover_text("执行当前模型三角面级硬碰撞检测").clicked() {
+                                            self.analyze_hard_clashes();
+                                        }
+                                        ui.label(egui::RichText::new("检测").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical(|ui| {
+                                        ui.add(egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
+                                        ui.checkbox(&mut self.clash_selected_only, "仅检测所选构件");
+                                        ui.horizontal(|ui| {
+                                            ui.checkbox(&mut self.clash_ignore_same_layer, "忽略同层");
+                                            ui.checkbox(&mut self.clash_ignore_same_group, "忽略同组");
+                                            ui.checkbox(&mut self.clash_ignore_same_model, "忽略同源模型");
+                                        });
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([80.0, 45.0], egui::Button::new("矩阵检测"))
+                                            .on_hover_text("按专业矩阵执行碰撞检测").clicked() { self.analyze_clash_matrix(); }
+                                        ui.label(egui::RichText::new("碰撞矩阵").size(10.0).weak());
+                                    });
+                                    for (label, action) in [("碰撞分组", 0_u8), ("设为基线", 1), ("版本比较", 2), ("时间轴导入", 3)] {
+                                        if ui.add_sized([82.0, 45.0], egui::Button::new(label)).clicked() {
+                                            match action {
+                                                0 => self.group_clash_matrix_results(),
+                                                1 => self.set_revision_baseline(),
+                                                2 => self.compare_revision(),
+                                                _ => self.import_timeliner(),
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([80.0, 45.0], egui::Button::new(if self.walk_mode { "结束漫游" } else { "开始漫游" }))
+                                            .clicked() { self.set_walk_mode(!self.walk_mode); }
+                                        ui.label(egui::RichText::new("漫游").size(10.0).weak());
+                                    });
+                                    ui.add(egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
+                                }
+                                _ => {
+                                    let exports = [
+                                        ("OBJ", "OBJ"), ("GLB", "GLB"), ("HTML", "HTML"),
+                                        ("IFC4", "IFC"), ("BCF", "BCF"),
+                                    ];
+                                    for (label, format) in exports {
+                                        if ui.add_sized([68.0, 45.0], egui::Button::new(label))
+                                            .on_hover_text(format!("导出 {format} 模型/协同数据")).clicked() {
+                                            self.export_coordination(format);
+                                        }
+                                    }
+                                    ui.separator();
+                                    for (label, format, tip) in [
+                                        ("HTML报告", "HTML", "导出碰撞矩阵 HTML 报告"),
+                                        ("NavisworksXML", "Navisworks XML", "导出 Navisworks Clash Report XML"),
+                                        ("碰撞XML", "Collision XML", "导出当前碰撞矩阵 XML 报告"),
+                                        ("矩阵BCF", "BCF 2.1", "将碰撞矩阵导出为 BCF 2.1 问题包"),
+                                    ] {
+                                        if ui.add_sized([104.0, 45.0], egui::Button::new(label))
+                                            .on_hover_text(tip).clicked() {
+                                            self.export_clash_matrix_report(format);
+                                        }
+                                    }
+                                }
                             }
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let filename = self.current_file.as_ref()
-                                .and_then(|path| path.file_name())
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("未加载模型");
-                            ui.label(egui::RichText::new(filename).weak().size(10.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let filename = self.current_file.as_ref()
+                                    .and_then(|path| path.file_name())
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("未加载模型");
+                                ui.label(egui::RichText::new(filename).weak().size(10.0));
+                            });
                         });
                     });
                 });
