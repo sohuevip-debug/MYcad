@@ -20,7 +20,7 @@ use mycad_coordination::{
     timeliner::TimeLinerSchedule,
     timeliner_exchange::{write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
-use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes};
+use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
 use mycad_coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
 use mycad_coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
 
@@ -804,6 +804,9 @@ struct MyCadApp {
     clash_tolerance_mm: f64,
     clash_group_radius_mm: f64,
     clash_selected_only: bool,
+    clash_ignore_same_layer: bool,
+    clash_ignore_same_group: bool,
+    clash_ignore_same_model: bool,
     clash_matrix: Option<ClashMatrix>,
     clash_groups: Vec<ClashGroup>,
     revision_baseline: Option<Vec<ModelSnapshot>>,
@@ -873,6 +876,9 @@ impl MyCadApp {
             clash_tolerance_mm: 0.1,
             clash_group_radius_mm: 100.0,
             clash_selected_only: false,
+            clash_ignore_same_layer: false,
+            clash_ignore_same_group: false,
+            clash_ignore_same_model: false,
             clash_matrix: None,
             clash_groups: Vec::new(),
             revision_baseline: None,
@@ -1629,6 +1635,9 @@ impl MyCadApp {
             });
         }
         matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
+        if self.clash_ignore_same_layer { matrix.global_rules.push(ClashRule::IgnoreSameLayer); }
+        if self.clash_ignore_same_group { matrix.global_rules.push(ClashRule::IgnoreSameGroup); }
+        if self.clash_ignore_same_model { matrix.global_rules.push(ClashRule::IgnoreSameModel); }
         matrix.execute(&views, &metadata);
         let total = matrix.total_clashes();
         let tests = matrix.cells.len();
@@ -2875,6 +2884,9 @@ impl eframe::App for MyCadApp {
                                     ui.vertical_centered(|ui| {
                                         ui.add(egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
                                         ui.checkbox(&mut self.clash_selected_only, "仅检测所选构件");
+                                        ui.checkbox(&mut self.clash_ignore_same_layer, "忽略同层碰撞");
+                                        ui.checkbox(&mut self.clash_ignore_same_group, "忽略同组碰撞");
+                                        ui.checkbox(&mut self.clash_ignore_same_model, "忽略同源模型碰撞");
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
@@ -3268,11 +3280,15 @@ impl eframe::App for MyCadApp {
                         }
                     });
                     egui::CollapsingHeader::new("碰撞矩阵与分组").default_open(false).show(ui, |ui| {
-                        if let Some(matrix) = &self.clash_matrix {
-                            ui.label(format!("检测单元：{}；碰撞结果：{}", matrix.cells.len(), matrix.total_clashes()));
-                            for cell in &matrix.cells {
-                                ui.label(format!("{} ↔ {} | {:?} | {} 条",
-                                    cell.discipline_a, cell.discipline_b, cell.test_type, cell.results.len()));
+                        if let Some(matrix) = &mut self.clash_matrix {
+                            let enabled_count = matrix.cells.iter().filter(|cell| cell.enabled).count();
+                            let enabled_results: usize = matrix.cells.iter().filter(|cell| cell.enabled).map(|cell| cell.results.len()).sum();
+                            ui.label(format!("检测单元：{}（启用 {}）; 启用结果：{}", matrix.cells.len(), enabled_count, enabled_results));
+                            for cell in &mut matrix.cells {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut cell.enabled, format!("{} ↔ {}", cell.discipline_a, cell.discipline_b));
+                                    ui.label(format!("{:?} | {} 条", cell.test_type, cell.results.len()));
+                                });
                             }
                         } else {
                             ui.label(egui::RichText::new("尚未执行碰撞矩阵").weak());
