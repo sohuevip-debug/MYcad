@@ -198,7 +198,7 @@ fn draw_model_tree_node(
         // A scope constrains horizontal sizing without fixing row height. This is
         // important: expanded CollapsingHeaders must still reserve their full
         // vertical content, while long RVM names cannot widen the tree.
-        let row_width = ui.available_width().clamp(1.0, 340.0);
+        let row_width = ui.available_width().max(1.0);
         ui.scope(|row_ui| {
             row_ui.set_width(row_width);
             row_ui.set_max_width(row_width);
@@ -237,7 +237,7 @@ fn draw_model_tree_node(
         {
             continue;
         }
-        let row_width = ui.available_width().clamp(1.0, 340.0);
+        let row_width = ui.available_width().max(1.0);
         ui.scope(|row_ui| {
             row_ui.set_width(row_width);
             row_ui.set_max_width(row_width);
@@ -2074,6 +2074,21 @@ impl MyCadApp {
     ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
         let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
+        // Area-weighted fallback normals keep imported curved surfaces smooth
+        // when the source mesh does not provide a complete vertex-normal array.
+        let mut accumulated_normals = vec![DVec3::ZERO; mesh.vertices.len()];
+        for triangle in 0..(mesh.indices.len() / 3) {
+            let base = triangle * 3;
+            let i0 = mesh.indices[base];
+            let i1 = mesh.indices[base + 1];
+            let i2 = mesh.indices[base + 2];
+            let weighted = (mesh.vertices[i1] - mesh.vertices[i0]).cross(mesh.vertices[i2] - mesh.vertices[i0]);
+            if weighted.is_finite() && weighted.length_squared() > 1.0e-18 {
+                accumulated_normals[i0] += weighted;
+                accumulated_normals[i1] += weighted;
+                accumulated_normals[i2] += weighted;
+            }
+        }
         for triangle in 0..(mesh.indices.len() / 3) {
             let i0 = mesh.indices[triangle * 3];
             let i1 = mesh.indices[triangle * 3 + 1];
@@ -2091,10 +2106,12 @@ impl MyCadApp {
                 color = [1.0, 0.18, 0.72];
             }
             let normal_at = |index: usize| {
-                mesh.normals.get(index).copied()
-                    .filter(|normal| normal.is_finite() && normal.length_squared() > 1.0e-12)
-                    .unwrap_or(fallback_normal)
-                    .normalize_or_zero()
+                let supplied = (mesh.normals.len() == mesh.vertices.len())
+                    .then(|| mesh.normals.get(index).copied()).flatten()
+                    .filter(|normal| normal.is_finite() && normal.length_squared() > 1.0e-12);
+                supplied.or_else(|| accumulated_normals.get(index).copied()
+                    .filter(|normal| normal.is_finite() && normal.length_squared() > 1.0e-12))
+                    .unwrap_or(fallback_normal).normalize_or_zero()
             };
             triangles.extend_from_slice(&[
                 Self::make_surface_vertex(mesh.vertices[i0], [color[0], color[1], color[2], 1.0], normal_at(i0)),
@@ -2358,48 +2375,33 @@ impl MyCadApp {
     }
 
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.strong("三维视口");
             ui.separator();
             ui.label(format!("三角面 {} / {}", self.visible_triangles, self.total_triangles));
-            for (label, view) in [
-                ("等轴测", "Iso"),
-                ("顶视", "Top"),
-                ("前视", "Front"),
-                ("右视", "Right"),
-                ("左视", "Left"),
-                ("底视", "Bottom"),
-            ] {
-                if ui.small_button(label).clicked() {
-                    self.set_standard_view(view);
-                }
-            }
-            if ui.small_button("适合窗口").clicked() {
-                self.fit_all();
-            }
-            if ui.small_button("定位所选").clicked() {
-                self.fit_selected();
-            }
-            ui.separator();
-            if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
-                self.camera.orthographic = true;
-                self.render_dirty = true;
-            }
-            if ui.selectable_label(!self.camera.orthographic, "透视").clicked() {
-                self.camera.orthographic = false;
-                self.render_dirty = true;
-            }
-            ui.separator();
-            for (label, mode) in [
-                ("平滑着色", DisplayMode::Shaded),
-                ("带边着色", DisplayMode::ShadedWithEdges),
-                ("线框", DisplayMode::Wireframe),
-            ] {
-                if ui.selectable_label(self.display_mode == mode, label).clicked() {
-                    self.display_mode = mode;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("清除选择").clicked() {
+                    self.selected_face = None;
+                    self.selected_edge = None;
+                    if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
+                    self.geometry_dirty = true;
                     self.render_dirty = true;
                 }
-            }
+                if ui.selectable_label(self.edge_selection_mode, "边选择").clicked() {
+                    self.edge_selection_mode = !self.edge_selection_mode;
+                    self.selected_face = None;
+                    self.selected_edge = None;
+                    if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
+                    self.geometry_dirty = true;
+                    self.render_dirty = true;
+                }
+                if ui.checkbox(&mut self.show_grid, "网格").changed() {
+                    self.grid_dirty = true;
+                    self.geometry_dirty = true;
+                    self.render_dirty = true;
+                }
+                if ui.small_button("定位所选").clicked() { self.fit_selected(); }
+            });
             if ui.checkbox(&mut self.show_grid, "网格").changed() {
                 self.grid_dirty = true;
                 self.geometry_dirty = true;
@@ -2629,33 +2631,34 @@ impl MyCadApp {
                 Color32::from_rgb(125, 137, 154),
             );
         }
+        // Compact ViewCube-style orientation control at the viewport's lower-right.
+        // This egui/wgpu viewport drives camera presets; it is not an OCCT V3d_View overlay.
         egui::Area::new(egui::Id::new("mycad_view_cube"))
-            .fixed_pos(rect.right_top() + Vec2::new(-126.0, 12.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-14.0, -14.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(25, 30, 39))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(91, 108, 132)))
-                    .corner_radius(egui::CornerRadius::same(10))
-                    .inner_margin(egui::Margin::same(7))
-                    .show(ui, |ui| {
-                        egui::Grid::new("view_cube_grid").spacing(Vec2::new(3.0, 3.0)).show(ui, |ui| {
-                            for (label, view) in [("上", "Top"), ("前", "Front"), ("右", "Right")] {
-                                if ui.add_sized([30.0, 25.0], egui::Button::new(label)).clicked() {
-                                    self.set_standard_view(view);
-                                }
-                            }
-                            ui.end_row();
-                            for (label, view) in [("左", "Left"), ("等", "Iso"), ("后", "Back")] {
-                                if ui.add_sized([30.0, 25.0], egui::Button::new(label)).clicked() {
-                                    self.set_standard_view(view);
-                                }
-                            }
-                            ui.end_row();
-                            if ui.add_sized([30.0, 25.0], egui::Button::new("底")).clicked() { self.set_standard_view("Bottom"); }
-                            if ui.add_sized([63.0, 25.0], egui::Button::new("适合")).clicked() { self.fit_all(); }
-                        });
-                    });
+                ui.set_min_width(104.0);
+                ui.vertical_centered(|ui| {
+                    let (cube_rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 82.0), Sense::hover());
+                    let painter = ui.painter();
+                    let cx = cube_rect.center().x;
+                    let top = cube_rect.top() + 5.0;
+                    let p = |x: f32, y: f32| Pos2::new(cx + x, top + y);
+                    let top_face = vec![p(0.0, 4.0), p(29.0, 20.0), p(0.0, 36.0), p(-29.0, 20.0)];
+                    let left_face = vec![p(-29.0, 20.0), p(0.0, 36.0), p(0.0, 69.0), p(-29.0, 53.0)];
+                    let right_face = vec![p(0.0, 36.0), p(29.0, 20.0), p(29.0, 53.0), p(0.0, 69.0)];
+                    let stroke = egui::Stroke::new(1.2, Color32::from_rgb(177, 194, 214));
+                    painter.add(egui::Shape::convex_polygon(top_face, Color32::from_rgb(91, 119, 151), stroke));
+                    painter.add(egui::Shape::convex_polygon(left_face, Color32::from_rgb(54, 76, 101), stroke));
+                    painter.add(egui::Shape::convex_polygon(right_face, Color32::from_rgb(70, 94, 121), stroke));
+                    painter.text(p(0.0, 20.0), egui::Align2::CENTER_CENTER, "上", egui::FontId::proportional(11.0), Color32::WHITE);
+                    painter.text(p(-15.0, 45.0), egui::Align2::CENTER_CENTER, "左", egui::FontId::proportional(11.0), Color32::WHITE);
+                    painter.text(p(15.0, 45.0), egui::Align2::CENTER_CENTER, "前", egui::FontId::proportional(11.0), Color32::WHITE);
+                    if ui.interact(Rect::from_min_max(p(-30.0, 3.0), p(30.0, 37.0)), egui::Id::new("cube_top"), Sense::click()).clicked() { self.set_standard_view("Top"); }
+                    if ui.interact(Rect::from_min_max(p(-30.0, 20.0), p(1.0, 70.0)), egui::Id::new("cube_left"), Sense::click()).clicked() { self.set_standard_view("Left"); }
+                    if ui.interact(Rect::from_min_max(p(0.0, 20.0), p(30.0, 70.0)), egui::Id::new("cube_front"), Sense::click()).clicked() { self.set_standard_view("Front"); }
+                    if ui.add_sized([82.0, 23.0], egui::Button::new("⌂  Home")).clicked() { self.fit_all(); }
+                });
             });
         if self.walk_mode {
             painter.rect_filled(
@@ -2816,7 +2819,7 @@ impl eframe::App for MyCadApp {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("MYcad").strong().size(15.0));
                         ui.separator();
-                        for (index, label) in ["文件", "校审", "协同", "导出"].iter().enumerate() {
+                        for (index, label) in ["文件", "校审", "协同", "漫游", "视图", "导出"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
                                 [64.0, 29.0],
@@ -2942,13 +2945,51 @@ impl eframe::App for MyCadApp {
                                             }
                                         }
                                     }
+                                    ui.add(egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
+                                }
+                                3 => {
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([100.0, 48.0], egui::Button::new(if self.walk_mode { "结束漫游" } else { "开始漫游" }))
+                                            .clicked() { self.set_walk_mode(!self.walk_mode); }
+                                        ui.label(egui::RichText::new("漫游控制").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical(|ui| {
+                                        ui.add(egui::Slider::new(&mut self.walk_speed, 100.0..=6000.0).text("移动速度").suffix(" mm/s"));
+                                        ui.label(egui::RichText::new("W/S 前后 · A/D 左右 · Q/E 升降 · Shift 加速 · Esc 退出").weak().size(11.0));
+                                    });
+                                }
+                                4 => {
+                                    ui.vertical_centered(|ui| {
+                                        ui.strong("投影");
+                                        ui.horizontal(|ui| {
+                                            if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
+                                                self.camera.orthographic = true;
+                                                self.render_dirty = true;
+                                            }
+                                            if ui.selectable_label(!self.camera.orthographic, "透视").clicked() {
+                                                self.camera.orthographic = false;
+                                                self.render_dirty = true;
+                                            }
+                                        });
+                                    });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
-                                        if ui.add_sized([80.0, 45.0], egui::Button::new(if self.walk_mode { "结束漫游" } else { "开始漫游" }))
-                                            .clicked() { self.set_walk_mode(!self.walk_mode); }
-                                        ui.label(egui::RichText::new("漫游").size(10.0).weak());
+                                        ui.strong("显示样式");
+                                        ui.horizontal(|ui| {
+                                            for (label, mode) in [("平滑着色", DisplayMode::Shaded), ("带边着色", DisplayMode::ShadedWithEdges), ("线框", DisplayMode::Wireframe)] {
+                                                if ui.selectable_label(self.display_mode == mode, label).clicked() {
+                                                    self.display_mode = mode;
+                                                    self.render_dirty = true;
+                                                }
+                                            }
+                                        });
                                     });
-                                    ui.add(egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
+                                    ui.separator();
+                                    for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
+                                        if ui.add_sized([62.0, 42.0], egui::Button::new(label)).clicked() { self.set_standard_view(view); }
+                                    }
+                                    if ui.add_sized([112.0, 42.0], egui::Button::new("Home / 适合窗口")).clicked() { self.fit_all(); }
                                 }
                                 _ => {
                                     let exports = [
@@ -3018,21 +3059,17 @@ impl eframe::App for MyCadApp {
         egui::Panel::left("model_tree")
             .default_size(278.0)
             .min_size(205.0)
-            .max_size(380.0)
+            .max_size(440.0)
             .resizable(true)
             .show(ui, |ui| {
-                // The panel, scroll viewport, and each tree row all have a hard
-                // width ceiling; imported names must never participate in sizing.
-                let panel_width = ui.available_width().clamp(165.0, 340.0);
-                ui.set_width(panel_width);
-                ui.set_max_width(340.0);
-                ui.set_min_width(0.0);
+                // Use the panel's actual width; do not constrain the splitter's content.
+                let panel_width = ui.available_width().max(1.0);
                 section_header(ui, "模型树", |ui| {
                     ui.label(egui::RichText::new(self.models.len().to_string()).weak().size(10.0));
                 });
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("⌕").color(Color32::from_rgb(145, 165, 190)));
-                    ui.add_sized([panel_width - 76.0, 24.0],
+                    ui.add_sized([(panel_width - 76.0).max(80.0), 24.0],
                         egui::TextEdit::singleline(&mut self.tree_filter)
                             .hint_text("搜索零件、构件或层级…")
                             .margin(egui::Margin::symmetric(6, 3)));
@@ -3077,9 +3114,6 @@ impl eframe::App for MyCadApp {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_width(panel_width);
-                            ui.set_max_width(340.0);
-                            ui.set_min_width(0.0);
                             draw_model_tree_node(ui, tree, &self.models, self.selected_model, self.tree_filter.trim(), &mut tree_actions);
                         });
                 }
