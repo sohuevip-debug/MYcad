@@ -21,6 +21,8 @@ jobs:
     name: Build Navifuse (Windows x64)
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
     steps:
       - name: Checkout source
@@ -39,6 +41,15 @@ jobs:
           $url = "https://x-access-token:$env:PRIVATE_DEPS_TOKEN@github.com/"
           git config --global "url.$url.insteadOf" "https://github.com/"
 
+      - name: Verify private cad-IR access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git ls-remote https://github.com/sohuevip-debug/cad-IR.git HEAD | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot authenticate to private cad-IR. Check that PRIVATE_DEPS_TOKEN is a repository Actions secret and has Contents: Read access to sohuevip-debug/cad-IR (and cadrum too if it is private)."
+          }
+
       - name: Install Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
@@ -50,8 +61,6 @@ jobs:
           rustup show
 
       - name: Build release executable
-        env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: cargo build --workspace --release --bin navifuse
 
       - name: Prepare build output
