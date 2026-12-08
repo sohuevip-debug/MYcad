@@ -802,6 +802,7 @@ struct MyCadApp {
     clash_contacts: Vec<ClashResult>,
     selected_clash_pair: Option<usize>,
     clash_tolerance_mm: f64,
+    clash_group_radius_mm: f64,
     clash_selected_only: bool,
     clash_matrix: Option<ClashMatrix>,
     clash_groups: Vec<ClashGroup>,
@@ -870,6 +871,7 @@ impl MyCadApp {
             clash_contacts: Vec::new(),
             selected_clash_pair: None,
             clash_tolerance_mm: 0.1,
+            clash_group_radius_mm: 100.0,
             clash_selected_only: false,
             clash_matrix: None,
             clash_groups: Vec::new(),
@@ -1621,7 +1623,8 @@ impl MyCadApp {
         let results: Vec<_> = matrix.cells.iter().filter(|cell| cell.enabled)
             .flat_map(|cell| cell.results.iter().cloned()).collect();
         let metadata = self.current_clash_metadata();
-        let groups = group_clashes(&results, &metadata, ClashGrouping::Proximity, 100.0, 2);
+        let radius = self.clash_group_radius_mm.max(0.0);
+        let groups = group_clashes(&results, &metadata, ClashGrouping::Proximity, radius, 2);
         let count = groups.len();
         self.clash_groups = groups;
         self.status = format!("碰撞分组完成：{count} 个邻近分组，{} 条原始结果", results.len());
@@ -1668,19 +1671,26 @@ impl MyCadApp {
         let (extension, filename) = match format {
             "HTML" => ("html", "clash-report.html"),
             "Navisworks XML" => ("xml", "clash-report.xml"),
+            "BCF 2.1" => ("bcfzip", "clash-report.bcfzip"),
             _ => ("json", "clash-report.json"),
         };
         let Some(path) = rfd::FileDialog::new().add_filter(format!("{format} 报告"), &[extension])
             .set_file_name(filename).save_file() else { return; };
         let views = self.current_model_views();
-        let content = match format {
-            "HTML" => export_html_clash_report(matrix, &views),
-            "Navisworks XML" => serialize_navisworks_clash_report_xml(matrix, &views, &self.current_clash_metadata()),
-            _ => matrix.to_json(&views),
+        let metadata = self.current_clash_metadata();
+        let content: Result<Vec<u8>, String> = match format {
+            "HTML" => Ok(export_html_clash_report(matrix, &views).into_bytes()),
+            "Navisworks XML" => Ok(serialize_navisworks_clash_report_xml(matrix, &views, &metadata).into_bytes()),
+            "BCF 2.1" => matrix.export_bcf21_with_metadata(&views, &metadata),
+            _ => Ok(matrix.to_json(&views).into_bytes()),
         };
-        match std::fs::write(&path, content.as_bytes()) {
-            Ok(()) => {
-                self.status = format!("{format} 碰撞报告已导出：{} bytes", content.len());
+        let result = content.and_then(|bytes| {
+            std::fs::write(&path, &bytes).map_err(|error| format!("写入碰撞报告失败：{error}"))?;
+            Ok(bytes.len())
+        });
+        match result {
+            Ok(size) => {
+                self.status = format!("{format} 碰撞报告已导出：{} bytes", size);
                 self.log(format!("{}：{}", self.status, path.display()));
             }
             Err(error) => {
@@ -2845,10 +2855,15 @@ impl eframe::App for MyCadApp {
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
+                                        ui.add(egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
+                                        ui.label(egui::RichText::new("邻近聚类阈值").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
                                         if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
                                         ui.label(egui::RichText::new("导出").size(10.0).weak());
                                     });
-                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3), ("导入Clash XML", 4)] {
+                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3), ("导入Clash XML", 4), ("矩阵BCF", 5)] {
                                         if ui.add_sized([88.0, 43.0], egui::Button::new(label))
                                             .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按接触点邻近关系聚类当前矩阵结果", 2 => "导出独立 HTML 碰撞报告", _ => "导出 Navisworks Clash Report XML" }).clicked() {
                                             match action {
@@ -2856,7 +2871,8 @@ impl eframe::App for MyCadApp {
                                                 1 => self.group_clash_matrix_results(),
                                                 2 => self.export_clash_matrix_report("HTML"),
                                                 3 => self.export_clash_matrix_report("Navisworks XML"),
-                                                _ => self.import_clash_matrix_xml(),
+                                                4 => self.import_clash_matrix_xml(),
+                                                _ => self.export_clash_matrix_report("BCF 2.1"),
                                             }
                                         }
                                     }
@@ -2913,8 +2929,8 @@ impl eframe::App for MyCadApp {
                                     }
                                 });
                                 ui.label(egui::RichText::new(format!(
-                                    "硬碰撞最小穿透 {:.2} mm  |  TimeLiner 任务 {}  |  版本基线 {}",
-                                    self.clash_tolerance_mm, self.timeliner_schedule.flatten().len(),
+                                    "硬碰撞最小穿透 {:.2} mm  |  邻近分组半径 {:.0} mm  |  TimeLiner 任务 {}  |  版本基线 {}",
+                                    self.clash_tolerance_mm, self.clash_group_radius_mm, self.timeliner_schedule.flatten().len(),
                                     if self.revision_baseline.is_some() { "已保存" } else { "未设置" }
                                 )).size(10.0).weak());
                             }
