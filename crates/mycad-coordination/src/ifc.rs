@@ -238,7 +238,7 @@ pub fn export_ifc4_with_metadata(
 mod tests{
  use super::*;use cadrum::{DVec3,Mesh};
  #[test]fn metre_export_scales_millimetre_coordinates(){
-  let mesh=Mesh{vertices:vec![DVec3::new(1000.,0.,0.),DVec3::new(0.,1000.,0.),DVec3::new(0.,0.,1000.)],indices:vec![0,1,2]};
+  let mesh=Mesh{vertices:vec![DVec3::new(1000.,0.,0.),DVec3::new(0.,1000.,0.),DVec3::new(0.,0.,1000.)],normals:Vec::new(),indices:vec![0,1,2],face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()};
   let bounds=[DVec3::new(0.,0.,0.),DVec3::new(1000.,1000.,1000.)];
   let model=ModelGeometry::from_parts("unit-test",&[],bounds,&mesh);
   let ifc=export_ifc4_with_unit(&[model],"Unit Test",IfcLengthUnit::Metre).unwrap();
