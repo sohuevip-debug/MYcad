@@ -253,3 +253,35 @@ mod ir_mesh_tests{
         assert_eq!(view.bounds.max.x,1.0);
     }
 }
+
+#[cfg(test)]
+mod ir_occurrence_tests{
+    use super::*;
+    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
+    use mycad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
+
+    #[test]
+    fn occurrence_mesh_uses_document_world_transform(){
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::InventorIam,file_name:"assembly.iam".into(),source_path:None,source_version:None});
+        doc.units=UnitSystem::Millimeter;
+        doc.geometries.insert(GeometryId(7),Geometry{
+            source_id:None,material:None,name:Some("Bracket".into()),
+            data:GeometryData::TriangleMesh(TriangleMesh{
+                positions:vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],normals:Vec::new(),indices:vec![0,1,2],
+                source_face_ids:Vec::new(),triangle_materials:Vec::new(),edges:Vec::new(),quality:MeshQuality::default(),lods:Vec::new(),
+            }),properties:Vec::new(),
+        });
+        let mut definition=ProductDefinition::new(ProductDefinitionId(1),ProductDefinitionKind::Part);
+        definition.units=Some(UnitSystem::Millimeter);definition.geometries.push(GeometryId(7));
+        doc.product_definitions.push(definition);
+        let mut occurrence=ComponentOccurrence::new(OccurrenceId(1),ProductDefinitionId(1));
+        occurrence.transform=Transform::from_column_major([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,5.,6.,7.,1.]);
+        occurrence.name=Some("Bracket Instance".into());
+        doc.occurrences.push(occurrence);
+        let model=ir_occurrence_mesh_model(&doc,OccurrenceId(1),GeometryId(7),vec!["Assembly".into()]).unwrap();
+        assert_eq!(model.mesh.vertices[0].x,5.0);
+        assert_eq!(model.mesh.vertices[0].y,6.0);
+        assert_eq!(model.mesh.vertices[0].z,7.0);
+        assert_eq!(model.name,"Bracket Instance");
+    }
+}
