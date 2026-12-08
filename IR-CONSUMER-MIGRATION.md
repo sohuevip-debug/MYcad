@@ -21,6 +21,7 @@ Navifuse scene / coordination / viewport
 ```
 
 - Parser adapters are format-specific and only translate source data into `cad_ir::Document`.
+- RVM/VUE/NWD parser adapter dependencies are pinned to the same `cad-IR` revision (`c87db938729053aa2c2d5e8736c324a5889d1707`) as the Navifuse workspace, so their public `Document` types share one crate revision.
 - `cad-ir-consumer/` is the only format-neutral consumer. It has no dependency on source parser crates.
 - Main-program file dispatch selects an adapter only; every migrated document converges on `consume_ir_document(&document)`.
 - `mycad-coordination` remains a business/analysis layer, not another import bridge or IR consumer.
