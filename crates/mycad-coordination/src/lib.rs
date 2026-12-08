@@ -553,17 +553,18 @@ pub fn weld_closed_section_geometry(
     // Compact vertices so the output contains only vertices referenced by valid faces.
     let mut compact_map=vec![usize::MAX;welded_vertices.len()];
     let mut compact_vertices=Vec::new();
-    for index in &mut indices {
-        if compact_map[*index]==usize::MAX {
-            compact_map[*index]=compact_vertices.len();
-            compact_vertices.push(welded_vertices[*index]);
+    let mut compact_indices=Vec::with_capacity(indices.len());
+    for &index in &indices {
+        if compact_map[index]==usize::MAX {
+            compact_map[index]=compact_vertices.len();
+            compact_vertices.push(welded_vertices[index]);
         }
-        *index=compact_map[*index];
+        compact_indices.push(compact_map[index]);
     }
     SectionGeometryWeldResult{
         geometry:ClosedSectionGeometry{
             vertices:compact_vertices,
-            indices,
+            indices:compact_indices,
             source_triangles,
             cap_source_loops,
         },
