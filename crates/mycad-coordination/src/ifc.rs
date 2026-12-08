@@ -245,7 +245,7 @@ mod tests{
   assert!(ifc.contains("(1.,0.,0.)"));assert!(ifc.contains("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)"));
  }
  #[test]fn metadata_export_preserves_global_id_properties_and_material_style(){
-  let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.)],indices:vec![0,1,2]};
+  let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.)],normals:Vec::new(),indices:vec![0,1,2],face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()};
   let model=ModelGeometry::from_parts("Beam",&[],[DVec3::new(0.,0.,0.),DVec3::new(1.,1.,0.)],&mesh);
   let mut metadata=IfcElementMetadata{global_id:Some("0123456789ABCDEFGHIJKL".into()),description:Some("Main deck beam".into()),object_type:Some("IfcBeam".into()),material_name:Some("Steel S355".into()),material_color:Some([0.2,0.3,0.4]),..Default::default()};
   metadata.properties.insert("Grade".into(),"S355".into());
