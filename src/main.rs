@@ -2634,7 +2634,7 @@ impl MyCadApp {
         // Compact ViewCube-style orientation control at the viewport's lower-right.
         // This egui/wgpu viewport drives camera presets; it is not an OCCT V3d_View overlay.
         egui::Area::new(egui::Id::new("mycad_view_cube"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-14.0, -14.0))
+            .fixed_pos(rect.right_bottom() + Vec2::new(-112.0, -118.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
                 ui.set_min_width(104.0);
