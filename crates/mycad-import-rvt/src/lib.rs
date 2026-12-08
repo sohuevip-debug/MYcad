@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use cadrum::{DMat4, DVec3, Mesh};
-use mycad_import_types::ImportedModel;
+use mycad_import_types::{document_from_imported_models, ImportedModel};
+use mycad_ir::{Document, SourceDocument, SourceFormat};
 use rvt::ifc::{Exporter, RvtDocExporter};
 
 pub fn parse_gltf_models(bytes: &[u8]) -> Result<Vec<ImportedModel>, String> {
@@ -126,4 +127,35 @@ pub fn import(path: &std::path::Path) -> Result<Vec<ImportedModel>, String> {
         .map_err(|error| format!("Revit 几何恢复失败：{error:?}"))?;
     let glb = rvt::ifc::gltf::model_to_glb(&model);
     parse_gltf_models(&glb)
+}
+
+/// Convert the Revit parser/exporter output into the shared IR document.
+/// The current Revit crate emits a GLB mesh snapshot; source unit and exact
+/// B-Rep semantics remain unavailable here and are not fabricated.
+pub fn import_document(path: &std::path::Path) -> Result<Document, String> {
+    let models = import(path)?;
+    let file_name = path.file_name().and_then(|value| value.to_str())
+        .unwrap_or("RVT 模型").to_string();
+    document_from_imported_models(SourceDocument {
+        format: SourceFormat::Rvt,
+        file_name,
+        source_path: Some(path.to_string_lossy().into_owned()),
+        source_version: None,
+    }, models)
+}
+
+/// Parse a standalone GLB/ glTF snapshot into a cad-IR Document before it
+/// reaches Navifuse's single scene consumer.
+pub fn import_gltf_document(
+    bytes: &[u8],
+    file_name: impl Into<String>,
+    source_path: Option<String>,
+) -> Result<Document, String> {
+    let models = parse_gltf_models(bytes)?;
+    document_from_imported_models(SourceDocument {
+        format: SourceFormat::Unknown,
+        file_name: file_name.into(),
+        source_path,
+        source_version: None,
+    }, models)
 }
