@@ -6,6 +6,7 @@ pub mod ifc;
 pub mod bcf;
 pub mod clash;
 pub mod clash_workflow;
+pub mod clash_xml;
 pub mod revision_diff;
 pub mod measure;
 pub mod ir_adapter;
