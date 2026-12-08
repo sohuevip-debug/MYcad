@@ -613,9 +613,9 @@ fn materialize_occt_payload_mesh(
     }
     let transform_normal = |normal: DVec3| -> Option<DVec3> {
         let value = DVec3::new(
-            (c00 * normal.x + c10 * normal.y + c20 * normal.z) / determinant,
-            (c01 * normal.x + c11 * normal.y + c21 * normal.z) / determinant,
-            (c02 * normal.x + c12 * normal.y + c22 * normal.z) / determinant,
+            (c00 * normal.x + c01 * normal.y + c02 * normal.z) / determinant,
+            (c10 * normal.x + c11 * normal.y + c12 * normal.z) / determinant,
+            (c20 * normal.x + c21 * normal.y + c22 * normal.z) / determinant,
         ).normalize_or_zero();
         (value.is_finite() && value.length_squared() > 0.0).then_some(value)
     };
@@ -659,7 +659,13 @@ fn materialize_occt_payload_mesh(
         Mesh {
             vertices,
             normals,
-            indices: source.indices,
+            indices: if determinant < 0.0 {
+                source.indices.chunks_exact(3)
+                    .flat_map(|triangle| [triangle[0], triangle[2], triangle[1]])
+                    .collect()
+            } else {
+                source.indices
+            },
             face_ids: source.face_ids,
             colormap,
             edges,
