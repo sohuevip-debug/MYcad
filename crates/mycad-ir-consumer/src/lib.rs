@@ -3,7 +3,7 @@
 //! Parser crates must translate source semantics into cad_ir::Document.
 //! This crate deliberately has no dependency on any parser or source format.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadrum::{Color, DVec3, Mesh};
 use mycad_ir::{
