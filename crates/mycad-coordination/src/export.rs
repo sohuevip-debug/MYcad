@@ -332,28 +332,61 @@ pub fn export_html_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExpo
     let model_count = models.iter().enumerate().filter(|(i,m)|visible(*i,m)).count();
     let triangle_count: usize = models.iter().enumerate().filter(|(i,m)|visible(*i,m)).map(|(_,m)|m.indices.len()/3).sum();
     let title = html_escape("MYcad Coordination Model");
-    Ok(format!(r#"<!doctype html>
+    let html = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
 <style>
-html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#20242a;color:#eee;font:14px sans-serif}}
-#view{{width:100%;height:100%}}#panel{{position:absolute;top:12px;left:12px;padding:10px 14px;background:#111c;border-radius:6px;line-height:1.6}}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#20242a;color:#eee;font:14px sans-serif}
+#view{width:100%;height:100%}
+#panel{position:absolute;top:12px;left:12px;padding:10px 14px;background:#111c;border-radius:6px;line-height:1.6}
+#sidebar{position:absolute;left:12px;top:76px;bottom:12px;width:300px;max-width:32vw;overflow:auto;background:#111e;padding:12px;border-radius:6px;box-sizing:border-box}
+#search{width:100%;box-sizing:border-box;padding:8px;background:#2b3038;color:#fff;border:1px solid #667}
+#tree{display:grid;gap:4px;margin-top:8px}
+.item{display:flex;gap:6px;align-items:center;padding:5px;background:#242a32;border-radius:4px}
+.item button{flex:1;text-align:left;overflow-wrap:anywhere;background:transparent;border:0;color:#eee;cursor:pointer}
+#properties{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.45}
 </style></head><body><div id="view"></div><div id="panel"><b>{title}</b><br>{model_count} meshes · {triangle_count} triangles</div>
-<script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}}}</script>
+<aside id="sidebar"><input id="search" placeholder="Search elements / layers"><div id="tree"></div><hr><b>Element properties</b><pre id="properties">Select a mesh to inspect its source identity and properties.</pre></aside>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';
-import {{ OrbitControls }} from 'three/addons/controls/OrbitControls.js';
-import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x20242a);
 const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.01,1e12);camera.position.set(8,8,8);
-const renderer=new THREE.WebGLRenderer({{antialias:true}});renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);document.querySelector('#view').appendChild(renderer.domElement);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);document.querySelector('#view').appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff,0x667080,2));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(5,10,7);scene.add(light);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+const tree=document.querySelector('#tree'),props=document.querySelector('#properties'),search=document.querySelector('#search');
+let selected=null;
+function selectObject(object,button){
+ if(selected&&selected.material&&selected.material.emissive)selected.material.emissive.setHex(0x000000);
+ selected=object;
+ if(selected.material&&selected.material.emissive)selected.material.emissive.setHex(0x555555);
+ const data=object.userData||{};
+ props.textContent=JSON.stringify({name:object.name,stableId:data.stableId||null,layer:data.layer||null,hierarchy:data.hierarchy||[],properties:data.properties||{}},null,2);
+}
+function buildTree(root){
+ root.traverse(object=>{
+  if(!object.isMesh)return;
+  const row=document.createElement('div');row.className='item';
+  const visible=document.createElement('input');visible.type='checkbox';visible.checked=true;visible.title='Visible';visible.onchange=()=>object.visible=visible.checked;
+  const button=document.createElement('button');button.textContent=object.name||'Unnamed mesh';button.onclick=()=>selectObject(object,button);
+  row.append(visible,button);tree.appendChild(row);
+  row.dataset.search=(object.name+' '+(object.userData.layer||'')+' '+(object.userData.hierarchy||[]).join(' ')).toLowerCase();
+ });
+ search.addEventListener('input',()=>{const q=search.value.toLowerCase();for(const row of tree.children)row.hidden=!row.dataset.search.includes(q);});
+}
 const bytes=Uint8Array.from(atob('{payload}'),c=>c.charCodeAt(0));
-new GLTFLoader().parse(bytes.buffer,'',g=>{{scene.add(g.scene);const box=new THREE.Box3().setFromObject(g.scene);const center=box.getCenter(new THREE.Vector3());const size=box.getSize(new THREE.Vector3()).length();controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(size,size,size).multiplyScalar(0.8));camera.near=Math.max(size/10000,0.001);camera.far=Math.max(size*100,1000);camera.updateProjectionMatrix();}},e=>console.error(e));
-addEventListener('resize',()=>{{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}});
-function animate(){{requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}}animate();
-</script></body></html>"#))
+new GLTFLoader().parse(bytes.buffer,'',g=>{
+ scene.add(g.scene);buildTree(g.scene);
+ const box=new THREE.Box3().setFromObject(g.scene);const center=box.getCenter(new THREE.Vector3());const size=box.getSize(new THREE.Vector3()).length();
+ controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(size,size,size).multiplyScalar(0.8));camera.near=Math.max(size/10000,0.001);camera.far=Math.max(size*100,1000);camera.updateProjectionMatrix();
+},e=>console.error(e));
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}animate();
+</script></body></html>"#;
+    Ok(html.replace("{title}",&title).replace("{model_count}",&model_count.to_string()).replace("{triangle_count}",&triangle_count.to_string()).replace("{payload}",&payload))
 }
 
 #[cfg(test)]
