@@ -89,10 +89,39 @@ jobs:
             Write-Host "No persistent OCCT cache exists yet; cadrum will build it once from source."
           }
 
-      - name: Test weld crate
+      - name: Configure private RVM dependency access
+        shell: pwsh
+        env:
+          RVM_RS_READ_TOKEN: ${{ secrets.RVM_RS_READ_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RVM_RS_READ_TOKEN)) {
+            Write-Host "::warning::RVM_RS_READ_TOKEN is not configured; full RVM/MYcad integration checks will be skipped."
+            "RVM_RS_PRIVATE_DEPS_AVAILABLE=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            $url = "https://x-access-token:$env:RVM_RS_READ_TOKEN@github.com/"
+            git config --global "url.$url.insteadOf" "https://github.com/"
+            "CARGO_NET_GIT_FETCH_WITH_CLI=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "RVM_RS_PRIVATE_DEPS_AVAILABLE=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Test weld crate in isolated workspace
+        shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo test -p mycad-ship-weld --features cadrum/source
+        run: |
+          $ErrorActionPreference = "Stop"
+          $isolated = Join-Path $env:RUNNER_TEMP "ship-weld-test-workspace"
+          if (Test-Path $isolated) { Remove-Item $isolated -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $isolated | Out-Null
+          Copy-Item "crates/mycad-ship-weld" $isolated -Recurse
+          Copy-Item "crates/mycad-import-types" $isolated -Recurse
+          @"
+          [workspace]
+          members = ["mycad-ship-weld", "mycad-import-types"]
+          resolver = "3"
+          "@ | Set-Content -Path (Join-Path $isolated "Cargo.toml") -Encoding utf8
+          cargo test --manifest-path (Join-Path $isolated "Cargo.toml") -p mycad-ship-weld --features cadrum/source
+          if ($LASTEXITCODE -ne 0) { throw "Ship-weld crate tests failed with exit code $LASTEXITCODE" }
 
       - name: Save OCCT build for future runs
         if: always()
@@ -140,14 +169,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to publish the persistent OCCT cache." }
 
       - name: Test RVM native B-Rep import
+        if: ${{ always() }}
+        shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo test -p mycad-import-rvm --features cadrum/source
+        run: |
+          if ($env:RVM_RS_PRIVATE_DEPS_AVAILABLE -ne "true") {
+            Write-Host "::warning::Skipped RVM integration test; configure the RVM_RS_READ_TOKEN repository secret to enable it."
+            exit 0
+          }
+          cargo test -p mycad-import-rvm --features cadrum/source
+          if ($LASTEXITCODE -ne 0) { throw "RVM import tests failed with exit code $LASTEXITCODE" }
 
       - name: Compile MYcad integration tests
+        if: ${{ always() }}
+        shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
-        run: cargo test -p mycad --no-run --features cadrum/source
+        run: |
+          if ($env:RVM_RS_PRIVATE_DEPS_AVAILABLE -ne "true") {
+            Write-Host "::warning::Skipped MYcad integration compile; configure the RVM_RS_READ_TOKEN repository secret to enable it."
+            exit 0
+          }
+          cargo test -p mycad --no-run --features cadrum/source
+          if ($LASTEXITCODE -ne 0) { throw "MYcad integration compile failed with exit code $LASTEXITCODE" }
 
       - name: Build MYcad release executable
         shell: pwsh
