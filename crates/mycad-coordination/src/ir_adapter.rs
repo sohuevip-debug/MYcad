@@ -108,6 +108,8 @@ pub fn mesh_export_metadata_for_geometries(doc:&Document,geometry_ids:&[Geometry
             name:geometry.name.clone(),
             stable_id:source_key(geometry.source_id.as_ref()),
             material_name:material.and_then(|m|m.name.clone()),
+            layer:find_property(&geometry.properties,&["Layer","LayerName"]),
+            properties:properties(&geometry.properties),
             base_color:material.map(|m|m.base_color).unwrap_or([0.8,0.8,0.8,1.0]),
             visible:true,
         }
