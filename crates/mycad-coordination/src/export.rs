@@ -2,7 +2,7 @@
 //! The GLB writer emits a standards-compliant glTF 2.0 binary container.
 //! The HTML export is a lightweight browser viewer and loads Three.js from a CDN.
 
-use crate::ModelGeometry;
+use crate::{ModelGeometry, Vec3};
 use serde_json::{json, Value};
 
 fn validate_model(model: &ModelGeometry<'_>) -> Result<(), String> {
@@ -114,6 +114,43 @@ pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
             "max": max
         }));
 
+        let mut normals = vec![Vec3::ZERO; model.vertices.len()];
+        for tri in model.indices.chunks_exact(3) {
+            let a = model.vertices[tri[0]];
+            let b = model.vertices[tri[1]];
+            let c = model.vertices[tri[2]];
+            let face = Vec3::new(b.x - a.x, b.y - a.y, b.z - a.z)
+                .cross(Vec3::new(c.x - a.x, c.y - a.y, c.z - a.z));
+            normals[tri[0]] = normals[tri[0]] + face;
+            normals[tri[1]] = normals[tri[1]] + face;
+            normals[tri[2]] = normals[tri[2]] + face;
+        }
+        for normal in &mut normals {
+            *normal = normal.normalized();
+        }
+        align4(&mut binary);
+        let normal_offset = binary.len();
+        for normal in &normals {
+            append_f32(&mut binary, normal.x)?;
+            append_f32(&mut binary, normal.y)?;
+            append_f32(&mut binary, normal.z)?;
+        }
+        let normal_view = buffer_views.len();
+        buffer_views.push(json!({
+            "buffer": 0,
+            "byteOffset": normal_offset,
+            "byteLength": binary.len() - normal_offset,
+            "target": 34962
+        }));
+        let normal_accessor = accessors.len();
+        accessors.push(json!({
+            "bufferView": normal_view,
+            "byteOffset": 0,
+            "componentType": 5126,
+            "count": normals.len(),
+            "type": "VEC3"
+        }));
+
         align4(&mut binary);
         let index_offset = binary.len();
         for &index in model.indices {
@@ -142,7 +179,7 @@ pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
         meshes.push(json!({
             "name": model_name(model),
             "primitives": [{
-                "attributes": { "POSITION": position_accessor },
+                "attributes": { "POSITION": position_accessor, "NORMAL": normal_accessor },
                 "indices": index_accessor,
                 "mode": 4
             }]
