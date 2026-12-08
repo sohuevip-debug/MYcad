@@ -27,6 +27,10 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
+        with:
+          # Do not leave checkout's own Authorization extraheader in .git/config.
+          # The following step installs the single token header used for private deps.
+          persist-credentials: false
 
       - name: Configure private GitHub authentication
         shell: pwsh
@@ -38,8 +42,6 @@ jobs:
             throw "Missing PRIVATE_DEPS_TOKEN. Add a GitHub token with read access to the private cad-IR repository as a repository Actions secret."
           }
 
-          # Use Git's HTTP extraheader instead of URL rewriting. This avoids
-          # URL-subsection parsing differences on Windows PowerShell/Git.
           $credential = "x-access-token:$env:PRIVATE_DEPS_TOKEN"
           $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($credential))
           $header = "AUTHORIZATION: basic $encoded"
@@ -48,7 +50,6 @@ jobs:
             throw "Failed to configure authenticated GitHub HTTP header."
           }
 
-          # Verify only that the setting exists; never print its secret value.
           git config --global --get-all http.https://github.com/.extraheader *> $null
           if ($LASTEXITCODE -ne 0) {
             throw "Authenticated GitHub HTTP header was not persisted."
@@ -60,7 +61,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           git ls-remote https://github.com/sohuevip-debug/cad-IR.git HEAD | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            throw "Cannot authenticate to private cad-IR. Check that PRIVATE_DEPS_TOKEN is a repository Actions secret and has Contents: Read access to sohuevip-debug/cad-IR."
+            throw "Cannot authenticate to private cad-IR. Check PRIVATE_DEPS_TOKEN access to sohuevip-debug/cad-IR."
           }
           Write-Host "Private cad-IR access verified."
 
