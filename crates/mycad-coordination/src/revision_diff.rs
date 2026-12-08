@@ -37,7 +37,7 @@ impl RevisionDiffReport {
   let mut topics=Vec::new();
   for item in self.items.iter().filter(|x|x.kind!=DiffKind::Unchanged){
    let model=item.revision_index.and_then(|i|revision.get(i)).or_else(||item.baseline_index.and_then(|i|baseline.get(i)));
-   let p=model.map(|m|m.bounds.center()).unwrap_or(Vec3::ZERO);
+   let p=model.and_then(|m|m.bounds.valid().then_some(m.bounds.center())).unwrap_or(Vec3::ZERO);
    let details=item.property_changes.iter().map(|x|format!("{}: {:?} -> {:?}",x.name,x.old_value,x.new_value)).collect::<Vec<_>>().join("; ");
    let description=format!("Revision change: {:?}. Element: {}. Geometry changed: {}. Transform changed: {}. Translation delta: ({:.6}, {:.6}, {:.6}). {}",item.kind,item.key,item.geometry_changed,item.transform_changed,item.translation_delta.x,item.translation_delta.y,item.translation_delta.z,details);
    let mut topic=crate::bcf::BcfTopic::issue(format!("{:?}: {}",item.kind,item.name),description);
