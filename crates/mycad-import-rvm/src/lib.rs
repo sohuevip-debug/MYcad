@@ -7,7 +7,8 @@ use std::{
 use cadrum::{Color, DVec3, Mesh};
 use glam::Vec3;
 use memmap2::Mmap;
-use mycad_import_types::ImportedModel;
+use mycad_import_types::{document_from_imported_models, ImportedModel};
+use mycad_ir::{Document, SourceDocument, SourceFormat};
 use rvm_rs::{
     Store, Visitor, parse_rvm, traverse,
     export::tessellator::{Tessellate, get_scale},
@@ -365,4 +366,20 @@ fn find_child_group(
         child = store.get_node(child_id).and_then(|node| node.next);
     }
     None
+}
+
+/// Convert the RVM parser result through its format boundary into the shared IR.
+/// The current tessellator adapter exposes already placed mesh records; until
+/// source-local prototypes and exact RVM units are wired, the migration helper
+/// preserves those coordinates and marks units Unknown rather than guessing.
+pub fn import_document(path: &Path) -> Result<Document, String> {
+    let models = import(path)?;
+    let file_name = path.file_name().and_then(|value| value.to_str())
+        .unwrap_or("RVM 模型").to_string();
+    document_from_imported_models(SourceDocument {
+        format: SourceFormat::Rvm,
+        file_name,
+        source_path: Some(path.to_string_lossy().into_owned()),
+        source_version: None,
+    }, models)
 }
