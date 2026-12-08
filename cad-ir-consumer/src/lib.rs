@@ -96,8 +96,12 @@ pub struct ConsumedExactGeometry {
     pub unit_scale_to_mm: Option<f64>,
     pub topology: BRepTopologyStats,
     pub hybrid_mapping: Option<HybridMappingStats>,
-    /// OCCT solids restored by the sole IR consumer from an explicitly retained
-    /// native B-Rep payload. Empty when only topology descriptors are available.
+    /// Geometry-local OCCT solids restored by the sole IR consumer from an
+    /// explicitly retained native B-Rep payload. Stored only on the first
+    /// placed reference for a GeometryId; apply this record's transform only
+    /// when this is that canonical reference. Other instances share geometry_id
+    /// and retain their own world_transform, without duplicating the B-Rep.
+    /// Empty when only topology descriptors are available.
     pub occt_solids: Vec<Solid>,
 }
 
@@ -580,8 +584,8 @@ fn materialize_occt_payload_mesh(
     scene: &mut ConsumedScene,
     material_for_triangle: &impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
-    let payload = match occt_brep_payload(document, geometry_id) {
-        Ok(Some(payload)) => payload,
+    match occt_brep_payload(document, geometry_id) {
+        Ok(Some(_)) => {}
         Ok(None) => return None,
         Err(reason) => {
             scene.diagnostics.push(format!(
