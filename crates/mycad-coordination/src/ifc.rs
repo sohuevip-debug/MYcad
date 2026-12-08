@@ -129,7 +129,8 @@ pub fn export_ifc4_with_unit(
         "IFCRELAGGREGATES('{}',#{owner},$,$,#{building},(#{storey}))", guid(7)
     ));
 
-    let coordinate_scale = match unit { IfcLengthUnit::Millimetre => 1.0, IfcLengthUnit::Metre => 0.001 };\n    let mut products = Vec::new();
+    let coordinate_scale = match unit { IfcLengthUnit::Millimetre => 1.0, IfcLengthUnit::Metre => 0.001 };
+    let mut products = Vec::new();
     for (index, model) in models.iter().enumerate() {
         validate(model)?;
         if model.indices.is_empty() || model.vertices.is_empty() {
