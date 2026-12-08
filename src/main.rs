@@ -802,6 +802,8 @@ struct MyCadApp {
     review_remark: String,
     review_items: Vec<String>,
     ribbon_tab: usize,
+    walk_mode: bool,
+    walk_speed: f32,
 }
 
 impl MyCadApp {
@@ -859,6 +861,8 @@ impl MyCadApp {
             review_remark: String::new(),
             review_items: Vec::new(),
             ribbon_tab: 0,
+            walk_mode: false,
+            walk_speed: 1800.0,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1395,6 +1399,26 @@ impl MyCadApp {
         }
     }
 
+    fn set_walk_mode(&mut self, enabled: bool) {
+        if enabled == self.walk_mode { return; }
+        if enabled {
+            let direction = self.camera.direction();
+            let eye = self.camera.target + direction * self.camera.distance;
+            self.camera.distance = 1700.0;
+            self.camera.target = eye - direction * self.camera.distance;
+            self.edge_selection_mode = false;
+            self.selected_face = None;
+            self.selected_edge = None;
+            self.status = "模型漫游：W/S 前进后退，A/D 左右移动，Q/E 升降，鼠标左键转头".into();
+            self.log("进入模型漫游模式（单位：mm）".into());
+        } else {
+            self.status = "已退出模型漫游".into();
+            self.log("退出模型漫游模式".into());
+        }
+        self.walk_mode = enabled;
+        self.render_dirty = true;
+    }
+
     fn fit_all(&mut self) {
         if let Some((min, max)) = self.model_bounds() {
             self.camera.target = (min + max) * 0.5;
@@ -1831,7 +1855,7 @@ impl MyCadApp {
             },
         )));
 
-        if response.hovered() {
+        if response.hovered() && !self.walk_mode {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
                 self.camera.distance = (self.camera.distance * (-scroll as f64 * 0.0015).exp())
@@ -1842,14 +1866,58 @@ impl MyCadApp {
 
         if response.dragged_by(egui::PointerButton::Primary) {
             let delta = response.drag_delta();
-            self.camera.yaw -= delta.x as f64 * 0.008;
-            self.camera.pitch =
-                (self.camera.pitch + delta.y as f64 * 0.008).clamp(-1.565, 1.565);
+            if self.walk_mode {
+                // Keep the camera eye fixed while changing the look direction.
+                let eye = self.camera.target + self.camera.direction() * self.camera.distance;
+                self.camera.yaw -= delta.x as f64 * 0.004;
+                self.camera.pitch = (self.camera.pitch + delta.y as f64 * 0.004).clamp(-1.48, 1.48);
+                self.camera.target = eye - self.camera.direction() * self.camera.distance;
+            } else {
+                self.camera.yaw -= delta.x as f64 * 0.008;
+                self.camera.pitch =
+                    (self.camera.pitch + delta.y as f64 * 0.008).clamp(-1.565, 1.565);
+            }
             self.render_dirty = true;
         }
 
-        if response.dragged_by(egui::PointerButton::Secondary)
-            || (response.dragged() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle)))
+        // First-person navigation is active only while the pointer is over the
+        // viewport, preventing shortcuts from stealing input from dock panels.
+        if self.walk_mode && response.hovered() {
+            let (forward_key, back_key, left_key, right_key, down_key, up_key, sprint, exit_key, dt) = ui.ctx().input(|i| (
+                i.key_down(egui::Key::W) || i.key_down(egui::Key::ArrowUp),
+                i.key_down(egui::Key::S) || i.key_down(egui::Key::ArrowDown),
+                i.key_down(egui::Key::A) || i.key_down(egui::Key::ArrowLeft),
+                i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight),
+                i.key_down(egui::Key::Q),
+                i.key_down(egui::Key::E),
+                i.modifiers.shift,
+                i.key_pressed(egui::Key::Escape),
+                i.stable_dt,
+            ));
+            if exit_key {
+                self.set_walk_mode(false);
+            }
+            let direction = self.camera.direction();
+            let forward = DVec3::new(-direction.x, -direction.y, 0.0).normalize_or_zero();
+            let right = forward.cross(DVec3::Z).normalize_or_zero();
+            let mut movement = DVec3::ZERO;
+            if forward_key { movement += forward; }
+            if back_key { movement -= forward; }
+            if right_key { movement += right; }
+            if left_key { movement -= right; }
+            if up_key { movement += DVec3::Z; }
+            if down_key { movement -= DVec3::Z; }
+            if !exit_key && movement.length_squared() > 1.0e-12 {
+                let eye = self.camera.target + direction * self.camera.distance;
+                let sprint_factor = if sprint { 3.0 } else { 1.0 };
+                let eye = eye + movement.normalize() * self.walk_speed as f64 * sprint_factor * (dt as f64).clamp(0.0, 0.05);
+                self.camera.target = eye - direction * self.camera.distance;
+                self.render_dirty = true;
+            }
+        }
+
+        if !self.walk_mode && (response.dragged_by(egui::PointerButton::Secondary)
+            || (response.dragged() && ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle))))
         {
             let delta = response.drag_delta();
             let direction = self.camera.direction();
@@ -1867,7 +1935,7 @@ impl MyCadApp {
             self.render_dirty = true;
         }
 
-        if response.clicked_by(egui::PointerButton::Primary) {
+        if response.clicked_by(egui::PointerButton::Primary) && !self.walk_mode {
             if let Some(pos) = response.interact_pointer_pos() {
                 if self.edge_selection_mode {
                     self.selected_edge = self.pick_edge(rect, pos);
@@ -1932,13 +2000,28 @@ impl MyCadApp {
                         });
                     });
             });
-        painter.text(
-            rect.left_top() + Vec2::new(12.0, 10.0),
-            egui::Align2::LEFT_TOP,
-            "LMB: Orbit   RMB/MMB: Pan   Wheel: Zoom",
-            egui::FontId::monospace(11.0),
-            Color32::from_gray(145),
-        );
+        if self.walk_mode {
+            painter.rect_filled(
+                Rect::from_min_size(rect.left_bottom() + Vec2::new(10.0, -54.0), Vec2::new(470.0, 42.0)),
+                6.0,
+                Color32::from_rgba_unmultiplied(18, 24, 32, 225),
+            );
+            painter.text(
+                rect.left_bottom() + Vec2::new(20.0, -45.0),
+                egui::Align2::LEFT_TOP,
+                format!("漫游中  W/S 前后  A/D 平移  Q/E 升降  Shift 加速  Esc 退出  速度 {:.0} mm/s", self.walk_speed),
+                egui::FontId::proportional(12.0),
+                Color32::from_rgb(232, 207, 151),
+            );
+        } else {
+            painter.text(
+                rect.left_top() + Vec2::new(12.0, 10.0),
+                egui::Align2::LEFT_TOP,
+                "LMB: Orbit   RMB/MMB: Pan   Wheel: Zoom",
+                egui::FontId::monospace(11.0),
+                Color32::from_gray(145),
+            );
+        }
     }
 
     fn draw_properties(&self, ui: &mut egui::Ui) {
@@ -2038,7 +2121,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "模型", "视图"].iter().enumerate() {
+                        for (index, label) in ["文件", "模型", "视图", "漫游"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
                                 [58.0, 27.0],
@@ -2121,7 +2204,7 @@ impl eframe::App for MyCadApp {
                                     ui.label(egui::RichText::new("选择模式").size(10.0).color(Color32::from_rgb(145, 155, 170)));
                                 });
                             }
-                            _ => {
+                            2 => {
                                 for (label, view) in [("上", "Top"), ("前", "Front"), ("右", "Right"), ("左", "Left"), ("等轴测", "Iso"), ("后", "Back"), ("底", "Bottom")] {
                                     if ui.add_sized([48.0, 43.0], egui::Button::new(label)).clicked() {
                                         self.set_standard_view(view);
@@ -2131,6 +2214,29 @@ impl eframe::App for MyCadApp {
                                 if ui.add_sized([76.0, 43.0], egui::Button::new("适合全部")).clicked() {
                                     self.fit_all();
                                 }
+                            }
+                            _ => {
+                                ui.vertical_centered(|ui| {
+                                    let label = if self.walk_mode { "⏹\n结束漫游" } else { "🚶\n开始漫游" };
+                                    if ui.add_sized([88.0, 43.0], egui::Button::new(label))
+                                        .on_hover_text("进入/退出第一人称模型漫游").clicked() {
+                                        self.set_walk_mode(!self.walk_mode);
+                                    }
+                                    ui.label(egui::RichText::new("漫游控制").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                });
+                                ui.separator();
+                                ui.vertical_centered(|ui| {
+                                    ui.add(egui::Slider::new(&mut self.walk_speed, 200.0..=8000.0).text("速度").suffix(" mm/s"));
+                                    ui.label(egui::RichText::new("移动速度").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                });
+                                ui.separator();
+                                ui.vertical_centered(|ui| {
+                                    if ui.add_sized([76.0, 43.0], egui::Button::new("回到全模型")).clicked() {
+                                        self.set_walk_mode(false);
+                                        self.fit_all();
+                                    }
+                                    ui.label(egui::RichText::new("导航").size(10.0).color(Color32::from_rgb(145, 155, 170)));
+                                });
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
