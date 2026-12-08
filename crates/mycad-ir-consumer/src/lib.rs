@@ -11,7 +11,7 @@ use mycad_ir::{
     Transform, UnitSystem, ValidationError,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ConsumedModel {
     pub node_id: NodeId,
     pub geometry_id: GeometryId,
