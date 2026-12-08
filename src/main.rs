@@ -1202,12 +1202,11 @@ impl MyCadApp {
                     // temporarily pass through the legacy migration converter.
                     let mut document = if extension == "nwd" || extension == "nwc" {
                         mycad_import_nwd::import_document(&worker_path)?
+                    } else if extension == "vue" {
+                        mycad_import_vue::import_document(&worker_path)?
                     } else {
                         let (models, importer_diagnostics, source_format) =
-                            if extension == "vue" {
-                                let (models, diagnostics) = mycad_import_vue::import_with_diagnostics(&worker_path)?;
-                                (models, diagnostics, SourceFormat::Vue)
-                            } else if extension == "rvm" {
+                            if extension == "rvm" {
                                 (mycad_import_rvm::import(&worker_path)?, Vec::new(), SourceFormat::Rvm)
                             } else if extension == "rvt" {
                                 (mycad_import_rvt::import(&worker_path)?, Vec::new(), SourceFormat::Rvt)
