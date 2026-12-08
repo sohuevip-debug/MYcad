@@ -226,3 +226,30 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
     if let Some(name)=&occurrence.name{model.name=name.clone();}
     Some(model)
 }
+
+#[cfg(test)]
+mod ir_mesh_tests{
+    use super::*;
+    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
+
+    #[test]
+    fn materializes_ir_triangle_mesh_for_compatibility(){
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::Rvm,file_name:"part.rvm".into(),source_path:None,source_version:None});
+        doc.geometries.insert(GeometryId(7),Geometry{
+            source_id:Some(SourceId{namespace:"rvm-geometry".into(),value:"body-7".into()}),
+            material:None,name:Some("Hull".into()),
+            data:GeometryData::TriangleMesh(TriangleMesh{
+                positions:vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],
+                normals:Vec::new(),indices:vec![0,1,2],source_face_ids:Vec::new(),
+                triangle_materials:Vec::new(),edges:Vec::new(),quality:MeshQuality::default(),lods:Vec::new(),
+            }),
+            properties:Vec::new(),
+        });
+        let owned=ir_mesh_model(&doc,GeometryId(7),vec!["Ship".into(),"Hull".into()]).unwrap();
+        let view=owned.geometry();
+        assert_eq!(view.vertices.len(),3);
+        assert_eq!(view.indices, &[0,1,2]);
+        assert_eq!(view.name,"Hull");
+        assert_eq!(view.bounds.max.x,1.0);
+    }
+}
