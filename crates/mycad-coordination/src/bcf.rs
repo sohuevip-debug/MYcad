@@ -1,0 +1,168 @@
+//! Building Collaboration Format (BCF) 2.1 issue-package writer.
+
+use std::io::{Cursor, Write};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+#[derive(Clone, Debug)]
+pub struct BcfCamera {
+    pub viewpoint: [f64; 3],
+    pub direction: [f64; 3],
+    pub up: [f64; 3],
+    pub field_of_view: f64,
+    pub aspect_ratio: f64,
+}
+impl Default for BcfCamera {
+    fn default() -> Self {
+        Self {
+            viewpoint: [10.0, 10.0, 10.0],
+            direction: [-1.0, -1.0, -1.0],
+            up: [0.0, 0.0, 1.0],
+            field_of_view: 60.0,
+            aspect_ratio: 1.777_777_8,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BcfTopic {
+    pub title: String,
+    pub description: String,
+    pub topic_type: String,
+    pub topic_status: String,
+    pub author: String,
+    pub comment: Option<String>,
+    pub camera: BcfCamera,
+}
+
+impl BcfTopic {
+    pub fn issue(title: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            description: description.into(),
+            topic_type: "Issue".to_string(),
+            topic_status: "Open".to_string(),
+            author: "MYcad".to_string(),
+            comment: None,
+            camera: BcfCamera::default(),
+        }
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+fn guid(index: u128) -> String {
+    const ALPHABET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+    let value = 0x4d594341440000000000000000000000u128.wrapping_add(index);
+    let mut out = String::with_capacity(22);
+    out.push(ALPHABET[((value >> 126) & 0x03) as usize] as char);
+    for group in 0..21 {
+        let shift = 120 - group * 6;
+        out.push(ALPHABET[((value >> shift) & 0x3f) as usize] as char);
+    }
+    out
+}
+
+fn vector_xml(tag: &str, value: [f64; 3]) -> String {
+    format!(
+        "<{tag}><X>{:.9}</X><Y>{:.9}</Y><Z>{:.9}</Z></{tag}>",
+        value[0], value[1], value[2]
+    )
+}
+
+fn add_file(zip: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, content: &str) -> Result<(), String> {
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    zip.start_file(name, options).map_err(|e| format!("BCF ZIP 创建文件失败: {e}"))?;
+    zip.write_all(content.as_bytes()).map_err(|e| format!("BCF ZIP 写入失败: {e}"))
+}
+
+fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str) -> String {
+    let title = xml_escape(&topic.title);
+    let description = xml_escape(&topic.description);
+    let author = xml_escape(&topic.author);
+    let topic_type = xml_escape(&topic.topic_type);
+    let topic_status = xml_escape(&topic.topic_status);
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Markup xmlns="http://www.buildingsmart-tech.org/bcf/markup">
+  <Header />
+  <Topic Guid="{topic_guid}" TopicType="{topic_type}" TopicStatus="{topic_status}">
+    <Title>{title}</Title>
+    <Index>0</Index>
+    <CreationDate>2026-12-08T00:00:00Z</CreationDate>
+    <CreationAuthor>{author}</CreationAuthor>
+    <Description>{description}</Description>
+  </Topic>
+  <Viewpoints><Viewpoint Guid="{viewpoint_guid}" /></Viewpoints>
+"#,
+    );
+    if let Some(comment) = &topic.comment {
+        xml.push_str(&format!(
+            "  <Comment Guid=\"{}\"><Date>2026-12-08T00:00:00Z</Date><Author>{author}</Author><Comment>{}</Comment></Comment>\n",
+            guid(9000 + topic_guid.len() as u128),
+            xml_escape(comment)
+        ));
+    }
+    xml.push_str("</Markup>\n");
+    xml
+}
+
+fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, String> {
+    let c = &topic.camera;
+    if c.viewpoint.iter().chain(c.direction.iter()).chain(c.up.iter()).any(|v| !v.is_finite())
+        || !c.field_of_view.is_finite() || !c.aspect_ratio.is_finite()
+        || c.field_of_view <= 0.0 || c.field_of_view >= 180.0 || c.aspect_ratio <= 0.0
+    {
+        return Err(format!("BCF 视点 '{}' 的相机参数无效", topic.title));
+    }
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo" Guid="{viewpoint_guid}">
+  <Components><Visibility DefaultVisibility="true" /></Components>
+  <PerspectiveCamera>
+    {viewpoint}
+    {direction}
+    {up}
+    <FieldOfView>{fov:.6}</FieldOfView>
+    <AspectRatio>{aspect:.6}</AspectRatio>
+  </PerspectiveCamera>
+</VisualizationInfo>
+"#,
+        viewpoint = vector_xml("CameraViewPoint", c.viewpoint),
+        direction = vector_xml("CameraDirection", c.direction),
+        up = vector_xml("CameraUpVector", c.up),
+        fov = c.field_of_view,
+        aspect = c.aspect_ratio
+    ))
+}
+
+/// Create a BCF 2.1 ZIP package containing issue markup and camera viewpoints.
+/// Component selection is intentionally empty until stable IFC GUIDs are exposed
+/// by all importers; this avoids emitting fabricated component identities.
+pub fn export_bcf21(topics: &[BcfTopic], project_name: &str) -> Result<Vec<u8>, String> {
+    let cursor = Cursor::new(Vec::new());
+    let mut zip = ZipWriter::new(cursor);
+    add_file(&mut zip, "bcf.version",
+        r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="2.1" />"#)?;
+    let project = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><ProjectExtension ProjectId="{}" />"#,
+        xml_escape(project_name)
+    );
+    add_file(&mut zip, "project.bcfp", &project)?;
+
+    for (index, topic) in topics.iter().enumerate() {
+        let topic_guid = guid(100 + index as u128);
+        let viewpoint_guid = guid(10_000 + index as u128);
+        let folder = format!("{topic_guid}/");
+        let markup = topic_xml(topic, &topic_guid, &viewpoint_guid);
+        let viewpoint = viewpoint_xml(topic, &viewpoint_guid)?;
+        add_file(&mut zip, &format!("{folder}markup.bcf"), &markup)?;
+        add_file(&mut zip, &format!("{folder}viewpoint.bcfv"), &viewpoint)?;
+    }
+
+    zip.finish()
+        .map(|cursor| cursor.into_inner())
+        .map_err(|e| format!("BCF ZIP 完成失败: {e}"))
+}
