@@ -90,6 +90,9 @@ pub struct HybridMappingStats {
 pub struct ConsumedExactGeometry {
     pub identity: ConsumedModelRef,
     pub geometry_id: GeometryId,
+    /// Index into ConsumedScene::models when this exact reference produced a
+    /// viewport mesh. None when exact data is retained but not displayable.
+    pub viewport_model_index: Option<usize>,
     pub kind: ExactGeometryKind,
     pub world_transform: Transform,
     /// None means the document unit is unknown; callers must not assume mm.
@@ -224,8 +227,8 @@ fn record_exact_geometry(
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
     occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
-) {
-    let Some(geometry) = document.geometries.get(&geometry_id) else { return; };
+) -> Option<usize> {
+    let Some(geometry) = document.geometries.get(&geometry_id) else { return None; };
     let (kind, topology, hybrid_mapping) = match &geometry.data {
         GeometryData::TriangleMesh(_) | GeometryData::MorphTargetMesh { .. } => {
             // A mesh-only representation can still carry an exact OCCT shape.
@@ -344,6 +347,7 @@ fn record_exact_geometry(
     scene.exact_geometries.push(ConsumedExactGeometry {
         identity,
         geometry_id,
+        viewport_model_index: None,
         kind,
         world_transform: *world_transform,
         unit_scale_to_mm: document.units.convert_length(1.0, UnitSystem::Millimeter),
@@ -352,6 +356,7 @@ fn record_exact_geometry(
         // Shared local-space solids are attached once after traversal.
         occt_solids: Vec::new(),
     });
+    Some(scene.exact_geometries.len() - 1)
 }
 
 fn has_occt_brep_attribute(document: &Document, geometry_id: GeometryId) -> bool {
@@ -832,7 +837,7 @@ fn visit_node(
 
     for geometry_id in &node.geometries {
         let Some(geometry) = document.geometries.get(geometry_id) else { continue; };
-        record_exact_geometry(
+        let exact_geometry_index = record_exact_geometry(
             document,
             *geometry_id,
             ConsumedModelRef::Node {
@@ -863,6 +868,7 @@ fn visit_node(
             },
         ) else { continue; };
 
+        let viewport_model_index = scene.models.len();
         scene.models.push(ConsumedModel {
             identity: ConsumedModelRef::Node {
                 node_id: display_node_id,
@@ -885,6 +891,9 @@ fn visit_node(
             definition_description: None,
             mesh,
         });
+        if let Some(exact_index) = exact_geometry_index {
+            scene.exact_geometries[exact_index].viewport_model_index = Some(viewport_model_index);
+        }
     }
 
     // Legacy node-level reusable definitions are still part of the common IR
@@ -983,7 +992,7 @@ fn visit_occurrence(
 
     for geometry_id in &definition.geometries {
         let Some(geometry) = document.geometries.get(geometry_id) else { continue; };
-        record_exact_geometry(
+        let exact_geometry_index = record_exact_geometry(
             document,
             *geometry_id,
             ConsumedModelRef::Occurrence {
@@ -1012,6 +1021,7 @@ fn visit_occurrence(
                 .or_else(|| material_association_for_source(document, geometry.source_id.as_ref())),
         ) else { continue; };
 
+        let viewport_model_index = scene.models.len();
         scene.models.push(ConsumedModel {
             identity: ConsumedModelRef::Occurrence {
                 occurrence_id,
@@ -1037,6 +1047,9 @@ fn visit_occurrence(
             definition_description: definition.description.clone(),
             mesh,
         });
+        if let Some(exact_index) = exact_geometry_index {
+            scene.exact_geometries[exact_index].viewport_model_index = Some(viewport_model_index);
+        }
     }
 
     let children: Vec<OccurrenceId> = document.occurrences.iter()
