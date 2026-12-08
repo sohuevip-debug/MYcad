@@ -74,7 +74,7 @@ fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,meta:&[ClashElementMetadata])->
         ClashRule::IgnoreSameModel=>ma.and_then(|m|m.model_name.as_ref()).zip(mb.and_then(|m|m.model_name.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
         ClashRule::IgnoreMinPenetration{threshold}=>d.abs()<threshold.max(0.0),
         ClashRule::IgnorePropertyEquals{name,value}=>{
-            let get=|m:Option<&ClashElementMetadata>|m.and_then(|x|x.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v));
+            let get=|m:Option<&ClashElementMetadata>|m.and_then(|x|x.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v.clone()));
             match value {
                 Some(expected)=>get(ma).is_some_and(|v|v.eq_ignore_ascii_case(expected))&&get(mb).is_some_and(|v|v.eq_ignore_ascii_case(expected)),
                 None=>get(ma).is_some()&&get(mb).is_some(),
