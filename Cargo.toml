@@ -22,7 +22,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "3e9c59492e6f46eaf9a4494e7b9f785a8c9b247b", features = ["source"] }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8", features = ["source"] }
 mycad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "721792cc17db66117da3aba2f673655ddc066ca2" }
 
 [dependencies]
@@ -42,7 +42,7 @@ mycad-import-nwd = { path = "crates/mycad-import-nwd" }
 mycad-coordination = { path = "crates/mycad-coordination" }
 
 [patch.crates-io]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "3e9c59492e6f46eaf9a4494e7b9f785a8c9b247b" }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8" }
 
 [profile.release]
 opt-level = 3
