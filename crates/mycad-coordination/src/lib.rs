@@ -604,6 +604,48 @@ pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<Clash
     }out
 }
 
+/// Surface-normal estimate for one triangle-pair clash contact.
+/// These are geometric face normals, not a penetration direction or depth.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct ClashContactDetail {
+    pub model_a:usize,
+    pub model_b:usize,
+    pub triangle_a:usize,
+    pub triangle_b:usize,
+    pub point:Vec3,
+    pub normal_a:Vec3,
+    pub normal_b:Vec3,
+    pub normal_alignment:f64,
+    pub bisector_normal:Vec3,
+}
+fn model_triangle_normal(model:&ModelGeometry<'_>,triangle_index:usize)->Option<Vec3>{
+    let base=triangle_index.checked_mul(3)?;
+    let a=vertex(model,*model.indices.get(base)?)?;
+    let b=vertex(model,*model.indices.get(base+1)?)?;
+    let c=vertex(model,*model.indices.get(base+2)?)?;
+    let normal=(b-a).cross(c-a).normalized();
+    (normal.length_squared()>0.0).then_some(normal)
+}
+/// Enriches raw clash contacts with source-face normals for review and viewport
+/// glyphs. Normal orientation follows source triangle winding and may be inconsistent
+/// across imported meshes; callers should not interpret it as a signed penetration vector.
+pub fn clash_contact_details(models:&[ModelGeometry<'_>],clashes:&[ClashResult])->Vec<ClashContactDetail>{
+    clashes.iter().filter_map(|clash|{
+        let a=models.get(clash.model_a)?;
+        let b=models.get(clash.model_b)?;
+        let normal_a=model_triangle_normal(a,clash.triangle_a)?;
+        let normal_b=model_triangle_normal(b,clash.triangle_b)?;
+        let alignment=normal_a.dot(normal_b).clamp(-1.0,1.0);
+        let mut bisector=(normal_a-normal_b).normalized();
+        if bisector.length_squared()==0.0 {bisector=normal_a;}
+        Some(ClashContactDetail{
+            model_a:clash.model_a,model_b:clash.model_b,
+            triangle_a:clash.triangle_a,triangle_b:clash.triangle_b,
+            point:clash.point,normal_a,normal_b,normal_alignment:alignment,bisector_normal:bisector,
+        })
+    }).collect()
+}
+
 /// Spatially grouped clash contacts for a model pair. The representative point
 /// is the arithmetic mean of contact points in the cluster; source triangle pairs
 /// remain available for highlighting and diagnostics.
