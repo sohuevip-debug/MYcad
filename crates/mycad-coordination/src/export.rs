@@ -93,9 +93,19 @@ pub fn export_obj_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExpor
     Ok(ObjExportBundle{obj,mtl})
 }
 
-/// Export all model meshes as Wavefront OBJ. Use export_obj_with_metadata to also receive MTL.
+/// Export geometry-only Wavefront OBJ. Use export_obj_with_metadata for a matching MTL bundle.
 pub fn export_obj(models:&[ModelGeometry<'_>])->Result<String,String>{
-    Ok(export_obj_with_metadata(models,&[])?.obj)
+    let mut out=String::from("# MYcad coordination OBJ export\\n");
+    let mut vertex_base=1usize;
+    for model in models{
+        validate_model(model)?;
+        if model.indices.is_empty(){continue;}
+        out.push_str("\\no ");out.push_str(&model_name(model).replace(['\\n','\\r']," "));out.push('\\n');
+        for p in model.vertices{out.push_str(&format!("v {:.9} {:.9} {:.9}\\n",p.x,p.y,p.z));}
+        for tri in model.indices.chunks_exact(3){out.push_str(&format!("f {} {} {}\\n",tri[0]+vertex_base,tri[1]+vertex_base,tri[2]+vertex_base));}
+        vertex_base=vertex_base.saturating_add(model.vertices.len());
+    }
+    Ok(out)
 }
 
 /// Export a collection of triangle meshes to a glTF 2.0 GLB binary document.
