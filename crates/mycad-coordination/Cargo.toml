@@ -7,3 +7,5 @@ license = "MIT"
 
 [dependencies]
 mycad-import-types = { path = "../mycad-import-types" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+roxmltree = "0.20"
