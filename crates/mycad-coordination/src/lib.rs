@@ -473,6 +473,92 @@ pub struct ClosedSectionGeometry {
     pub source_triangles:Vec<Option<usize>>,
     pub cap_source_loops:Vec<Option<usize>>,
 }
+
+/// Topology diagnostics for a closed-section triangle soup. Coincident vertices
+/// are grouped by tolerance for edge-incidence analysis; the source geometry is
+/// never modified or silently welded.
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
+pub struct SectionMeshTopologyReport {
+    pub triangle_count:usize,
+    pub unique_vertex_count:usize,
+    pub boundary_edge_count:usize,
+    pub manifold_edge_count:usize,
+    pub non_manifold_edge_count:usize,
+    pub degenerate_face_count:usize,
+    pub invalid_index_face_count:usize,
+    pub connected_component_count:usize,
+    pub is_watertight:bool,
+}
+/// Checks edge incidence after tolerance-based positional welding. This is a
+/// diagnostic view only: callers retain the original vertex/index buffers.
+pub fn analyze_closed_section_topology(
+    geometry:&ClosedSectionGeometry,
+    tolerance:f64,
+)->SectionMeshTopologyReport {
+    use std::collections::{BTreeMap,BTreeSet};
+    let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
+    let key=|p:Vec3|->(i64,i64,i64){
+        ((p.x/tol).round() as i64,(p.y/tol).round() as i64,(p.z/tol).round() as i64)
+    };
+    let mut vertex_keys=BTreeSet::new();
+    for p in &geometry.vertices { if p.finite(){vertex_keys.insert(key(*p));} }
+    let triangles=geometry.indices.len()/3;
+    let mut report=SectionMeshTopologyReport{
+        triangle_count:triangles,
+        unique_vertex_count:vertex_keys.len(),
+        ..SectionMeshTopologyReport::default()
+    };
+    let mut edges:BTreeMap<((i64,i64,i64),(i64,i64,i64)),Vec<usize>>=BTreeMap::new();
+    let mut valid_faces=Vec::new();
+    for (face,tri) in geometry.indices.chunks_exact(3).enumerate(){
+        if tri.iter().any(|i|*i>=geometry.vertices.len()) {
+            report.invalid_index_face_count+=1;
+            continue;
+        }
+        let p=[geometry.vertices[tri[0]],geometry.vertices[tri[1]],geometry.vertices[tri[2]]];
+        if p.iter().any(|v|!v.finite()) {
+            report.degenerate_face_count+=1;
+            continue;
+        }
+        let k=[key(p[0]),key(p[1]),key(p[2])];
+        if k[0]==k[1]||k[1]==k[2]||k[2]==k[0]
+            ||(p[1]-p[0]).cross(p[2]-p[0]).length_squared()<=tol.powi(4) {
+            report.degenerate_face_count+=1;
+            continue;
+        }
+        valid_faces.push(face);
+        for (a,b) in [(k[0],k[1]),(k[1],k[2]),(k[2],k[0])] {
+            let edge=if a<=b{(a,b)}else{(b,a)};
+            edges.entry(edge).or_default().push(face);
+        }
+    }
+    let mut parent:Vec<usize>=(0..triangles).collect();
+    fn root(parent:&mut [usize],mut i:usize)->usize{
+        while parent[i]!=i { let next=parent[i]; parent[i]=parent[next]; i=parent[i]; }
+        i
+    }
+    for incident in edges.values(){
+        match incident.len(){
+            1=>report.boundary_edge_count+=1,
+            2=>{
+                report.manifold_edge_count+=1;
+                let a=root(&mut parent,incident[0]);let b=root(&mut parent,incident[1]);
+                if a!=b{parent[b]=a;}
+            }
+            n if n>2=>report.non_manifold_edge_count+=1,
+            _=>{}
+        }
+    }
+    let mut components=BTreeSet::new();
+    for face in valid_faces { components.insert(root(&mut parent,face)); }
+    report.connected_component_count=components.len();
+    report.is_watertight=report.invalid_index_face_count==0
+        &&report.degenerate_face_count==0
+        &&report.boundary_edge_count==0
+        &&report.non_manifold_edge_count==0
+        &&report.triangle_count>0;
+    report
+}
 /// Joins clipped triangles and valid caps into one indexed triangle soup.
 /// Cap winding is aligned to the requested outward normal; for a retained
 /// positive half-space this is normally the negated section-plane normal.
