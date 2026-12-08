@@ -2,8 +2,28 @@
 //! This crate operates on MYcad's shared ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
 
+use cadrum::{DVec3, Mesh};
 use mycad_import_types::ImportedModel;
 use std::cmp::Ordering;
+
+/// Borrowed view over a displayed model. It avoids duplicating large mesh buffers
+/// when the desktop application builds analysis indexes.
+#[derive(Clone, Copy)]
+pub struct ModelGeometry<'a> {
+    pub name: &'a str,
+    pub hierarchy_keys: &'a [String],
+    pub bounds: Aabb,
+    pub vertices: &'a [DVec3],
+    pub indices: &'a [usize],
+}
+impl<'a> ModelGeometry<'a> {
+    pub fn from_parts(name:&'a str,hierarchy_keys:&'a [String],bounds:[DVec3;2],mesh:&'a Mesh)->Self{
+        Self{name,hierarchy_keys,bounds:Aabb{min:Vec3::new(bounds[0].x,bounds[0].y,bounds[0].z),max:Vec3::new(bounds[1].x,bounds[1].y,bounds[1].z)},vertices:&mesh.vertices,indices:&mesh.indices}
+    }
+    pub fn from_imported(model:&'a ImportedModel)->Self{
+        Self::from_parts(&model.name,&model.hierarchy_keys,model.bounds,&model.mesh)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vec3 { pub x: f64, pub y: f64, pub z: f64 }
@@ -34,8 +54,8 @@ impl Aabb {
         for p in points { if !p.finite(){return None;} b.min=b.min.min(p); b.max=b.max.max(p); any=true; }
         any.then_some(b)
     }
-    pub fn from_model(m:&ImportedModel)->Option<Self>{
-        let b=Self{min:Vec3::new(m.bounds[0].x,m.bounds[0].y,m.bounds[0].z),max:Vec3::new(m.bounds[1].x,m.bounds[1].y,m.bounds[1].z)};
+    pub fn from_model(m:&ModelGeometry<'_>)->Option<Self>{
+        let b=m.bounds;
         b.valid().then_some(b)
     }
     pub fn valid(self)->bool { self.min.finite()&&self.max.finite()&&self.min.x<=self.max.x&&self.min.y<=self.max.y&&self.min.z<=self.max.z }
@@ -69,9 +89,9 @@ struct BvhNode { bounds:Aabb, left:Option<usize>, right:Option<usize>, start:usi
 impl BvhNode { fn leaf(&self)->bool { self.left.is_none()&&self.right.is_none() } }
 
 /// SAH-inspired median BVH; leaves contain at most four model meshes.
-pub struct SpatialIndex<'a> { models:&'a [ImportedModel], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize> }
+pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize> }
 impl<'a> SpatialIndex<'a> {
-    pub fn build(models:&'a [ImportedModel])->Self {
+    pub fn build(models:&'a [ModelGeometry<'a>])->Self {
         let entries:Vec<Entry>=models.iter().enumerate().filter_map(|(i,m)|{
             let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
             Some(Entry{model_index:i,centroid:bounds.center(),bounds})
@@ -121,7 +141,7 @@ impl<'a> SpatialIndex<'a> {
     }
 }
 
-fn vertex(m:&ImportedModel,i:usize)->Option<Vec3>{let p=*m.mesh.vertices.get(i)?;Some(Vec3::new(p.x,p.y,p.z))}
+fn vertex(m:&ModelGeometry<'_>,i:usize)->Option<Vec3>{let p=*m.vertices.get(i)?;Some(Vec3::new(p.x,p.y,p.z))}
 fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
     let e1=b-a;let e2=c-a;let h=ray.direction.cross(e2);let det=e1.dot(h);
     if det.abs()<1e-12{return None;}let inv=1.0/det;let s=ray.origin-a;let u=inv*s.dot(h);if !(0.0..=1.0).contains(&u){return None;}
@@ -130,12 +150,12 @@ fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
     Some((t,e1.cross(e2).normalized()))
 }
 fn raycast_model(m:&ImportedModel,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
-    let idx=&m.mesh.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
+    let idx=m.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
         if let Some((d,n))=triangle_hit(ray,a,b,c){if d<*best{*best=d;*hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
     }
 }
 fn collect_model_hits(m:&ImportedModel,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
-    for (ti,t) in m.mesh.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
+    for (ti,t) in m.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
         if let Some((d,n))=triangle_hit(ray,a,b,c){if d<=max{out.push(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
     }
 }
@@ -161,7 +181,7 @@ pub fn closest_point_on_triangle(p:Vec3,a:Vec3,b:Vec3,c:Vec3)->Vec3{
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PointMeshMeasurement { pub closest_point:Vec3,pub distance:f64,pub triangle_index:usize,pub normal:Vec3 }
-pub fn measure_point_to_mesh(point:Vec3,model:&ImportedModel)->Option<PointMeshMeasurement>{
+pub fn measure_point_to_mesh(point:Vec3,model:&ModelGeometry<'_>)->Option<PointMeshMeasurement>{
     let mut best=f64::INFINITY;let mut result=None;
     for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
         let q=closest_point_on_triangle(point,a,b,c);let d=(q-point).length();if d<best{best=d;result=Some(PointMeshMeasurement{closest_point:q,distance:d,triangle_index:ti,normal:(b-a).cross(c-a).normalized()});}}
@@ -231,7 +251,7 @@ pub fn triangles_intersect(a:[Vec3;3],b:[Vec3;3],tolerance:f64)->bool{
 }
 /// Broad-phase BVH candidate search followed by triangle-level SAT. Results are
 /// deterministic and contain each unordered model pair only once.
-pub fn detect_hard_clashes(models:&[ImportedModel],tolerance:f64)->Vec<ClashResult>{
+pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<ClashResult>{
     let index=SpatialIndex::build(models);let mut out=Vec::new();let tol=tolerance.max(0.0);
     for (ia,ma) in models.iter().enumerate(){
         let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
@@ -257,16 +277,16 @@ pub fn detect_hard_clashes(models:&[ImportedModel],tolerance:f64)->Vec<ClashResu
 pub enum DiffKind { Added,Removed,Modified,Unchanged }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct ModelDiff { pub kind:DiffKind,pub key:String,pub baseline_index:Option<usize>,pub revision_index:Option<usize> }
-fn stable_model_key(m:&ImportedModel)->String{
-    if !m.hierarchy_keys.is_empty(){m.hierarchy_keys.join("/") }else{m.name.clone()}
+fn stable_model_key(m:&ModelGeometry<'_>)->String{
+    if !m.hierarchy_keys.is_empty(){m.hierarchy_keys.join("/") }else{m.name.to_string()}
 }
-fn geometry_equivalent(a:&ImportedModel,b:&ImportedModel,tol:f64)->bool{
+fn geometry_equivalent(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
     if a.mesh.vertices.len()!=b.mesh.vertices.len()||a.mesh.indices!=b.mesh.indices{return false;}
     a.mesh.vertices.iter().zip(&b.mesh.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
 }
 /// Geometry-only revision diff. Stable hierarchy keys are preferred; property
 /// record comparison can be layered on when importers expose a shared property schema.
-pub fn diff_models(baseline:&[ImportedModel],revision:&[ImportedModel],tolerance:f64)->Vec<ModelDiff>{
+pub fn diff_models(baseline:&[ModelGeometry<'_>],revision:&[ModelGeometry<'_>],tolerance:f64)->Vec<ModelDiff>{
     use std::collections::{HashMap,VecDeque};let mut old:HashMap<String,VecDeque<usize>>=HashMap::new();
     for (i,m) in baseline.iter().enumerate(){old.entry(stable_model_key(m)).or_default().push_back(i);}
     let mut result=Vec::new();let mut matched=vec![false;baseline.len()];
