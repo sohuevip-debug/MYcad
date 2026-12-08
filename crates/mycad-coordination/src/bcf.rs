@@ -11,6 +11,8 @@ pub struct BcfCamera {
     pub up: [f64; 3],
     pub field_of_view: f64,
     pub aspect_ratio: f64,
+    /// Scale from model coordinates to BCF camera metres (MYcad defaults to millimetres).
+    pub metres_per_unit: f64,
 }
 impl Default for BcfCamera {
     fn default() -> Self {
@@ -20,6 +22,7 @@ impl Default for BcfCamera {
             up: [0.0, 0.0, 1.0],
             field_of_view: 60.0,
             aspect_ratio: 1.777_777_8,
+            metres_per_unit: 0.001,
         }
     }
 }
@@ -157,8 +160,8 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     };
     let valid_frame = direction.is_some() && up.is_some();
     if c.viewpoint.iter().any(|v| !v.is_finite()) || !valid_frame
-        || !c.field_of_view.is_finite() || !c.aspect_ratio.is_finite()
-        || c.field_of_view <= 0.0 || c.field_of_view >= 180.0 || c.aspect_ratio <= 0.0
+        || !c.field_of_view.is_finite() || !c.aspect_ratio.is_finite() || !c.metres_per_unit.is_finite()
+        || c.field_of_view <= 0.0 || c.field_of_view >= 180.0 || c.aspect_ratio <= 0.0 || c.metres_per_unit <= 0.0
     {
         return Err(format!("BCF 视点 '{}' 的相机参数无效", topic.title));
     }
@@ -188,7 +191,7 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
   </PerspectiveCamera>
 </VisualizationInfo>
 "#,
-        viewpoint = vector_xml("CameraViewPoint", c.viewpoint),
+        viewpoint = vector_xml("CameraViewPoint", c.viewpoint.map(|v| v * c.metres_per_unit)),
         direction = vector_xml("CameraDirection", direction),
         up = vector_xml("CameraUpVector", up),
         fov = c.field_of_view,
