@@ -13,7 +13,7 @@ use cad_ir::{Document, PropertyValue, UnitSystem};
 use cad_ir_consumer::{
     consume as consume_ir_document, ConsumedExactGeometry, ConsumedModelRef, ConsumedScene,
 };
-use mycad_coordination::{
+use coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
     bcf::{BcfCamera, BcfTopic, export_bcf21},
@@ -23,9 +23,9 @@ use mycad_coordination::{
     timeliner::TimeLinerSchedule,
     timeliner_exchange::{write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
-use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
-use mycad_coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
-use mycad_coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
+use coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
+use coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
+use coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
 
 
 fn startup_log(message: &str) {
@@ -1728,7 +1728,7 @@ impl MyCadApp {
                 ConsumedModelRef::Occurrence { .. } => None,
             }).collect();
             if let Some(node_ids) = node_ids {
-                return mycad_coordination::ir_adapter::clash_metadata_for_nodes(document, &node_ids);
+                return coordination::ir_adapter::clash_metadata_for_nodes(document, &node_ids);
             }
 
             let occurrence_ids: Option<Vec<_>> = self.ir_model_refs.iter().map(|identity| match identity {
@@ -1736,7 +1736,7 @@ impl MyCadApp {
                 ConsumedModelRef::Node { .. } => None,
             }).collect();
             if let Some(occurrence_ids) = occurrence_ids {
-                return mycad_coordination::ir_adapter::clash_metadata_for_occurrences(document, &occurrence_ids);
+                return coordination::ir_adapter::clash_metadata_for_occurrences(document, &occurrence_ids);
             }
         }
 
@@ -1981,8 +1981,8 @@ impl MyCadApp {
         let Some(path) = rfd::FileDialog::new().add_filter("TimeLiner / Project schedule", &["xml", "xer", "csv"]).pick_file() else { return; };
         let result = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|data| {
             match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                "xer" => mycad_coordination::timeliner_exchange::read_primavera_xer(&data),
-                "csv" => mycad_coordination::timeliner_exchange::read_timeliner_csv(&data),
+                "xer" => coordination::timeliner_exchange::read_primavera_xer(&data),
+                "csv" => coordination::timeliner_exchange::read_timeliner_csv(&data),
                 _ => TimeLinerSchedule::read_navisworks_xml(&data),
             }
         });

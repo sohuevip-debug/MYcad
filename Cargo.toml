@@ -17,7 +17,7 @@ members = [
     "crates/mycad-import-rvm",
     "crates/mycad-import-vue",
     "crates/mycad-import-nwd",
-    "crates/mycad-coordination",
+    "coordination",
 ]
 # Inventor is dormant until a dedicated inventor-rs parser/adapter exists.
 exclude = [
@@ -44,7 +44,7 @@ mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
 mycad-import-vue = { path = "crates/mycad-import-vue" }
 mycad-import-nwd = { path = "crates/mycad-import-nwd" }
-mycad-coordination = { path = "crates/mycad-coordination" }
+coordination = { path = "coordination" }
 
 [patch.crates-io]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8" }
