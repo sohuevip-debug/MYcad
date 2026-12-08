@@ -1413,6 +1413,11 @@ impl MyCadApp {
                             .count();
                         let exact_hybrid_count = exact_geometries.len().saturating_sub(exact_brep_count);
                         self.ir_exact_geometries = exact_geometries;
+                        let exact_topology_faces = self.ir_exact_geometries.iter()
+                            .map(|item| item.topology.faces).sum::<usize>();
+                        let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
+                            .filter_map(|item| item.hybrid_mapping)
+                            .map(|mapping| mapping.mapped_triangles).sum::<usize>();
                         self.dirty_models = vec![false; self.meshes.len()];
                         self.gpu_dirty_models = vec![true; self.meshes.len()];
                         self.total_triangles = total_triangles;
@@ -1434,7 +1439,7 @@ impl MyCadApp {
                             self.models.len(), self.total_triangles
                         );
                         self.log(format!(
-                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 精确几何引用，用时 {:.2}s | {}",
+                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个精确面、{} 个 Hybrid 已映射三角形，用时 {:.2}s | {}",
                             source_format,
                             units,
                             viewport_units,
@@ -1442,6 +1447,8 @@ impl MyCadApp {
                             self.total_triangles,
                             exact_brep_count,
                             exact_hybrid_count,
+                            exact_topology_faces,
+                            hybrid_mapped_triangles,
                             elapsed.as_secs_f32(),
                             path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
                         ));
