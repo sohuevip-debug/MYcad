@@ -235,4 +235,17 @@ mod tests {
     fn xml_escape_removes_xml_10_control_characters() {
         assert_eq!(xml_escape(&format!("A{}<&>", '\u{1}')), "A&lt;&amp;&gt;");
     }
+    #[test]
+    fn bcf_viewpoint_exports_selected_components() {
+        let mut topic = BcfTopic::issue("Clash", "Two selected elements");
+        topic.components.push(BcfComponent {
+            ifc_guid: "0123456789ABCDEFGHIJKL".into(),
+            originating_system: Some("MYcad".into()),
+            authoring_tool_id: Some("element-42".into()),
+        });
+        let xml = viewpoint_xml(&topic, "viewpoint-guid").unwrap();
+        assert!(xml.contains("<Selection><Component IfcGuid=\\"0123456789ABCDEFGHIJKL\\""));
+        assert!(xml.contains("originatingSystem=\\"MYcad\\""));
+    }
+
 }
