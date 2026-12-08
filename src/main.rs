@@ -1228,18 +1228,20 @@ impl MyCadApp {
                             .map_err(|error| format!("RVM 导入失败：{error}"))?
                     } else if extension == "rvt" {
                         cad_ir::adapters::rvt::import_file_document(&worker_path)?
-                    } else {
-                        let glb = std::fs::read(&worker_path)
-                            .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
+                    } else if extension == "glb" || extension == "gltf" {
+                        let gltf_bytes = std::fs::read(&worker_path)
+                            .map_err(|error| format!("glTF/GLB 文件读取失败：{error}"))?;
                         let file_name = worker_path.file_name()
                             .and_then(|name| name.to_str())
                             .unwrap_or("未命名模型")
                             .to_string();
                         cad_ir::adapters::gltf::import_gltf_document(
-                            &glb,
+                            &gltf_bytes,
                             file_name,
                             Some(worker_path.display().to_string()),
                         )?
+                    } else {
+                        return Err(format!("暂不支持的交换格式：.{extension}"));
                     };
 
                     let scene = consume_ir_document(&document)
