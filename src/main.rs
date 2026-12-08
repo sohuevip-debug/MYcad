@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::document_from_imported_models;
-use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, GeometryId, NodeId, PropertyValue, SourceDocument, SourceFormat, UnitSystem};
+use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, PropertyValue, SourceDocument, SourceFormat, UnitSystem};
 use mycad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
@@ -2996,11 +2996,12 @@ impl MyCadApp {
             let [min, max] = item.bounds;
             let size = max - min;
             let center = (min + max) * 0.5;
+            let topology_kind = if self.ir_document.is_some() { "Mesh" } else { "Solid" };
             egui::Grid::new("property_grid")
                 .num_columns(2)
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label("拓扑类型"); ui.label("Mesh"); ui.end_row();
+                    ui.label("拓扑类型"); ui.label(topology_kind); ui.end_row();
                     ui.label("体积"); ui.label(format!("{:.3}", item.volume)); ui.end_row();
                     ui.label("表面积"); ui.label(format!("{:.3}", item.area)); ui.end_row();
                     ui.label("尺寸 X"); ui.label(format!("{:.3}", size.x)); ui.end_row();
