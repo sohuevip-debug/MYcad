@@ -411,7 +411,7 @@ mod tests {
     use cadrum::{DVec3, Mesh};
 
     fn sample() -> Mesh {
-        Mesh { vertices: vec![DVec3::new(0.0,0.0,0.0),DVec3::new(1.0,0.0,0.0),DVec3::new(0.0,1.0,0.0)], indices: vec![0,1,2] }
+        Mesh { vertices: vec![DVec3::new(0.0,0.0,0.0),DVec3::new(1.0,0.0,0.0),DVec3::new(0.0,1.0,0.0)], normals: Vec::new(), indices: vec![0,1,2], face_ids: Vec::new(), colormap: std::collections::HashMap::new(), edges: Vec::new() }
     }
     fn model<'a>(mesh:&'a Mesh)->ModelGeometry<'a>{
         let bounds=crate::Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap();
