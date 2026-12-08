@@ -19,7 +19,7 @@ resolver = "3"
 
 [workspace.dependencies]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8", features = ["source"] }
-cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "16a71fa45dc84b3588cc7a8a70a2219af7f9cc9e" } # centralized format adapters + canonical IR; one Navifuse consumer
+cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "c6d124573f3489e4e2413c02eaf43613312faded" } # centralized format adapters + canonical IR; one Navifuse consumer
 
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
