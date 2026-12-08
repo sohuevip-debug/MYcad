@@ -122,4 +122,10 @@ mod tests{
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn duplicate_ignores_vertex_order(){let a=tri(0.);let b=Mesh{vertices:vec![DVec3::new(0.,1.,0.),DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.)],indices:vec![1,2,0]};let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Duplicates,..Default::default()});assert_eq!(r.len(),1);}
+ #[test]fn min_penetration_rule_does_not_drop_hard_contacts_without_depth_data(){
+  let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];
+  let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.0,rules:vec![ClashRule::IgnoreMinPenetration{threshold:0.1}]};
+  assert!(!detect_clashes(&ms,&[],&opts).is_empty());
+ }
+
 }
