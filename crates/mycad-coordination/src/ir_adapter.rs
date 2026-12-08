@@ -174,3 +174,55 @@ mod tests{
         assert_eq!(clash[0].properties.get("Grade").map(String::as_str),Some("S355"));
     }
 }
+
+/// Owned mesh snapshot materialized from cad-IR for compatibility algorithms.
+/// The IR document remains the source of truth; this is a temporary analysis view.
+#[derive(Clone, Debug)]
+pub struct IrMeshModel {
+    pub name: String,
+    pub hierarchy_keys: Vec<String>,
+    pub bounds: crate::Aabb,
+    pub mesh: cadrum::Mesh,
+}
+impl IrMeshModel {
+    pub fn geometry(&self)->crate::ModelGeometry<'_>{
+        crate::ModelGeometry{name:&self.name,hierarchy_keys:&self.hierarchy_keys,bounds:self.bounds,vertices:&self.mesh.vertices,indices:&self.mesh.indices}
+    }
+}
+
+fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&mycad_ir::TriangleMesh>{
+    let geometry=doc.geometries.get(&id)?;
+    match &geometry.data{
+        mycad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        mycad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
+        mycad_ir::GeometryData::BRep(_)=>None,
+    }
+}
+
+/// Materialize a definition-local cad-IR tessellation as an owned MYcad analysis mesh.
+pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+    let geometry=doc.geometries.get(&id)?;
+    let mesh=ir_triangle_mesh(doc,id)?;
+    if mesh.indices.len()%3!=0||mesh.indices.iter().any(|&i|i as usize>=mesh.positions.len()){return None;}
+    let vertices=mesh.positions.iter().map(|p|cadrum::DVec3::new(p[0],p[1],p[2])).collect::<Vec<_>>();
+    let indices=mesh.indices.iter().map(|&i|i as usize).collect::<Vec<_>>();
+    let bounds=crate::Aabb::from_points(vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z)))?;
+    Some(IrMeshModel{name:geometry.name.clone().or_else(||source_key(geometry.source_id.as_ref())).unwrap_or_else(||format!("Geometry {}",id.0)),hierarchy_keys,bounds,mesh:cadrum::Mesh{vertices,indices}})
+}
+
+/// Materialize one placed product occurrence in document-world coordinates.
+/// The occurrence must reference a definition that owns the requested geometry.
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+    let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
+    let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
+    if !definition.geometries.contains(&geometry_id){return None;}
+    let mut model=ir_mesh_model(doc,geometry_id,hierarchy_keys)?;
+    let transform=doc.occurrence_world_transform_in_document_units(occurrence_id)?;
+    for vertex in &mut model.mesh.vertices{
+        let p=transform.transform_point([vertex.x,vertex.y,vertex.z])?;
+        *vertex=cadrum::DVec3::new(p[0],p[1],p[2]);
+    }
+    model.bounds=crate::Aabb::from_points(model.mesh.vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z)))?;
+    if let Some(name)=&occurrence.name{model.name=name.clone();}
+    Some(model)
+}
