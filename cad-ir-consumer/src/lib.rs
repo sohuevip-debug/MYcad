@@ -412,11 +412,16 @@ fn materialize_mesh(
         return None;
     };
     let Some(source_mesh) = geometry.data.mesh() else {
+        if let Some(mesh) = materialize_occt_payload_mesh(
+            document, geometry_id, world_transform, scene, &material_for_triangle,
+        ) {
+            return Some(mesh);
+        }
         scene.diagnostics.push(format!(
             concat!(
-                "Geometry {:?} ('{}') contains B-Rep or parametric geometry without a display tessellation; ",
-                "the exact IR representation is retained, but this viewport consumer cannot ",
-                "tessellate it yet."
+                "Geometry {:?} ('{}') contains B-Rep or parametric geometry without a usable display tessellation; ",
+                "the exact IR representation is retained. A valid occt.brep/brep_bin payload is ",
+                "tessellated here when available."
             ),
             geometry_id,
             geometry.name.as_deref().unwrap_or("unnamed"),
@@ -517,6 +522,151 @@ fn materialize_mesh(
     ))
 }
 
+
+
+/// Tessellate an exact OCCT payload at the single IR-consumer boundary.
+/// The returned mesh is transformed into world coordinates and millimeters,
+/// matching the ordinary IR mesh path. The source B-Rep remains unmodified.
+fn materialize_occt_payload_mesh(
+    document: &Document,
+    geometry_id: GeometryId,
+    world_transform: &Transform,
+    scene: &mut ConsumedScene,
+    material_for_triangle: &impl Fn(usize) -> Option<MaterialId>,
+) -> Option<(Mesh, [DVec3; 2])> {
+    let payload = match occt_brep_payload(document, geometry_id) {
+        Ok(Some(payload)) => payload,
+        Ok(None) => return None,
+        Err(reason) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT display payload rejected: {}.",
+                geometry_id, reason
+            ));
+            return None;
+        }
+    };
+    let solids = match Solid::read_brep(&mut Cursor::new(payload)) {
+        Ok(solids) if !solids.is_empty() && solids.iter().all(Solid::is_valid) => solids,
+        Ok(solids) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT display payload restored {} empty/invalid solid(s).",
+                geometry_id, solids.len()
+            ));
+            return None;
+        }
+        Err(error) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT display payload could not be restored for tessellation: {:?}",
+                geometry_id, error
+            ));
+            return None;
+        }
+    };
+    let source = match Solid::mesh(solids.iter(), cadrum::Tessellation::default()) {
+        Ok(mesh) => mesh,
+        Err(error) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT B-Rep tessellation failed: {:?}",
+                geometry_id, error
+            ));
+            return None;
+        }
+    };
+    if source.indices.is_empty() || source.vertices.is_empty()
+        || source.indices.len() % 3 != 0
+        || source.face_ids.len() != source.indices.len() / 3
+        || source.normals.len() != source.vertices.len()
+    {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} OCCT tessellator returned inconsistent vertex/normal/triangle/face data.",
+            geometry_id
+        ));
+        return None;
+    }
+
+    let matrix = world_transform.matrix;
+    let coordinate_scale = document.units
+        .convert_length(1.0, UnitSystem::Millimeter)
+        .unwrap_or(1.0);
+    let transform_point = |point: DVec3| -> Option<DVec3> {
+        let x = matrix[0] * point.x + matrix[4] * point.y + matrix[8] * point.z + matrix[12];
+        let y = matrix[1] * point.x + matrix[5] * point.y + matrix[9] * point.z + matrix[13];
+        let z = matrix[2] * point.x + matrix[6] * point.y + matrix[10] * point.z + matrix[14];
+        let value = DVec3::new(x * coordinate_scale, y * coordinate_scale, z * coordinate_scale);
+        (value.is_finite()).then_some(value)
+    };
+    // Inverse-transpose of the affine 3x3 linear block, so normals remain
+    // correct under non-uniform scale as well as rigid placement.
+    let a = matrix[0]; let b = matrix[4]; let c = matrix[8];
+    let d = matrix[1]; let e = matrix[5]; let f = matrix[9];
+    let g = matrix[2]; let h = matrix[6]; let i = matrix[10];
+    let c00 = e * i - f * h; let c01 = f * g - d * i; let c02 = d * h - e * g;
+    let c10 = c * h - b * i; let c11 = a * i - c * g; let c12 = b * g - a * h;
+    let c20 = b * f - c * e; let c21 = c * d - a * f; let c22 = a * e - b * d;
+    let determinant = a * c00 + b * c01 + c * c02;
+    if !determinant.is_finite() || determinant.abs() <= f64::EPSILON {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} OCCT B-Rep has a singular world transform; exact mesh display was skipped.",
+            geometry_id
+        ));
+        return None;
+    }
+    let transform_normal = |normal: DVec3| -> Option<DVec3> {
+        let value = DVec3::new(
+            (c00 * normal.x + c10 * normal.y + c20 * normal.z) / determinant,
+            (c01 * normal.x + c11 * normal.y + c21 * normal.z) / determinant,
+            (c02 * normal.x + c12 * normal.y + c22 * normal.z) / determinant,
+        ).normalize_or_zero();
+        (value.is_finite() && value.length_squared() > 0.0).then_some(value)
+    };
+
+    let vertices: Vec<DVec3> = source.vertices.iter().filter_map(|point| transform_point(*point)).collect();
+    if vertices.len() != source.vertices.len() {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} OCCT B-Rep produced non-finite transformed vertices.",
+            geometry_id
+        ));
+        return None;
+    }
+    let normals: Vec<DVec3> = source.normals.iter().filter_map(|normal| transform_normal(*normal)).collect();
+    if normals.len() != source.normals.len() {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} OCCT B-Rep produced invalid transformed normals.",
+            geometry_id
+        ));
+        return None;
+    }
+    let (min, max) = vertices.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(min, max), point| (min.min(*point), max.max(*point)),
+    );
+    let mut colormap = source.colormap.clone();
+    for (triangle_index, face_id) in source.face_ids.iter().enumerate() {
+        if let Some(material) = material_for_triangle(triangle_index)
+            .and_then(|id| document.materials.get(&id))
+        {
+            colormap.insert(*face_id, Color {
+                r: material.base_color[0],
+                g: material.base_color[1],
+                b: material.base_color[2],
+            });
+        }
+    }
+    let edges = source.edges.iter().map(|point| {
+        if point.is_finite() { transform_point(*point).unwrap_or(DVec3::NAN) } else { DVec3::NAN }
+    }).collect();
+    Some((
+        Mesh {
+            vertices,
+            normals,
+            indices: source.indices,
+            face_ids: source.face_ids,
+            colormap,
+            edges,
+        },
+        [min, max],
+    ))
+}
 
 
 /// Compose occurrence transforms even when every participating unit is Unknown.
