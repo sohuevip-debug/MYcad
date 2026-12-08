@@ -4,6 +4,38 @@
 
 use crate::{ModelGeometry, Vec3};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// Per-element export data supplied by the importer or the cad-IR adapter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshExportMetadata {
+    pub name: Option<String>,
+    pub stable_id: Option<String>,
+    pub material_name: Option<String>,
+    /// Linear RGBA base colour in the 0..=1 range.
+    pub base_color: [f32; 4],
+    pub visible: bool,
+}
+impl Default for MeshExportMetadata {
+    fn default() -> Self { Self { name: None, stable_id: None, material_name: None, base_color: [0.8,0.8,0.8,1.0], visible: true } }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjExportBundle { pub obj: String, pub mtl: String }
+
+fn export_name(model:&ModelGeometry<'_>,meta:Option<&MeshExportMetadata>)->String {
+    meta.and_then(|m|m.name.as_ref()).filter(|s|!s.trim().is_empty()).cloned().unwrap_or_else(||model_name(model))
+}
+fn material_key(model:&ModelGeometry<'_>,meta:Option<&MeshExportMetadata>)->String {
+    meta.and_then(|m|m.material_name.as_ref()).filter(|s|!s.trim().is_empty()).cloned().unwrap_or_else(||format!("{}_material",export_name(model,meta)))
+}
+fn safe_material_name(value:&str)->String {
+    let cleaned:String=value.chars().map(|c|if c.is_ascii_alphanumeric()||matches!(c,'_'|'-'|'.'){c}else{'_'}).collect();
+    if cleaned.is_empty(){"mycad_material".into()}else{cleaned}
+}
+fn export_color(meta:Option<&MeshExportMetadata>)->[f32;4] {
+    meta.map(|m|m.base_color).unwrap_or([0.8,0.8,0.8,1.0]).map(|v|if v.is_finite(){v.clamp(0.0,1.0)}else{0.8})
+}
 
 fn validate_model(model: &ModelGeometry<'_>) -> Result<(), String> {
     if model.indices.len() % 3 != 0 {
@@ -41,45 +73,49 @@ fn align4(bytes: &mut Vec<u8>) {
     }
 }
 
-/// Export all model meshes as Wavefront OBJ. Faces retain model grouping.
-pub fn export_obj(models: &[ModelGeometry<'_>]) -> Result<String, String> {
-    let mut out = String::from("# MYcad coordination OBJ export\n");
-    let mut vertex_base = 1usize;
-    for model in models {
-        validate_model(model)?;
-        if model.indices.is_empty() {
-            continue;
-        }
-        out.push_str("\no ");
-        out.push_str(&model_name(model).replace(['\n', '\r'], " "));
-        out.push('\n');
-        for p in model.vertices {
-            out.push_str(&format!("v {:.9} {:.9} {:.9}\n", p.x, p.y, p.z));
-        }
-        for tri in model.indices.chunks_exact(3) {
-            out.push_str(&format!(
-                "f {} {} {}\n",
-                tri[0] + vertex_base,
-                tri[1] + vertex_base,
-                tri[2] + vertex_base
-            ));
-        }
-        vertex_base = vertex_base.saturating_add(model.vertices.len());
+/// Export OBJ and companion MTL, preserving per-element colour and material names.
+pub fn export_obj_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExportMetadata])->Result<ObjExportBundle,String>{
+    let mut obj=String::from("# MYcad coordination OBJ export\nmtllib model.mtl\n");
+    let mut materials:BTreeMap<String,[f32;4]>=BTreeMap::new();
+    let mut vertex_base=1usize;
+    for(i,model)in models.iter().enumerate(){
+        validate_model(model)?;let meta=metadata.get(i);
+        if meta.is_some_and(|m|!m.visible)||model.indices.is_empty(){continue;}
+        let name=export_name(model,meta).replace(['\n','\r']," ");
+        let mat=safe_material_name(&material_key(model,meta));materials.insert(mat.clone(),export_color(meta));
+        obj.push_str(&format!("\no {name}\nusemtl {mat}\n"));
+        for p in model.vertices{obj.push_str(&format!("v {:.9} {:.9} {:.9}\n",p.x,p.y,p.z));}
+        for tri in model.indices.chunks_exact(3){obj.push_str(&format!("f {} {} {}\n",tri[0]+vertex_base,tri[1]+vertex_base,tri[2]+vertex_base));}
+        vertex_base=vertex_base.saturating_add(model.vertices.len());
     }
-    Ok(out)
+    let mut mtl=String::from("# MYcad coordination materials\n");
+    for(name,color)in materials{mtl.push_str(&format!("newmtl {name}\nKa 0 0 0\nKd {:.6} {:.6} {:.6}\nKs 0.1 0.1 0.1\nNs 32.0\nd {:.6}\nillum 2\n\n",color[0],color[1],color[2],color[3]));}
+    Ok(ObjExportBundle{obj,mtl})
+}
+
+/// Export all model meshes as Wavefront OBJ. Use export_obj_with_metadata to also receive MTL.
+pub fn export_obj(models:&[ModelGeometry<'_>])->Result<String,String>{
+    Ok(export_obj_with_metadata(models,&[])?.obj)
 }
 
 /// Export a collection of triangle meshes to a glTF 2.0 GLB binary document.
 pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
+    export_glb_with_metadata(models,&[])
+}
+
+/// Export GLB with per-mesh materials, visibility, stable IDs and display names.
+pub fn export_glb_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExportMetadata])->Result<Vec<u8>,String>{
     let mut binary = Vec::<u8>::new();
     let mut buffer_views = Vec::<Value>::new();
     let mut accessors = Vec::<Value>::new();
     let mut meshes = Vec::<Value>::new();
     let mut nodes = Vec::<Value>::new();
+    let mut materials = Vec::<Value>::new();
 
-    for model in models {
+    for (model_index,model) in models.iter().enumerate() {
         validate_model(model)?;
-        if model.indices.is_empty() || model.vertices.is_empty() {
+        let meta=metadata.get(model_index);
+        if meta.is_some_and(|m|!m.visible)||model.indices.is_empty() || model.vertices.is_empty() {
             continue;
         }
 
@@ -176,15 +212,34 @@ pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
         }));
 
         let mesh_index = meshes.len();
+        let color=export_color(meta);
+        let material_index=materials.len();
+        materials.push(json!({
+            "name": material_key(model,meta),
+            "pbrMetallicRoughness": {
+                "baseColorFactor": color,
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.8
+            },
+            "alphaMode": if color[3] < 1.0 {"BLEND"} else {"OPAQUE"}
+        }));
+        let name=export_name(model,meta);
         meshes.push(json!({
-            "name": model_name(model),
+            "name": name,
             "primitives": [{
                 "attributes": { "POSITION": position_accessor, "NORMAL": normal_accessor },
                 "indices": index_accessor,
+                "material": material_index,
                 "mode": 4
             }]
         }));
-        nodes.push(json!({ "name": model_name(model), "mesh": mesh_index }));
+        let mut node=json!({ "name": name, "mesh": mesh_index });
+        if let Some(id)=meta.and_then(|m|m.stable_id.as_ref()).filter(|s|!s.is_empty()) {
+            node["extras"]=json!({"stableId":id,"hierarchy":model.hierarchy_keys});
+        } else if !model.hierarchy_keys.is_empty() {
+            node["extras"]=json!({"hierarchy":model.hierarchy_keys});
+        }
+        nodes.push(node);
     }
 
     if meshes.is_empty() {
@@ -197,6 +252,7 @@ pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
         "scenes": [{ "nodes": (0..nodes.len()).collect::<Vec<_>>() }],
         "nodes": nodes,
         "meshes": meshes,
+        "materials": materials,
         "buffers": [{ "byteLength": binary.len() }],
         "bufferViews": buffer_views,
         "accessors": accessors
@@ -251,7 +307,12 @@ fn html_escape(value: &str) -> String {
 /// Export a browser-viewable HTML report with an embedded GLB payload.
 /// Rendering uses Three.js from jsDelivr; the geometry itself is embedded.
 pub fn export_html(models: &[ModelGeometry<'_>]) -> Result<String, String> {
-    let glb = export_glb(models)?;
+    export_html_with_metadata(models,&[])
+}
+
+/// Export a browser-viewable report with embedded geometry and per-element metadata.
+pub fn export_html_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExportMetadata])->Result<String,String>{
+    let glb = export_glb_with_metadata(models,metadata)?;
     let payload = base64(&glb);
     let model_count = models.iter().filter(|m| !m.indices.is_empty()).count();
     let triangle_count: usize = models.iter().map(|m| m.indices.len() / 3).sum();
