@@ -1178,6 +1178,28 @@ mod section_and_overlay_tests {
     }
 
     #[test]
+    fn detailed_cap_attempts_report_open_chains_with_source_indices() {
+        let contours=SectionContours{
+            polylines:vec![
+                vec![Vec3::ZERO,Vec3::new(1.0,0.0,0.0)],
+                vec![
+                    Vec3::new(0.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),
+                    Vec3::new(1.0,1.0,0.0),Vec3::new(0.0,1.0,0.0),
+                    Vec3::new(0.0,0.0,0.0),
+                ],
+            ],
+            segment_count:5,
+            diagnostics:SectionContourDiagnostics::default(),
+        };
+        let attempts=triangulate_section_caps_detailed(&contours,Vec3::new(0.0,0.0,1.0),1e-7);
+        assert_eq!(attempts.len(),2);
+        assert_eq!(attempts[0].source_loop_index,0);
+        assert_eq!(attempts[0].result,Err(SectionCapError::OpenContour));
+        assert_eq!(attempts[1].source_loop_index,1);
+        assert!(attempts[1].result.is_ok());
+    }
+
+    #[test]
     fn clash_marker_keeps_face_ids() {
         let detail=ClashContactDetail{
             model_a:2,model_b:5,triangle_a:11,triangle_b:19,
