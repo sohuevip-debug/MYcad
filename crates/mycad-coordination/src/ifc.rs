@@ -150,7 +150,7 @@ pub fn export_ifc4_with_unit(
             faces.push_str(&format!("({},{},{})", tri[0] + 1, tri[1] + 1, tri[2] + 1));
         }
         let face_set = emit(&mut out, &mut id, &format!(
-            "IFCTRIANGULATEDFACESET(#{coordinates},$,.T.,({faces}),$)"
+            "IFCTRIANGULATEDFACESET(#{coordinates},$,.F.,({faces}),$)"
         ));
         let shape = emit(&mut out, &mut id, &format!(
             "IFCSHAPEREPRESENTATION(#{context},'Body','Tessellation',(#{face_set}))"
