@@ -138,6 +138,9 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
         }).collect(),
     };
 
+    let mut occt_solids_cache: HashMap<GeometryId, Vec<Solid>> = HashMap::new();
+    let mut occt_restore_attempted: HashSet<GeometryId> = HashSet::new();
+
     if !document.occurrences.is_empty() {
         if document.nodes.values().any(|node| !node.geometries.is_empty()) {
             scene.diagnostics.push(
@@ -164,6 +167,8 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
                 root,
                 &mut hierarchy,
                 &mut hierarchy_keys,
+                &mut occt_solids_cache,
+                &mut occt_restore_attempted,
                 &mut scene,
             );
         }
@@ -181,8 +186,19 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
                 &mut Vec::new(),
                 &mut HashSet::new(),
                 None,
+                &mut occt_solids_cache,
+                &mut occt_restore_attempted,
                 &mut scene,
             );
+        }
+    }
+
+    // Retain one canonical local-space Solid set per GeometryId. Every placed
+    // exact reference remains distinct, while large shared B-Reps are stored once.
+    let mut assigned_exact_payloads = HashSet::new();
+    for exact in &mut scene.exact_geometries {
+        if assigned_exact_payloads.insert(exact.geometry_id) {
+            exact.occt_solids = occt_solids_cache.remove(&exact.geometry_id).unwrap_or_default();
         }
     }
 
@@ -201,6 +217,8 @@ fn record_exact_geometry(
     geometry_id: GeometryId,
     identity: ConsumedModelRef,
     world_transform: &Transform,
+    occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
 ) {
     let Some(geometry) = document.geometries.get(&geometry_id) else { return; };
@@ -296,7 +314,9 @@ fn record_exact_geometry(
     };
 
     let payload_state = occt_brep_payload(document, geometry_id);
-    let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
+    ensure_occt_brep_restored(
+        document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
+    );
     if matches!(&payload_state, Ok(None)) {
         match kind {
             ExactGeometryKind::BRep | ExactGeometryKind::Hybrid => {
@@ -325,7 +345,8 @@ fn record_exact_geometry(
         unit_scale_to_mm: document.units.convert_length(1.0, UnitSystem::Millimeter),
         topology,
         hybrid_mapping,
-        occt_solids,
+        // Shared local-space solids are attached once after traversal.
+        occt_solids: Vec::new(),
     });
 }
 
@@ -401,10 +422,32 @@ fn restore_occt_brep_payload(
     }
 }
 
+
+/// Restore each retained OCCT B-Rep at most once per GeometryId during a
+/// document-consumption pass. Instances share this local-space definition;
+/// their placement transforms remain separate on ConsumedExactGeometry.
+fn ensure_occt_brep_restored(
+    document: &Document,
+    geometry_id: GeometryId,
+    cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    attempted: &mut HashSet<GeometryId>,
+    scene: &mut ConsumedScene,
+) {
+    if !attempted.insert(geometry_id) {
+        return;
+    }
+    let solids = restore_occt_brep_payload(document, geometry_id, scene);
+    if !solids.is_empty() {
+        cache.insert(geometry_id, solids);
+    }
+}
+
 fn materialize_mesh(
     document: &Document,
     geometry_id: GeometryId,
     world_transform: &Transform,
+    occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
     material_for_triangle: impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
@@ -413,7 +456,8 @@ fn materialize_mesh(
     };
     let Some(source_mesh) = geometry.data.mesh() else {
         if let Some(mesh) = materialize_occt_payload_mesh(
-            document, geometry_id, world_transform, scene, &material_for_triangle,
+            document, geometry_id, world_transform, occt_solids_cache,
+            occt_restore_attempted, scene, &material_for_triangle,
         ) {
             return Some(mesh);
         }
@@ -531,6 +575,8 @@ fn materialize_occt_payload_mesh(
     document: &Document,
     geometry_id: GeometryId,
     world_transform: &Transform,
+    occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
     material_for_triangle: &impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
@@ -545,22 +591,11 @@ fn materialize_occt_payload_mesh(
             return None;
         }
     };
-    let solids = match Solid::read_brep(&mut Cursor::new(payload)) {
-        Ok(solids) if !solids.is_empty() && solids.iter().all(Solid::is_valid) => solids,
-        Ok(solids) => {
-            scene.diagnostics.push(format!(
-                "Geometry {:?} OCCT display payload restored {} empty/invalid solid(s).",
-                geometry_id, solids.len()
-            ));
-            return None;
-        }
-        Err(error) => {
-            scene.diagnostics.push(format!(
-                "Geometry {:?} OCCT display payload could not be restored for tessellation: {:?}",
-                geometry_id, error
-            ));
-            return None;
-        }
+    ensure_occt_brep_restored(
+        document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
+    );
+    let Some(solids) = occt_solids_cache.get(&geometry_id) else {
+        return None;
     };
     let source = match Solid::mesh(solids.iter(), cadrum::Tessellation::default()) {
         Ok(mesh) => mesh,
@@ -768,6 +803,8 @@ fn visit_node(
     hierarchy_keys: &mut Vec<String>,
     active_definitions: &mut HashSet<NodeId>,
     instance_owner: Option<NodeId>,
+    occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
 ) {
     if instance_owner.is_none() && definition_nodes.contains(&node_id) {
@@ -800,12 +837,16 @@ fn visit_node(
                 geometry_id: *geometry_id,
             },
             &world_transform,
+            occt_solids_cache,
+            occt_restore_attempted,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
             *geometry_id,
             &world_transform,
+            occt_solids_cache,
+            occt_restore_attempted,
             scene,
             |triangle| {
                 geometry.data.mesh()
@@ -856,6 +897,8 @@ fn visit_node(
                 hierarchy_keys,
                 active_definitions,
                 Some(display_node_id),
+                occt_solids_cache,
+                occt_restore_attempted,
                 scene,
             );
             active_definitions.remove(&definition_id);
@@ -877,6 +920,8 @@ fn visit_node(
             hierarchy_keys,
             active_definitions,
             instance_owner,
+            occt_solids_cache,
+            occt_restore_attempted,
             scene,
         );
     }
@@ -889,6 +934,8 @@ fn visit_occurrence(
     occurrence_id: OccurrenceId,
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
+    occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    occt_restore_attempted: &mut HashSet<GeometryId>,
     scene: &mut ConsumedScene,
 ) {
     let Some(occurrence) = document.occurrences.iter().find(|item| item.id == occurrence_id) else {
@@ -941,12 +988,16 @@ fn visit_occurrence(
                 geometry_id: *geometry_id,
             },
             &world_transform,
+            occt_solids_cache,
+            occt_restore_attempted,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
             *geometry_id,
             &world_transform,
+            occt_solids_cache,
+            occt_restore_attempted,
             scene,
             |triangle| document.resolve_occurrence_triangle_material(
                 occurrence_id, *geometry_id, triangle
@@ -989,7 +1040,10 @@ fn visit_occurrence(
         .map(|item| item.id)
         .collect();
     for child in children {
-        visit_occurrence(document, child, hierarchy, hierarchy_keys, scene);
+        visit_occurrence(
+            document, child, hierarchy, hierarchy_keys,
+            occt_solids_cache, occt_restore_attempted, scene,
+        );
     }
 
     hierarchy.pop();
