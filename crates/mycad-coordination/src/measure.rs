@@ -29,7 +29,7 @@ pub fn measure_mesh(m:&ModelGeometry<'_>)->MeshMeasurements{
 mod tests{
  use super::*;use cadrum::{DVec3,Mesh};
  #[test]fn tetrahedron_area_volume_and_centroid(){
-  let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.),DVec3::new(0.,0.,1.)],indices:vec![0,2,1,0,1,3,0,3,2,1,2,3]};
+  let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.),DVec3::new(0.,0.,1.)],normals:Vec::new(),indices:vec![0,2,1,0,1,3,0,3,2,1,2,3],face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()};
   let bounds=crate::Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap();
   let m=ModelGeometry{name:"tetra",hierarchy_keys:&[],bounds,vertices:&mesh.vertices,indices:&mesh.indices};
   let result=measure_mesh(&m);assert!((result.volume-1./6.).abs()<1e-10);assert!(result.surface_area>2.3&&result.surface_area<2.5);assert_eq!(result.centroid,Vec3::new(0.25,0.25,0.25));assert_eq!(result.valid_triangle_count,4);
