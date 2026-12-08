@@ -207,9 +207,15 @@ fn record_exact_geometry(
             edge_topology_map,
             mesh,
         } => {
-            let mapped_triangles = triangle_face_map.iter().filter(|value| value.is_some()).count();
-            let mapped_vertices = vertex_topology_map.iter().filter(|value| value.is_some()).count();
-            let mapped_edges = edge_topology_map.iter().filter(|value| value.is_some()).count();
+            let mapped_triangles = (0..mesh.indices.len() / 3)
+                .filter(|index| triangle_face_map.get(*index).copied().flatten().is_some())
+                .count();
+            let mapped_vertices = (0..mesh.positions.len())
+                .filter(|index| vertex_topology_map.get(*index).copied().flatten().is_some())
+                .count();
+            let mapped_edges = (0..mesh.edges.len())
+                .filter(|index| edge_topology_map.get(*index).copied().flatten().is_some())
+                .count();
             let stats = HybridMappingStats {
                 mapped_triangles,
                 unmapped_triangles: (0..mesh.indices.len() / 3)
