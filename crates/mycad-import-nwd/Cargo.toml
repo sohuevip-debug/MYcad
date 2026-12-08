@@ -6,5 +6,5 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 cadrum = { workspace = true }
-nwdc-rs = { git = "https://github.com/sohuevip-debug/nwdc-rs", rev = "bbd950e835e2d57a3879c6a88859ddc6cf7ca1ff" }
+nwdc-rs = { git = "https://github.com/sohuevip-debug/nwdc-rs", rev = "5560acb4d20657c5ee363f36958aec19e0179c67", features = ["mycad-ir-bridge"] }
 mycad-import-types = { path = "../mycad-import-types" }
