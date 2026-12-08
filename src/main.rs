@@ -1554,6 +1554,24 @@ impl MyCadApp {
         self.render_dirty = true;
     }
 
+    /// Center the camera on a reported clash cluster without implying that its
+    /// contact-point bounds are a physical penetration volume.
+    fn fit_clash_pair(&mut self, index: usize) {
+        let Some(pair) = self.clash_pairs.get(index) else { return; };
+        let center = DVec3::new(pair.centroid.x, pair.centroid.y, pair.centroid.z);
+        let cluster_size = pair.bounds.map_or(0.0, |bounds| {
+            DVec3::new(bounds.max.x - bounds.min.x,
+                bounds.max.y - bounds.min.y,
+                bounds.max.z - bounds.min.z).length()
+        });
+        let model_scale = self.model_bounds().map_or(1.0, |(min, max)| (max - min).length());
+        self.camera.target = center;
+        self.camera.distance = (cluster_size * 4.0).max(model_scale * 0.04).max(1.0);
+        self.grid_dirty = true;
+        self.geometry_dirty = true;
+        self.render_dirty = true;
+    }
+
     fn set_standard_view(&mut self, view: &str) {
         match view {
             "Top" => {
@@ -2103,8 +2121,8 @@ impl MyCadApp {
                             self.selected_model = Some(model_index);
                             self.selected_face = None;
                             self.selected_edge = None;
-                            self.fit_selected();
-                            self.status = "已选择碰撞标记并定位到构件 A".into();
+                            self.fit_clash_pair(index);
+                            self.status = "已选择碰撞标记并定位到碰撞区域".into();
                         } else {
                             self.status = "碰撞标记已选择，但构件 A 当前已隐藏".into();
                         }
