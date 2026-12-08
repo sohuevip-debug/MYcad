@@ -84,7 +84,10 @@ fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,meta:&[ClashElementMetadata])->
 pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadata],options:&ClashOptions)->Vec<ClashPairResult>{
     let tol=options.tolerance.max(0.0);let mut out=Vec::new();
     if options.test_type==ClashTestType::Hard{
-        out.extend(detect_hard_clashes(models,tol).into_iter().map(|c:ClashResult|{
+        // Navisworks Hard semantics: detect actual triangle intersections first;
+        // tolerance is a minimum penetration threshold, not a geometric gap allowance.
+        // Zero-depth/touching contacts are retained even when tolerance is positive.
+        out.extend(detect_hard_clashes(models,0.0).into_iter().filter_map(|c:ClashResult|{
             let penetration=match (model_bounds(&models[c.model_a]),model_bounds(&models[c.model_b])) {
                 (Some(a),Some(b)) if a.intersects(b) => {
                     let x=(a.max.x.min(b.max.x)-a.min.x.max(b.min.x)).max(0.0);
@@ -93,7 +96,8 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
                     x.min(y).min(z)
                 }, _=>0.0
             };
-            ClashPairResult{model_a:c.model_a,model_b:c.model_b,triangle_a:Some(c.triangle_a),triangle_b:Some(c.triangle_b),point:c.point,distance:-penetration,test_type:ClashTestType::Hard}
+            if penetration > 0.0 && penetration < tol { return None; }
+            Some(ClashPairResult{model_a:c.model_a,model_b:c.model_b,triangle_a:Some(c.triangle_a),triangle_b:Some(c.triangle_b),point:c.point,distance:-penetration,test_type:ClashTestType::Hard})
         }));
     }else{
         let bounds:Vec<_>=models.iter().map(model_bounds).collect();
@@ -147,6 +151,17 @@ mod tests{
   let mut side_b=BTreeSet::new();side_b.insert(0);
   let opts=ClashOptions{test_type:ClashTestType.Conservative,selection_a:Some(side_a),selection_b:Some(side_b),..Default::default()};
   assert_eq!(detect_clashes(&ms,&[],&opts).len(),1);
+ }
+ #[test]fn hard_tolerance_is_minimum_penetration_not_gap_allowance(){
+  let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];
+  // Coplanar contact is zero-depth and remains reportable.
+  let touching=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.5,..Default::default()};
+  assert!(!detect_clashes(&ms,&[],&touching).is_empty());
+ }
+ #[test]fn hard_tolerance_does_not_report_nearby_separated_meshes(){
+  let a=tri(0.);let b=tri(1.0001);let ms=[make("a",&a),make("b",&b)];
+  let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:1.0,..Default::default()};
+  assert!(detect_clashes(&ms,&[],&opts).is_empty());
  }
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
