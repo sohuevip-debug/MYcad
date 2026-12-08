@@ -1,5 +1,6 @@
 //! Geometry analysis primitives ported from the NwcIO Compatibility design.
 pub mod timeliner;
+pub mod timeliner_exchange;
 pub mod export;
 pub mod ifc;
 pub mod bcf;
