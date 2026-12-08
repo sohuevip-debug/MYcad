@@ -30,7 +30,7 @@ resolver = "3"
 
 [workspace.dependencies]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8", features = ["source"] }
-mycad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "bda417862c3209a4d26e8f4fc752db75585f4beb" }
+cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "53107a79e71dc2df6b15b83b9e2046317c9d69ae" }
 
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
@@ -41,8 +41,8 @@ wgpu = "30"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 rfd = "0.18.0"
 cadrum = { workspace = true }
-mycad-ir = { workspace = true }
-mycad-ir-consumer = { path = "crates/mycad-ir-consumer" }
+cad-ir = { workspace = true }
+cad-ir-consumer = { path = "crates/mycad-ir-consumer" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
 mycad-import-vue = { path = "crates/mycad-import-vue" }
