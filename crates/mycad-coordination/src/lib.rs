@@ -10,8 +10,9 @@ pub mod clash_xml;
 pub mod revision_diff;
 pub mod measure;
 pub mod ir_adapter;
-//! This crate currently operates on Navifuse's transitional ImportedModel mesh representation,
-//! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
+//! Analysis operates on borrowed mesh views; cad-IR metadata projections preserve
+//! source identity, occurrence properties and placement for compatibility workflows.
+//! ImportedModel constructors remain only as migration compatibility helpers.
 
 pub use mycad_ir;
 
