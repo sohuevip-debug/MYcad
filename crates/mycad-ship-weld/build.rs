@@ -1,8 +1,9 @@
 fn main() {
-    // cadrum's Windows OCCT build uses Font_FontMgr, which calls the
-    // Windows registry API. Keep this system dependency explicit for
-    // downstream test binaries as well as the application.
+    // cadrum's static OCCT build references HLR symbols from visualization
+    // objects. Keep the toolkit explicit for downstream test binaries.
+    // Font_FontMgr also calls the Windows registry API.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-lib=static=TKHLR");
         println!("cargo:rustc-link-lib=dylib=Advapi32");
     }
 }
