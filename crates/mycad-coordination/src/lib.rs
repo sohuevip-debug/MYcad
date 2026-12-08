@@ -463,6 +463,68 @@ pub fn clip_model(model:&ModelGeometry<'_>,planes:&[SectionPlane])->ClippedGeome
     }out
 }
 
+/// Polylines formed by intersecting a triangle mesh with a section plane.
+/// Open chains are retained at mesh boundaries; closed loops repeat their first point.
+#[derive(Clone,Debug,PartialEq)]
+pub struct SectionContours { pub polylines:Vec<Vec<Vec3>>, pub segment_count:usize }
+fn section_point_key(p:Vec3,tol:f64)->(i64,i64,i64){
+    ((p.x/tol).round() as i64,(p.y/tol).round() as i64,(p.z/tol).round() as i64)
+}
+/// Extracts section intersection curves from the original mesh. This is a
+/// surface contour operation; it does not generate solid caps or infer watertightness.
+pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tolerance:f64)->SectionContours{
+    use std::collections::BTreeMap;
+    let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-6};
+    let mut segments:Vec<(Vec3,Vec3)>=Vec::new();
+    for tri in model.indices.chunks_exact(3){
+        let (Some(a),Some(b),Some(c))=(vertex(model,tri[0]),vertex(model,tri[1]),vertex(model,tri[2]))else{continue;};
+        let points=[a,b,c];let mut hits:Vec<Vec3>=Vec::new();
+        for i in 0..3 {
+            let p=points[i];let q=points[(i+1)%3];
+            let dp=plane.signed_distance(p);let dq=plane.signed_distance(q);
+            if dp.abs()<=tol {hits.push(p);}
+            if (dp < -tol&&dq > tol)||(dp > tol&&dq < -tol) {
+                let t=dp/(dp-dq);hits.push(p+(q-p)*t);
+            }
+        }
+        let mut unique:Vec<Vec3>=Vec::new();
+        for p in hits {if !unique.iter().any(|q|(p-*q).length_squared()<=tol*tol){unique.push(p);}}
+        if unique.len()>=2 {
+            let mut pair=(0usize,1usize);let mut far=0.0;
+            for i in 0..unique.len(){for j in i+1..unique.len(){let d=(unique[i]-unique[j]).length_squared();if d>far{far=d;pair=(i,j);}}}
+            if far>tol*tol {segments.push((unique[pair.0],unique[pair.1]));}
+        }
+    }
+    let mut nodes:BTreeMap<(i64,i64,i64),Vec3>=BTreeMap::new();
+    let mut adjacency:BTreeMap<(i64,i64,i64),Vec<usize>>=BTreeMap::new();
+    let mut edges=Vec::with_capacity(segments.len());
+    for (a,b) in &segments {
+        let ka=section_point_key(*a,tol);let kb=section_point_key(*b,tol);
+        if ka==kb {continue;}
+        nodes.entry(ka).or_insert(*a);nodes.entry(kb).or_insert(*b);
+        let ei=edges.len();edges.push((ka,kb,false));
+        adjacency.entry(ka).or_default().push(ei);adjacency.entry(kb).or_default().push(ei);
+    }
+    let mut polylines=Vec::new();
+    let starts:Vec<_>=adjacency.iter().filter(|(_,e)|e.len()!=2).map(|(k,_)|*k).collect();
+    for start in starts.into_iter().chain(adjacency.keys().copied()) {
+        loop {
+            let next=adjacency.get(&start).and_then(|list|list.iter().copied().find(|ei|!edges[*ei].2));
+            let Some(mut edge)=next else{break;};
+            let mut line=vec![nodes[&start]];let mut current=start;
+            loop {
+                let (a,b,_)=edges[edge];edges[edge].2=true;
+                let other=if current==a{b}else{a};line.push(nodes[&other]);current=other;
+                if current==start {break;}
+                let candidate=adjacency.get(&current).and_then(|list|list.iter().copied().find(|ei|!edges[*ei].2));
+                let Some(ei)=candidate else{break;};edge=ei;
+            }
+            if line.len()>=2 {polylines.push(line);}
+        }
+    }
+    SectionContours{segment_count:edges.len(),polylines}
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum ClashKind { Hard }
 #[derive(Clone,Debug,PartialEq)]
