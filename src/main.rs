@@ -2952,16 +2952,30 @@ impl MyCadApp {
 
                 if let Some(identity) = self.ir_model_refs.get(index) {
                     match identity {
-                        ConsumedModelRef::Node { node_id, .. } => {
+                        ConsumedModelRef::Node { node_id, definition_node_id, .. } => {
                             if let Some(node) = document.nodes.get(node_id) {
                                 if !node.properties.is_empty() {
                                     ui.separator();
-                                    ui.strong("IR 节点属性");
+                                    ui.strong("IR 实例节点属性");
                                     for property in &node.properties {
                                         ui.horizontal_wrapped(|ui| {
                                             ui.label(egui::RichText::new(&property.name).weak());
                                             ui.label(format_ir_property_value(&property.value));
                                         });
+                                    }
+                                }
+                            }
+                            if let Some(definition_id) = definition_node_id {
+                                if let Some(definition) = document.nodes.get(definition_id) {
+                                    if !definition.properties.is_empty() {
+                                        ui.separator();
+                                        ui.strong("IR 共享定义属性");
+                                        for property in &definition.properties {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(egui::RichText::new(&property.name).weak());
+                                                ui.label(format_ir_property_value(&property.value));
+                                            });
+                                        }
                                     }
                                 }
                             }
