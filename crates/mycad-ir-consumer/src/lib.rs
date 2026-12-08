@@ -63,7 +63,10 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
 
     if document.units == UnitSystem::Unknown {
         scene.diagnostics.push(
-            "Document length units are unknown; coordinates were passed through unchanged.              Unit-calibrated measurement and clash tolerances must not assume millimeters."
+            concat!(
+                "Document length units are unknown; coordinates were passed through unchanged. ",
+                "Unit-calibrated measurement and clash tolerances must not assume millimeters."
+            )
                 .to_string(),
         );
     }
@@ -97,7 +100,11 @@ fn visit_node(
         };
         let Some(source_mesh) = geometry.data.mesh() else {
             scene.diagnostics.push(format!(
-                "Geometry {:?} ('{}') contains B-Rep without a display tessellation;                  exact geometry is retained in cad-IR but this viewport consumer cannot                  tessellate it yet.",
+                concat!(
+                    "Geometry {:?} ('{}') contains B-Rep without a display tessellation; ",
+                    "exact geometry is retained in cad-IR but this viewport consumer cannot ",
+                    "tessellate it yet."
+                ),
                 geometry_id,
                 geometry.name.as_deref().unwrap_or(&node.name),
             ));
@@ -106,7 +113,10 @@ fn visit_node(
 
         let Some(mesh) = source_mesh.transformed(&world_transform) else {
             scene.diagnostics.push(format!(
-                "Geometry {:?} ('{}') was skipped because its accumulated placement                  is singular or cannot be applied safely.",
+                concat!(
+                    "Geometry {:?} ('{}') was skipped because its accumulated placement ",
+                    "is singular or cannot be applied safely."
+                ),
                 geometry_id,
                 geometry.name.as_deref().unwrap_or(&node.name),
             ));
@@ -135,7 +145,10 @@ fn visit_node(
             mesh.source_face_ids.clone()
         } else {
             scene.diagnostics.push(format!(
-                "Geometry {:?} ('{}') has no complete source-face identity map;                  temporary triangle IDs are used for viewport picking only.",
+                concat!(
+                    "Geometry {:?} ('{}') has no complete source-face identity map; ",
+                    "temporary triangle IDs are used for viewport picking only."
+                ),
                 geometry_id,
                 geometry.name.as_deref().unwrap_or(&node.name),
             ));
