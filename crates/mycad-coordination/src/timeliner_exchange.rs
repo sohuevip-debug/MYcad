@@ -119,7 +119,7 @@ pub fn read_primavera_xer(xer:&str)->Result<TimeLinerSchedule,String>{
 
 /// Serialize a TimeLiner schedule to CSV with explicit hierarchy and MYcad element keys.
 pub fn write_timeliner_csv(s:&TimeLinerSchedule)->String{
- fn quote(v:&str)->String{if v.contains([',','"','\n','\r']){format!("\"{}\"",v.replace('"',"\"\""))}else{v.to_string()}}
+ fn quote(v:&str)->String{let v=v.replace('\n'," ").replace('\r'," ");if v.contains(',')||v.contains('"'){format!("\"{}\"",v.replace('"',"\"\""))}else{v}}
  let mut out=String::from("Task ID,Task Name,Task Type,Planned Start,Planned End,Actual Start,Actual End,Planned Cost,Actual Cost,Selection Set,Progress,Outline Level,Element Keys\n");
  fn emit(ts:&[TimeLinerTask],level:usize,out:&mut String){
   for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),t.planned_start.clone(),t.planned_end.clone(),t.actual_start.clone().unwrap_or_default(),t.actual_end.clone().unwrap_or_default(),t.planned_cost.map(|v|v.to_string()).unwrap_or_default(),t.actual_cost.map(|v|v.to_string()).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),t.progress.clamp(0.0,1.0).to_string(),level.to_string(),t.attached_element_keys.join("|")];
@@ -137,7 +137,7 @@ pub fn read_timeliner_csv(csv:&str)->Result<TimeLinerSchedule,String>{
  let names=parse(header).iter().map(|x|x.trim().to_ascii_lowercase()).collect::<Vec<_>>();
  let col=|name:&str|names.iter().position(|x|x==&name.to_ascii_lowercase());
  let mut schedule=TimeLinerSchedule::default();let mut stack:Vec<TimeLinerTask>=Vec::new();
- for (row,line) in lines.enumerate(){if line.trim().is_empty(){continue;}let fields=parse(line);let get=|name:&str|col(name).and_then(|i|fields.get(i)).map(String::as_str).unwrap_or("");
+ for (row,line) in lines.enumerate(){if line.trim().is_empty(){continue;}let fields=parse(line);let get=|name:&str|{let alias=match name{"actual cost"=>"actualcost","selection set"=>"attached set",_=>name};col(name).or_else(||col(alias)).and_then(|i|fields.get(i)).map(String::as_str).unwrap_or("")};
   let id=if get("task id").is_empty(){format!("row-{}",row+2)}else{get("task id").to_string()};
   let level=get("outline level").parse::<usize>().unwrap_or(1).max(1);
   while stack.len()>=level{let t=stack.pop().unwrap();if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
