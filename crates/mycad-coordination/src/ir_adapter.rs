@@ -208,8 +208,15 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
     let normals=if mesh.normals.len()==vertices.len(){mesh.normals.iter().map(|n|cadrum::DVec3::new(n[0],n[1],n[2])).collect()}else{Vec::new()};
     let indices=mesh.indices.iter().map(|&i|i as usize).collect::<Vec<_>>();
     let face_ids=if mesh.source_face_ids.len()==indices.len()/3{mesh.source_face_ids.clone()}else{Vec::new()};
+    let mut colormap=std::collections::HashMap::new();
+    for (triangle,face_id) in face_ids.iter().enumerate(){
+        let material_id=mesh.triangle_materials.get(triangle).copied().flatten().or(geometry.material);
+        if let Some(material)=material_id.and_then(|material_id|doc.materials.get(&material_id)){
+            colormap.insert(*face_id,cadrum::Color{r:material.base_color[0],g:material.base_color[1],b:material.base_color[2]});
+        }
+    }
     let bounds=crate::Aabb::from_points(vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z)))?;
-    Some(IrMeshModel{name:geometry.name.clone().or_else(||source_key(geometry.source_id.as_ref())).unwrap_or_else(||format!("Geometry {}",id.0)),hierarchy_keys,bounds,mesh:cadrum::Mesh{vertices,normals,indices,face_ids,colormap:std::collections::HashMap::new(),edges:Vec::new()}})
+    Some(IrMeshModel{name:geometry.name.clone().or_else(||source_key(geometry.source_id.as_ref())).unwrap_or_else(||format!("Geometry {}",id.0)),hierarchy_keys,bounds,mesh:cadrum::Mesh{vertices,normals,indices,face_ids,colormap,edges:Vec::new()}})
 }
 
 /// Materialize one placed product occurrence in document-world coordinates.
