@@ -10,7 +10,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use cad_ir::{Document, PropertyValue, UnitSystem};
-use cad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
+use cad_ir_consumer::{
+    consume as consume_ir_document, ConsumedExactGeometry, ConsumedModelRef, ConsumedScene,
+};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
@@ -808,6 +810,9 @@ struct MyCadApp {
     /// Retain the validated source-neutral document for properties, topology and future OCCT consumers.
     ir_document: Option<Arc<Document>>,
     ir_model_refs: Vec<ConsumedModelRef>,
+    /// Placed B-Rep/Hybrid references emitted by the single IR consumer.
+    /// Exact topology itself remains in ir_document and is resolved by GeometryId.
+    ir_exact_geometries: Vec<ConsumedExactGeometry>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
@@ -883,6 +888,7 @@ impl MyCadApp {
             source_brep: None,
             ir_document: None,
             ir_model_refs: Vec::new(),
+            ir_exact_geometries: Vec::new(),
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
             grid_dirty: true,
@@ -1290,6 +1296,7 @@ impl MyCadApp {
                         self.source_brep = None;
                         self.ir_document = None;
                         self.ir_model_refs.clear();
+                        self.ir_exact_geometries.clear();
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
                         self.total_triangles = 0;
@@ -1356,6 +1363,7 @@ impl MyCadApp {
                     StepLoadMessage::Imported { document, scene, elapsed } => {
                         let ConsumedScene {
                             models: consumed_models,
+                            exact_geometries,
                             diagnostics,
                             source_format,
                             units,
@@ -1400,6 +1408,11 @@ impl MyCadApp {
                         self.source_brep = None;
                         self.ir_document = Some(Arc::new(document));
                         self.ir_model_refs = ir_model_refs;
+                        let exact_brep_count = exact_geometries.iter()
+                            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::BRep)
+                            .count();
+                        let exact_hybrid_count = exact_geometries.len().saturating_sub(exact_brep_count);
+                        self.ir_exact_geometries = exact_geometries;
                         self.dirty_models = vec![false; self.meshes.len()];
                         self.gpu_dirty_models = vec![true; self.meshes.len()];
                         self.total_triangles = total_triangles;
@@ -1421,12 +1434,14 @@ impl MyCadApp {
                             self.models.len(), self.total_triangles
                         );
                         self.log(format!(
-                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形，用时 {:.2}s | {}",
+                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 精确几何引用，用时 {:.2}s | {}",
                             source_format,
                             units,
                             viewport_units,
                             self.models.len(),
                             self.total_triangles,
+                            exact_brep_count,
+                            exact_hybrid_count,
                             elapsed.as_secs_f32(),
                             path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
                         ));
