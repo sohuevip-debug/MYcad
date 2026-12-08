@@ -1205,6 +1205,8 @@ impl MyCadApp {
                         self.clash_pairs.clear();
                         self.clash_contacts.clear();
                         self.selected_clash_pair = None;
+                        self.clash_matrix = None;
+                        self.clash_groups.clear();
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
                             hierarchy_keys: metrics.hierarchy_keys,
@@ -1306,6 +1308,8 @@ impl MyCadApp {
                         self.clash_pairs.clear();
                         self.clash_contacts.clear();
                         self.selected_clash_pair = None;
+                        self.clash_matrix = None;
+                        self.clash_groups.clear();
                         self.models = imported_models;
                         self.model_tree_cache = None;
                         self.meshes = meshes;
@@ -2865,7 +2869,7 @@ impl eframe::App for MyCadApp {
                                     });
                                     for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3), ("导入Clash XML", 4), ("矩阵BCF", 5)] {
                                         if ui.add_sized([88.0, 43.0], egui::Button::new(label))
-                                            .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按接触点邻近关系聚类当前矩阵结果", 2 => "导出独立 HTML 碰撞报告", _ => "导出 Navisworks Clash Report XML" }).clicked() {
+                                            .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按可配置半径对接触点进行邻近聚类", 2 => "导出独立 HTML 碰撞报告", 3 => "导出 Navisworks Clash Report XML", 4 => "导入 Navisworks Clash Report XML", _ => "将矩阵碰撞结果导出为 buildingSMART BCF 2.1" }).clicked() {
                                             match action {
                                                 0 => self.analyze_clash_matrix(),
                                                 1 => self.group_clash_matrix_results(),
