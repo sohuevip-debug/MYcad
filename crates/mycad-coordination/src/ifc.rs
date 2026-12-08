@@ -129,7 +129,7 @@ pub fn export_ifc4_with_unit(
         "IFCRELAGGREGATES('{}',#{owner},$,$,#{building},(#{storey}))", guid(7)
     ));
 
-    let mut products = Vec::new();
+    let coordinate_scale = match unit { IfcLengthUnit::Millimetre => 1.0, IfcLengthUnit::Metre => 0.001 };\n    let mut products = Vec::new();
     for (index, model) in models.iter().enumerate() {
         validate(model)?;
         if model.indices.is_empty() || model.vertices.is_empty() {
@@ -140,7 +140,7 @@ pub fn export_ifc4_with_unit(
             if i != 0 { points.push(','); }
             points.push_str(&format!(
                 "({},{},{})",
-                step_number(p.x), step_number(p.y), step_number(p.z)
+                step_number(p.x * coordinate_scale), step_number(p.y * coordinate_scale), step_number(p.z * coordinate_scale)
             ));
         }
         let coordinates = emit(&mut out, &mut id, &format!("IFCCARTESIANPOINTLIST3D(({points}))"));
