@@ -378,14 +378,14 @@ pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<Clash
         let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
         let expanded=Aabb{min:ba.min-Vec3::new(tol,tol,tol),max:ba.max+Vec3::new(tol,tol,tol)};
         for ib in index.query_aabb(expanded){if ib<=ia{continue;}let mb=&models[ib];
+            let Some(bvh_b)=index.triangle_bvhs.get(ib) else { continue; };
             for (ta,tri_a) in ma.indices.chunks_exact(3).enumerate(){
                 let (Some(a0),Some(a1),Some(a2))=(vertex(ma,tri_a[0]),vertex(ma,tri_a[1]),vertex(ma,tri_a[2]))else{continue;};
                 let tri_box=triangle_bounds(a0,a1,a2);
-                for (tb,tri_b) in mb.indices.chunks_exact(3).enumerate(){
-                    let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
-                    let tri_b_box=triangle_bounds(b0,b1,b2);
-                    let expanded_a=Aabb{min:tri_box.min-Vec3::new(tol,tol,tol),max:tri_box.max+Vec3::new(tol,tol,tol)};
-                    if !expanded_a.intersects(tri_b_box){continue;}
+                let expanded_a=Aabb{min:tri_box.min-Vec3::new(tol,tol,tol),max:tri_box.max+Vec3::new(tol,tol,tol)};
+                for tb in bvh_b.query_aabb(expanded_a){
+                    let base=tb*3;
+                    let (Some(b0),Some(b1),Some(b2))=(mb.indices.get(base).and_then(|i|vertex(mb,*i)),mb.indices.get(base+1).and_then(|i|vertex(mb,*i)),mb.indices.get(base+2).and_then(|i|vertex(mb,*i)))else{continue;};
                     if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
                         let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);
                         out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(pa+pb)*0.5});
