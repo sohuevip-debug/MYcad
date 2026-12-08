@@ -56,8 +56,8 @@ impl ClashMatrix{
    let a=models.get(r.model_a).map(|m|m.name).unwrap_or("Model A");let b=models.get(r.model_b).map(|m|m.name).unwrap_or("Model B");
    let mut topic=BcfTopic::issue(format!("{} / {} clash {}",cell.discipline_a,cell.discipline_b,i+1),format!("{:?} test between '{}' and '{}'. Distance: {:.6}. Contact: ({:.6}, {:.6}, {:.6}).",r.test_type,a,b,r.distance,r.point.x,r.point.y,r.point.z));
    topic.camera=BcfCamera{viewpoint:[r.point.x+5.,r.point.y+5.,r.point.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778};
-   for index in [r.model_a,r.model_b]{if let Some(guid)=metadata.get(index).and_then(|m|m.ifc_guid.as_ref()).filter(|g|!g.trim().is_empty()){
-    topic.components.push(BcfComponent{ifc_guid:guid.clone(),originating_system:Some("MYcad".into()),authoring_tool_id:metadata.get(index).and_then(|m|m.group_key.clone())});
+   for (slot,index) in [r.model_a,r.model_b].into_iter().enumerate(){if let Some(guid)=metadata.get(index).and_then(|m|m.ifc_guid.as_ref()).filter(|g|!g.trim().is_empty()){
+    topic.components.push(BcfComponent{ifc_guid:guid.clone(),originating_system:Some("MYcad".into()),authoring_tool_id:metadata.get(index).and_then(|m|m.group_key.clone()),color:Some(if slot==0{[225,29,72]}else{[37,99,235]})});
    }}
    topics.push(topic);
   }}export_bcf21(&topics,&self.name)
