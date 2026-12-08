@@ -540,13 +540,17 @@ pub fn analyze_closed_section_topology(
     for incident in edges.values(){
         match incident.len(){
             1=>report.boundary_edge_count+=1,
-            2=>{
-                report.manifold_edge_count+=1;
-                let a=root(&mut parent,incident[0]);let b=root(&mut parent,incident[1]);
-                if a!=b{parent[b]=a;}
-            }
+            2=>report.manifold_edge_count+=1,
             n if n>2=>report.non_manifold_edge_count+=1,
             _=>{}
+        }
+        // Every face sharing an edge belongs to the same connected component,
+        // including non-manifold junctions (which remain separately reported).
+        if let Some((&first,rest))=incident.split_first(){
+            for &other in rest {
+                let a=root(&mut parent,first);let b=root(&mut parent,other);
+                if a!=b{parent[b]=a;}
+            }
         }
     }
     let mut components=BTreeSet::new();
