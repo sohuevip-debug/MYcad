@@ -36,6 +36,31 @@ pub struct TimeLinerSchedule { pub name:String,pub tasks:Vec<TimeLinerTask>,pub 
 impl TimeLinerSchedule {
     pub fn flatten(&self)->Vec<&TimeLinerTask>{let mut out=Vec::new();for task in &self.tasks{task.flatten(&mut out);}out}
     pub fn active_tasks_at(&self,when:DateTime<Utc>)->Vec<&TimeLinerTask>{self.flatten().into_iter().filter(|t|t.state_at(when)==SimulationState::InProgress).collect()}
+    /// Evaluate the construction state of an imported element using its stable MYcad key.
+    /// Unlinked elements are considered completed/visible, matching Navisworks TimeLiner.
+    pub fn element_state_at(&self,element_key:&str,when:DateTime<Utc>)->SimulationState{
+        let related:Vec<_>=self.flatten().into_iter().filter(|t|t.attached_element_keys.iter().any(|k|k==element_key)).collect();
+        if related.is_empty(){return SimulationState::Completed;}
+        if related.iter().any(|t|t.state_at(when)==SimulationState::InProgress){return SimulationState::InProgress;}
+        if related.iter().all(|t|t.state_at(when)==SimulationState::Completed){SimulationState::Completed}else{SimulationState::NotStarted}
+    }
+    /// Auto-link schedule tasks to imported geometry by exact, case-insensitive model
+    /// name or hierarchy component name. Stable keys are hierarchy paths when present.
+    pub fn auto_link_by_model_name(&mut self,models:&[crate::ModelGeometry<'_>])->usize{
+        fn visit(tasks:&mut[TimeLinerTask],models:&[crate::ModelGeometry<'_>],count:&mut usize){
+            for task in tasks{
+                if task.attached_element_keys.is_empty(){
+                    for model in models{
+                        let key=if model.hierarchy_keys.is_empty(){model.name.to_string()}else{model.hierarchy_keys.join("/")};
+                        let matched=model.name.eq_ignore_ascii_case(&task.name)||model.hierarchy_keys.iter().any(|k|k.eq_ignore_ascii_case(&task.name));
+                        if matched&&!task.attached_element_keys.contains(&key){task.attached_element_keys.push(key);*count+=1;}
+                    }
+                }
+                visit(&mut task.children,models,count);
+            }
+        }
+        let mut count=0;visit(&mut self.tasks,models,&mut count);count
+    }
     pub fn progress_at(&self,when:DateTime<Utc>)->f64{
         let tasks=self.flatten();let starts=tasks.iter().filter_map(|t|parse_date(&t.planned_start)).collect::<Vec<_>>();let ends=tasks.iter().filter_map(|t|parse_date(&t.planned_end)).collect::<Vec<_>>();
         let (Some(start),Some(end))=(starts.into_iter().min(),ends.into_iter().max())else{return 0.0;};
