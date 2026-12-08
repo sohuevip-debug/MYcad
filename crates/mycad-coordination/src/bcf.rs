@@ -266,6 +266,7 @@ mod tests {
             color: Some([225,29,72]),
         });
         let xml = viewpoint_xml(&topic, "viewpoint-guid").unwrap();
+        assert!(xml.contains("<X>0.010000000</X>")); // default model millimetres -> BCF metres
         assert!(xml.contains("<Selection><Component IfcGuid=\\"0123456789ABCDEFGHIJKL\\""));
         assert!(xml.contains("originatingSystem=\\"MYcad\\""));
         assert!(xml.contains("Color=\\"E11D48\\""));
