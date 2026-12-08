@@ -1968,7 +1968,9 @@ impl MyCadApp {
         )));
 
         // Overlay clash-pair centroids in screen space. These are review markers,
-        // not penetration vectors or exact contact-face outlines.
+        // not penetration vectors or exact contact-face outlines. Keep their screen
+        // positions for direct marker picking below.
+        let mut clash_marker_hits: Vec<(Pos2, usize)> = Vec::new();
         if !self.clash_pairs.is_empty() {
             let direction = self.camera.direction();
             let eye = self.camera.target + direction * self.camera.distance;
@@ -1993,6 +1995,7 @@ impl MyCadApp {
                 let center = rect.center();
                 let screen = Pos2::new(center.x + (nx as f32) * rect.width() * 0.5,
                     center.y - (ny as f32) * rect.height() * 0.5);
+                clash_marker_hits.push((screen, index));
                 let selected = self.selected_clash_pair == Some(index);
                 let radius = if selected { 8.0 } else { 5.0 };
                 let color = if selected { Color32::YELLOW } else { Color32::from_rgb(255, 92, 72) };
@@ -2085,7 +2088,28 @@ impl MyCadApp {
 
         if response.clicked_by(egui::PointerButton::Primary) && !self.walk_mode {
             if let Some(pos) = response.interact_pointer_pos() {
-                if self.edge_selection_mode {
+                let picked_clash = clash_marker_hits.iter()
+                    .filter_map(|(screen, index)| {
+                        let distance = pos.distance(*screen);
+                        (distance <= 13.0).then_some((distance, *index))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, index)| index);
+                if let Some(index) = picked_clash {
+                    self.selected_clash_pair = Some(index);
+                    if let Some(pair) = self.clash_pairs.get(index) {
+                        let model_index = pair.model_a;
+                        if self.models.get(model_index).is_some_and(|model| model.visible) {
+                            self.selected_model = Some(model_index);
+                            self.selected_face = None;
+                            self.selected_edge = None;
+                            self.fit_selected();
+                            self.status = "已选择碰撞标记并定位到构件 A".into();
+                        } else {
+                            self.status = "碰撞标记已选择，但构件 A 当前已隐藏".into();
+                        }
+                    }
+                } else if self.edge_selection_mode {
                     self.selected_edge = self.pick_edge(rect, pos);
                     self.selected_face = None;
                     self.status = self.selected_edge
@@ -2604,10 +2628,21 @@ impl eframe::App for MyCadApp {
                                     let b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
                                     let label = format!("{}. {} ↔ {}\n{} 接触点 / {} 唯一面组",
                                         index + 1, a, b, pair.contact_count, pair.unique_triangle_pair_count);
-                                    if ui.selectable_label(self.selected_clash_pair == Some(index), label).on_hover_text("选择碰撞点并定位到第一构件").clicked() {
-                                        self.selected_clash_pair = Some(index);
-                                        focus_model = Some(pair.model_a);
-                                    }
+                                    ui.horizontal(|ui| {
+                                        if ui.selectable_label(self.selected_clash_pair == Some(index), label)
+                                            .on_hover_text("选择该构件对的碰撞标记").clicked() {
+                                            self.selected_clash_pair = Some(index);
+                                            focus_model = Some(pair.model_a);
+                                        }
+                                        if ui.small_button("A").on_hover_text("定位到构件 A").clicked() {
+                                            self.selected_clash_pair = Some(index);
+                                            focus_model = Some(pair.model_a);
+                                        }
+                                        if ui.small_button("B").on_hover_text("定位到构件 B").clicked() {
+                                            self.selected_clash_pair = Some(index);
+                                            focus_model = Some(pair.model_b);
+                                        }
+                                    });
                                 }
                             });
                             if let Some(index) = focus_model {
