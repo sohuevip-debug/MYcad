@@ -16,7 +16,7 @@ use mycad_coordination::{
     ClashResult,
     summarize_clash_pairs,
     detect_hard_clashes,
-    bcf::{BcfTopic, export_bcf21},
+    bcf::{BcfCamera, BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
     ifc::export_ifc4,
 };
@@ -1445,6 +1445,73 @@ impl MyCadApp {
         }
     }
 
+    /// Export the currently selected clash pair as a focused BCF viewpoint.
+    /// Component GUIDs are intentionally omitted until importers provide stable identities.
+    fn export_selected_clash_bcf(&mut self) {
+        let Some(pair_index) = self.selected_clash_pair else {
+            self.status = "请先选择一条碰撞结果".into();
+            return;
+        };
+        let Some(pair) = self.clash_pairs.get(pair_index).cloned() else {
+            self.status = "所选碰撞结果已失效，请重新分析".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("BCF 2.1 问题包", &["bcf"])
+            .set_file_name("clash-issue.bcf")
+            .save_file()
+        else { return; };
+        let name_a = self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str());
+        let name_b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
+        let mut triangle_pairs = self.clash_contacts.iter()
+            .filter(|contact| contact.model_a == pair.model_a && contact.model_b == pair.model_b)
+            .map(|contact| (contact.triangle_a, contact.triangle_b))
+            .collect::<Vec<_>>();
+        triangle_pairs.sort_unstable();
+        triangle_pairs.dedup();
+        let description = format!(
+            "MYcad hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
+            name_a, name_b, pair.contact_count, pair.unique_triangle_pair_count,
+            pair.centroid.x, pair.centroid.y, pair.centroid.z
+        );
+        let direction = self.camera.direction();
+        let eye = self.camera.target + direction * self.camera.distance;
+        let forward = -direction.normalize_or_zero();
+        let up_axis = if forward.dot(DVec3::Z).abs() > 0.985 { DVec3::Y } else { DVec3::Z };
+        let right = forward.cross(up_axis).normalize_or_zero();
+        let camera_up = right.cross(forward).normalize_or_zero();
+        let mut topic = BcfTopic::issue(
+            format!("Hard clash: {} / {}", name_a, name_b),
+            description,
+        );
+        topic.comment = Some(format!(
+            "Triangle-pair indices (zero-based): {}",
+            triangle_pairs.iter().take(200).map(|(a,b)| format!("{a}:{b}")).collect::<Vec<_>>().join(", ")
+        ));
+        topic.camera = BcfCamera {
+            viewpoint: [eye.x, eye.y, eye.z],
+            direction: [forward.x, forward.y, forward.z],
+            up: [camera_up.x, camera_up.y, camera_up.z],
+            field_of_view: 45.0,
+            aspect_ratio: self.last_aspect.max(0.01) as f64,
+        };
+        let result = export_bcf21(&[topic], "MYcad").and_then(|bytes| {
+            let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
+            file.write_all(&bytes).map_err(|e| format!("写入 BCF 文件失败：{e}"))?;
+            Ok(bytes.len())
+        });
+        match result {
+            Ok(size) => {
+                self.status = format!("碰撞 BCF 已导出：{} bytes", size);
+                self.log(format!("碰撞问题包导出：{}（{} bytes）", path.display(), size));
+            }
+            Err(error) => {
+                self.status = format!("碰撞 BCF 导出失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn save_step(&mut self) {
         if let Some(path) = self.current_file.clone() {
             self.write_step(path);
@@ -2679,6 +2746,11 @@ impl eframe::App for MyCadApp {
                                     self.render_dirty = true;
                                 }
                             });
+                            if self.selected_clash_pair.is_some() {
+                                if ui.button("导出选中碰撞为 BCF").on_hover_text("导出当前视点、构件名称和三角面接触索引").clicked() {
+                                    self.export_selected_clash_bcf();
+                                }
+                            }
                             let mut focus_model = None;
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                 for (index, pair) in self.clash_pairs.iter().enumerate() {
