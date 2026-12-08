@@ -3545,6 +3545,61 @@ impl eframe::App for MyCadApp {
                         });
                         ui.separator();
                         self.draw_properties(ui);
+                        egui::CollapsingHeader::new("IR 精确几何 / OCCT").default_open(true).show(ui, |ui| {
+                            let exact = self.selected_model.and_then(|model_index| {
+                                self.ir_exact_geometries.iter().find(|item| {
+                                    item.viewport_model_index == Some(model_index)
+                                })
+                            });
+                            if let Some(exact) = exact {
+                                ui.label(format!("表示类型：{:?}", exact.kind));
+                                ui.label(format!("Geometry ID：{}", exact.geometry_id.0));
+                                ui.label(format!(
+                                    "拓扑：{} 顶点 / {} 边 / {} 面 / {} 壳 / {} 实体",
+                                    exact.topology.vertices,
+                                    exact.topology.edges,
+                                    exact.topology.faces,
+                                    exact.topology.shells,
+                                    exact.topology.solids,
+                                ));
+                                ui.label(format!(
+                                    "OCCT B-Rep：{} 个已恢复 Solid",
+                                    exact.occt_solids.len()
+                                ));
+                                if let Some(scale) = exact.unit_scale_to_mm {
+                                    ui.label(format!("源单位换算：1 单位 = {:.9} mm", scale));
+                                } else {
+                                    ui.label("源单位：未知（禁止假定为 mm）");
+                                }
+                                let matrix = exact.world_transform.matrix;
+                                ui.label(format!(
+                                    "实例平移：({:.3}, {:.3}, {:.3})",
+                                    matrix[12], matrix[13], matrix[14]
+                                ));
+                                if let Some(mapping) = exact.hybrid_mapping {
+                                    ui.label(format!(
+                                        "Hybrid 映射：三角面 {}/{}，顶点 {}/{}，边 {}/{}",
+                                        mapping.mapped_triangles,
+                                        mapping.mapped_triangles + mapping.unmapped_triangles,
+                                        mapping.mapped_vertices,
+                                        mapping.mapped_vertices + mapping.unmapped_vertices,
+                                        mapping.mapped_edges,
+                                        mapping.mapped_edges + mapping.unmapped_edges,
+                                    ));
+                                }
+                                if exact.viewport_model_index.is_none() {
+                                    ui.label(egui::RichText::new("该精确几何尚未关联视口模型").weak());
+                                }
+                            } else if self.selected_model.is_some() && self.ir_document.is_some() {
+                                ui.label(egui::RichText::new(
+                                    "当前构件没有独立的 B-Rep / Hybrid / Parametric 精确几何记录"
+                                ).weak());
+                            } else {
+                                ui.label(egui::RichText::new(
+                                    "选择一个由统一 IR Consumer 导入的构件以查看精确几何信息"
+                                ).weak());
+                            }
+                        });
                     });
                     ui.separator();
                     egui::CollapsingHeader::new(format!("碰撞结果（{} 对）", self.clash_pairs.len())).default_open(false).show(ui, |ui| {
