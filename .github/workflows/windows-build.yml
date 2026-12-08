@@ -38,8 +38,20 @@ jobs:
             throw "Missing PRIVATE_DEPS_TOKEN. Add a GitHub token with read access to the private cad-IR repository as a repository Actions secret."
           }
 
+          # Quote the URL subsection: Git config keys must quote URL subsections
+          # containing punctuation such as dots, colons, and slashes.
           $url = "https://x-access-token:$env:PRIVATE_DEPS_TOKEN@github.com/"
-          git config --global "url.$url.insteadOf" "https://github.com/"
+          $key = 'url."' + $url + '".insteadOf'
+          git config --global --replace-all $key "https://github.com/"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to configure authenticated GitHub URL rewriting."
+          }
+
+          # Confirm the rewrite exists without printing the token-bearing config key.
+          $rewrite = git config --global --get-all $key
+          if ($LASTEXITCODE -ne 0 -or $rewrite -ne "https://github.com/") {
+            throw "Authenticated GitHub URL rewriting was not persisted."
+          }
 
       - name: Verify private cad-IR access
         shell: pwsh
