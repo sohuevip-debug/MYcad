@@ -1,0 +1,250 @@
+//! Interoperable mesh export helpers for coordination workflows.
+//! The GLB writer emits a standards-compliant glTF 2.0 binary container.
+//! The HTML export is a lightweight browser viewer and loads Three.js from a CDN.
+
+use crate::{ModelGeometry, Vec3};
+use serde_json::{json, Value};
+
+fn validate_model(model: &ModelGeometry<'_>) -> Result<(), String> {
+    if model.indices.len() % 3 != 0 {
+        return Err(format!("模型 '{}' 的索引数量不是三角形的整数倍", model.name));
+    }
+    if model.vertices.iter().any(|p| !p.is_finite()) {
+        return Err(format!("模型 '{}' 含非有限顶点坐标", model.name));
+    }
+    if model.indices.iter().any(|&i| i >= model.vertices.len()) {
+        return Err(format!("模型 '{}' 含越界网格索引", model.name));
+    }
+    Ok(())
+}
+
+fn model_name(model: &ModelGeometry<'_>) -> String {
+    if model.name.trim().is_empty() {
+        "Unnamed".to_string()
+    } else {
+        model.name.to_string()
+    }
+}
+
+fn append_f32(out: &mut Vec<u8>, value: f64) -> Result<(), String> {
+    let value = value as f32;
+    if !value.is_finite() {
+        return Err("坐标超出 glTF float32 可表示范围".to_string());
+    }
+    out.extend_from_slice(&value.to_le_bytes());
+    Ok(())
+}
+
+fn align4(bytes: &mut Vec<u8>) {
+    while bytes.len() % 4 != 0 {
+        bytes.push(0);
+    }
+}
+
+/// Export all model meshes as Wavefront OBJ. Faces retain model grouping.
+pub fn export_obj(models: &[ModelGeometry<'_>]) -> Result<String, String> {
+    let mut out = String::from("# MYcad coordination OBJ export\n");
+    let mut vertex_base = 1usize;
+    for model in models {
+        validate_model(model)?;
+        if model.indices.is_empty() {
+            continue;
+        }
+        out.push_str("\no ");
+        out.push_str(&model_name(model).replace(['\n', '\r'], " "));
+        out.push('\n');
+        for p in model.vertices {
+            out.push_str(&format!("v {:.9} {:.9} {:.9}\n", p.x, p.y, p.z));
+        }
+        for tri in model.indices.chunks_exact(3) {
+            out.push_str(&format!(
+                "f {} {} {}\n",
+                tri[0] + vertex_base,
+                tri[1] + vertex_base,
+                tri[2] + vertex_base
+            ));
+        }
+        vertex_base = vertex_base.saturating_add(model.vertices.len());
+    }
+    Ok(out)
+}
+
+/// Export a collection of triangle meshes to a glTF 2.0 GLB binary document.
+pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
+    let mut binary = Vec::<u8>::new();
+    let mut buffer_views = Vec::<Value>::new();
+    let mut accessors = Vec::<Value>::new();
+    let mut meshes = Vec::<Value>::new();
+    let mut nodes = Vec::<Value>::new();
+
+    for model in models {
+        validate_model(model)?;
+        if model.indices.is_empty() || model.vertices.is_empty() {
+            continue;
+        }
+
+        align4(&mut binary);
+        let position_offset = binary.len();
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in model.vertices {
+            let values = [p.x, p.y, p.z];
+            for axis in 0..3 {
+                min[axis] = min[axis].min(values[axis]);
+                max[axis] = max[axis].max(values[axis]);
+                append_f32(&mut binary, values[axis])?;
+            }
+        }
+        let position_length = binary.len() - position_offset;
+        let position_view = buffer_views.len();
+        buffer_views.push(json!({
+            "buffer": 0,
+            "byteOffset": position_offset,
+            "byteLength": position_length,
+            "target": 34962
+        }));
+        let position_accessor = accessors.len();
+        accessors.push(json!({
+            "bufferView": position_view,
+            "byteOffset": 0,
+            "componentType": 5126,
+            "count": model.vertices.len(),
+            "type": "VEC3",
+            "min": min,
+            "max": max
+        }));
+
+        align4(&mut binary);
+        let index_offset = binary.len();
+        for &index in model.indices {
+            let index = u32::try_from(index)
+                .map_err(|_| format!("模型 '{}' 的索引超过 glTF uint32 范围", model.name))?;
+            binary.extend_from_slice(&index.to_le_bytes());
+        }
+        let index_length = binary.len() - index_offset;
+        let index_view = buffer_views.len();
+        buffer_views.push(json!({
+            "buffer": 0,
+            "byteOffset": index_offset,
+            "byteLength": index_length,
+            "target": 34963
+        }));
+        let index_accessor = accessors.len();
+        accessors.push(json!({
+            "bufferView": index_view,
+            "byteOffset": 0,
+            "componentType": 5125,
+            "count": model.indices.len(),
+            "type": "SCALAR"
+        }));
+
+        let mesh_index = meshes.len();
+        meshes.push(json!({
+            "name": model_name(model),
+            "primitives": [{
+                "attributes": { "POSITION": position_accessor },
+                "indices": index_accessor,
+                "mode": 4
+            }]
+        }));
+        nodes.push(json!({ "name": model_name(model), "mesh": mesh_index }));
+    }
+
+    if meshes.is_empty() {
+        return Err("没有可导出的三角网格".to_string());
+    }
+
+    let document = json!({
+        "asset": { "version": "2.0", "generator": "MYcad Coordination" },
+        "scene": 0,
+        "scenes": [{ "nodes": (0..nodes.len()).collect::<Vec<_>>() }],
+        "nodes": nodes,
+        "meshes": meshes,
+        "buffers": [{ "byteLength": binary.len() }],
+        "bufferViews": buffer_views,
+        "accessors": accessors
+    });
+    let mut json_chunk = serde_json::to_vec(&document)
+        .map_err(|e| format!("glTF JSON 序列化失败: {e}"))?;
+    align4(&mut json_chunk);
+    while json_chunk.len() % 4 != 0 {
+        json_chunk.push(b' ');
+    }
+    align4(&mut binary);
+
+    let total_len = 12usize
+        .checked_add(8 + json_chunk.len())
+        .and_then(|n| n.checked_add(8 + binary.len()))
+        .ok_or_else(|| "GLB 文件长度溢出".to_string())?;
+    let total_len = u32::try_from(total_len).map_err(|_| "GLB 文件超过 4 GiB".to_string())?;
+
+    let mut glb = Vec::with_capacity(total_len as usize);
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&total_len.to_le_bytes());
+    glb.extend_from_slice(&(json_chunk.len() as u32).to_le_bytes());
+    glb.extend_from_slice(&0x4E4F534Au32.to_le_bytes());
+    glb.extend_from_slice(&json_chunk);
+    glb.extend_from_slice(&(binary.len() as u32).to_le_bytes());
+    glb.extend_from_slice(&0x004E4942u32.to_le_bytes());
+    glb.extend_from_slice(&binary);
+    Ok(glb)
+}
+
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let a = chunk[0] as u32;
+        let b = chunk.get(1).copied().unwrap_or(0) as u32;
+        let c = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (a << 16) | (b << 8) | c;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn html_escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+/// Export a browser-viewable HTML report with an embedded GLB payload.
+/// Rendering uses Three.js from jsDelivr; the geometry itself is embedded.
+pub fn export_html(models: &[ModelGeometry<'_>]) -> Result<String, String> {
+    let glb = export_glb(models)?;
+    let payload = base64(&glb);
+    let model_count = models.iter().filter(|m| !m.indices.is_empty()).count();
+    let triangle_count: usize = models.iter().map(|m| m.indices.len() / 3).sum();
+    let title = html_escape("MYcad Coordination Model");
+    Ok(format!(r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<style>
+html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#20242a;color:#eee;font:14px sans-serif}}
+#view{{width:100%;height:100%}}#panel{{position:absolute;top:12px;left:12px;padding:10px 14px;background:#111c;border-radius:6px;line-height:1.6}}
+</style></head><body><div id="view"></div><div id="panel"><b>{title}</b><br>{model_count} meshes · {triangle_count} triangles</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {{ OrbitControls }} from 'three/addons/controls/OrbitControls.js';
+import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x20242a);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.01,1e12);camera.position.set(8,8,8);
+const renderer=new THREE.WebGLRenderer({{antialias:true}});renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);document.querySelector('#view').appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x667080,2));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(5,10,7);scene.add(light);
+const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+const bytes=Uint8Array.from(atob('{payload}'),c=>c.charCodeAt(0));
+new GLTFLoader().parse(bytes.buffer,'',g=>{{scene.add(g.scene);const box=new THREE.Box3().setFromObject(g.scene);const center=box.getCenter(new THREE.Vector3());const size=box.getSize(new THREE.Vector3()).length();controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(size,size,size).multiplyScalar(0.8));camera.near=Math.max(size/10000,0.001);camera.far=Math.max(size*100,1000);camera.updateProjectionMatrix();}},e=>console.error(e));
+addEventListener('resize',()=>{{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}});
+function animate(){{requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}}animate();
+</script></body></html>"#))
+}
+
+#[allow(dead_code)]
+fn _vec3_to_array(p: Vec3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
