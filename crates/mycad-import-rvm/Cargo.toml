@@ -10,4 +10,4 @@ glam = "0.30"
 memmap2 = "0.9.12"
 mycad-import-types = { path = "../mycad-import-types" }
 rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "a21294641e6a1cf932ff0684ad3076976cb512ff" }
-mycad-ir = { workspace = true }
+cad-ir = { workspace = true }
