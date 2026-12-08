@@ -476,9 +476,12 @@ fn visit_occurrence(
     else {
         return;
     };
-    let Some(world_transform) = document.occurrence_world_transform_in_document_units(occurrence_id) else {
+    let Some(world_transform) = occurrence_world_transform_preserving_native_units(document, occurrence_id) else {
         scene.diagnostics.push(format!(
-            "Occurrence {:?} ('{}') was not displayed because its unit conversion or world placement is unresolved.              Set valid document/definition units and affine transforms in the parser-to-IR adapter.",
+            concat!(
+                "Occurrence {:?} ('{}') was not displayed because its unit conversion or world placement is unresolved. ",
+                "Set compatible document/definition units and affine transforms in the parser-to-IR adapter."
+            ),
             occurrence_id,
             occurrence.name.as_deref().or(definition.name.as_deref()).unwrap_or("unnamed"),
         ));
