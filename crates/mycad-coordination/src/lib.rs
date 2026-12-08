@@ -303,9 +303,28 @@ pub fn closest_point_on_triangle(p:Vec3,a:Vec3,b:Vec3,c:Vec3)->Vec3{
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PointMeshMeasurement { pub closest_point:Vec3,pub distance:f64,pub triangle_index:usize,pub normal:Vec3 }
 pub fn measure_point_to_mesh(point:Vec3,model:&ModelGeometry<'_>)->Option<PointMeshMeasurement>{
+    if !point.finite(){return None;}
+    let bvh=TriangleBvh::build(model);
+    if bvh.triangle_count()==0{return None;}
     let mut best=f64::INFINITY;let mut result=None;
-    for (ti,t) in model.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
-        let q=closest_point_on_triangle(point,a,b,c);let d=(q-point).length();if d<best{best=d;result=Some(PointMeshMeasurement{closest_point:q,distance:d,triangle_index:ti,normal:(b-a).cross(c-a).normalized()});}}
+    let query=|radius:f64| {
+        if radius.is_finite(){
+            let r=Vec3::new(radius,radius,radius);
+            Aabb{min:point-r,max:point+r}
+        }else{
+            Aabb{min:Vec3::new(f64::NEG_INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY),max:Vec3::new(f64::INFINITY,f64::INFINITY,f64::INFINITY)}
+        }
+    };
+    for ti in bvh.query_aabb(query(best)){
+        let base=ti*3;
+        let (Some(a),Some(b),Some(c))=(model.indices.get(base).and_then(|i|vertex(model,*i)),model.indices.get(base+1).and_then(|i|vertex(model,*i)),model.indices.get(base+2).and_then(|i|vertex(model,*i)))else{continue;};
+        let q=closest_point_on_triangle(point,a,b,c);
+        let d=(q-point).length();
+        if d<best{
+            best=d;
+            result=Some(PointMeshMeasurement{closest_point:q,distance:d,triangle_index:ti,normal:(b-a).cross(c-a).normalized()});
+        }
+    }
     result
 }
 
