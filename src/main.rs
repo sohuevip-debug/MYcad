@@ -2402,26 +2402,6 @@ impl MyCadApp {
                 }
                 if ui.small_button("定位所选").clicked() { self.fit_selected(); }
             });
-            if ui.checkbox(&mut self.show_grid, "网格").changed() {
-                self.grid_dirty = true;
-                self.geometry_dirty = true;
-                self.render_dirty = true;
-            }
-            if ui.selectable_label(self.edge_selection_mode, "边选择").clicked() {
-                self.edge_selection_mode = !self.edge_selection_mode;
-                self.selected_face = None;
-                self.selected_edge = None;
-                if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
-                self.geometry_dirty = true;
-                self.render_dirty = true;
-            }
-            if ui.button("清除选择").clicked() {
-                self.selected_face = None;
-                self.selected_edge = None;
-                if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
-                self.geometry_dirty = true;
-                self.render_dirty = true;
-            }
         });
         ui.separator();
 
@@ -2891,15 +2871,6 @@ impl eframe::App for MyCadApp {
                                                 _ => self.measure_selected_model(),
                                             }
                                         }
-                                    }
-                                    ui.separator();
-                                    for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
-                                        if ui.add_sized([58.0, 45.0], egui::Button::new(label)).clicked() {
-                                            self.set_standard_view(view);
-                                        }
-                                    }
-                                    if ui.add_sized([76.0, 45.0], egui::Button::new("适合全部")).clicked() {
-                                        self.fit_all();
                                     }
                                     ui.separator();
                                     if ui.add_sized([76.0, 45.0], egui::Button::new(if self.edge_selection_mode { "面选择" } else { "边选择" }))
