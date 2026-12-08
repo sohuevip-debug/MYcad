@@ -21,7 +21,7 @@ impl TimeLinerTask {
     pub fn state_at(&self,when:DateTime<Utc>)->SimulationState{
         let start=parse_date(&self.planned_start);let end=parse_date(&self.planned_end);
         match (start, end) {
-            (Some(start), Some(end)) if when < start => SimulationState::NotStarted,
+            (Some(start), Some(_)) if when < start => SimulationState::NotStarted,
             (Some(_), Some(end)) if when >= end => SimulationState::Completed,
             (Some(_), Some(_)) => SimulationState::InProgress,
             (Some(start), None) => if when < start { SimulationState::NotStarted } else { SimulationState::InProgress },
