@@ -64,7 +64,8 @@ pub fn read_ms_project_xml(xml:&str)->Result<TimeLinerSchedule,String>{
 pub fn write_primavera_xer(s:&TimeLinerSchedule)->String{
  let all=s.flatten();let start=all.iter().filter_map(|t|parse_date(&t.planned_start)).min().map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
  let end=all.iter().filter_map(|t|parse_date(&t.planned_end)).max().map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
- let export_date=start.get(0..10).unwrap_or("1970-01-01");\n let mut out=format!("ERMHDR\t21.12\t{}\tPROJECT\tEXPORT\tMYcad TimeLiner\n%T\tPROJECT\n%F\tproj_id\tproj_short_name\tplan_start_date\tplan_end_date\tstatus_code\n%R\t1\t{}\t{}\t{}\tActive\n%T\tPROJWBS\n%F\twbs_id\tproj_id\tparent_wbs_id\twbs_short_name\twbs_name\n%R\t100\t1\t\tROOT\t{}\n",
+ let export_date=start.get(0..10).unwrap_or("1970-01-01");
+ let mut out=format!("ERMHDR\t21.12\t{}\tPROJECT\tEXPORT\tMYcad TimeLiner\n%T\tPROJECT\n%F\tproj_id\tproj_short_name\tplan_start_date\tplan_end_date\tstatus_code\n%R\t1\t{}\t{}\t{}\tActive\n%T\tPROJWBS\n%F\twbs_id\tproj_id\tparent_wbs_id\twbs_short_name\twbs_name\n%R\t100\t1\t\tROOT\t{}\n",
   export_date,clean(&s.name),start,end,clean(&s.name));
  let mut wr=String::new();let mut tr=String::new();let(mut wid,mut tid)=(101usize,1001usize);
  fn emit(ts:&[TimeLinerTask],parent:usize,wid:&mut usize,tid:&mut usize,wr:&mut String,tr:&mut String){
