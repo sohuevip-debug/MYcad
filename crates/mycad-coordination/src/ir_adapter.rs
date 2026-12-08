@@ -93,7 +93,7 @@ pub fn revision_metadata_for_nodes(doc:&Document,node_ids:&[NodeId])->Vec<Revisi
             element_key:source_key(node.source_id.as_ref()).unwrap_or_else(||format!("node:{}",id.0)),
             model_identity:Some(model_identity(doc)),
             class_name:Some(format!("{:?}",node.kind)),
-            transform:node.transform.matrix,
+            transform:doc.node_world_transform(*id).map(|world|world.matrix).unwrap_or(node.transform.matrix),
             properties:properties(&node.properties),
         }
     }).collect()
