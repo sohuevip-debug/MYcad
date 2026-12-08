@@ -612,8 +612,9 @@ pub fn analyze_closed_section_topology(
     for p in &geometry.vertices { if p.finite(){vertex_keys.insert(key(*p));} }
     let triangles=geometry.indices.len()/3;
     let mut report=SectionMeshTopologyReport{
-        triangle_count:triangles,
+        triangle_count:triangles+usize::from(geometry.indices.len()%3!=0),
         unique_vertex_count:vertex_keys.len(),
+        invalid_index_face_count:usize::from(geometry.indices.len()%3!=0),
         ..SectionMeshTopologyReport::default()
     };
     let mut edges:BTreeMap<((i64,i64,i64),(i64,i64,i64)),Vec<(usize,bool)>>=BTreeMap::new();
@@ -674,6 +675,7 @@ pub fn analyze_closed_section_topology(
         &&report.degenerate_face_count==0
         &&report.boundary_edge_count==0
         &&report.non_manifold_edge_count==0
+        &&report.inconsistent_winding_edge_count==0
         &&report.triangle_count>0;
     report
 }
