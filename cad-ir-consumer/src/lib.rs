@@ -414,8 +414,8 @@ fn materialize_mesh(
     let Some(source_mesh) = geometry.data.mesh() else {
         scene.diagnostics.push(format!(
             concat!(
-                "Geometry {:?} ('{}') contains B-Rep without a display tessellation; ",
-                "exact geometry is retained in cad-IR but this viewport consumer cannot ",
+                "Geometry {:?} ('{}') contains B-Rep or parametric geometry without a display tessellation; ",
+                "the exact IR representation is retained, but this viewport consumer cannot ",
                 "tessellate it yet."
             ),
             geometry_id,
