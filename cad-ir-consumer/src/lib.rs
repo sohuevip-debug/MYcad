@@ -3,12 +3,13 @@
 //! Parser crates must translate source semantics into cad_ir::Document.
 //! This crate deliberately has no dependency on any parser or source format.
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, io::Cursor};
 
-use cadrum::{Color, DVec3, Mesh};
+use cadrum::{Color, DVec3, Mesh, Solid};
 use cad_ir::{
     Document, GeometryData, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
     Transform, UnitSystem, ValidationError,
+    attributes::{AttributeOwner, NativeValue},
 };
 use cad_ir::products::{OccurrenceId, ProductDefinitionId};
 use cad_ir::relationships::{RelationshipKind, RelationshipTarget};
@@ -82,7 +83,6 @@ pub struct HybridMappingStats {
 /// The canonical B-Rep remains owned by the retained cad_ir::Document and is
 /// resolved by geometry_id; this record preserves placement and representation
 /// semantics without duplicating the topology arena.
-#[derive(Clone, Copy, Debug)]
 pub struct ConsumedExactGeometry {
     pub identity: ConsumedModelRef,
     pub geometry_id: GeometryId,
@@ -92,6 +92,9 @@ pub struct ConsumedExactGeometry {
     pub unit_scale_to_mm: Option<f64>,
     pub topology: BRepTopologyStats,
     pub hybrid_mapping: Option<HybridMappingStats>,
+    /// OCCT solids restored by the sole IR consumer from an explicitly retained
+    /// native B-Rep payload. Empty when only topology descriptors are available.
+    pub occt_solids: Vec<Solid>,
 }
 
 pub struct ConsumedScene {
@@ -234,6 +237,7 @@ fn record_exact_geometry(
         }
     };
 
+    let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
     scene.exact_geometries.push(ConsumedExactGeometry {
         identity,
         geometry_id,
@@ -254,7 +258,45 @@ fn record_exact_geometry(
             compounds: brep.compounds.len(),
         },
         hybrid_mapping,
+        occt_solids,
     });
+}
+
+/// Restore an importer-provided OCCT B-Rep payload at the consumer boundary.
+/// The byte payload is opaque to cad-IR; only this single consumer interprets it.
+fn restore_occt_brep_payload(
+    document: &Document,
+    geometry_id: GeometryId,
+    scene: &mut ConsumedScene,
+) -> Vec<Solid> {
+    let payload = document.native_attributes.iter()
+        .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
+        .filter(|set| set.namespace == "occt.brep")
+        .flat_map(|set| set.attributes.iter())
+        .find(|attribute| attribute.name == "brep_bin")
+        .and_then(|attribute| match &attribute.value {
+            NativeValue::Bytes(bytes) if !bytes.is_empty() => Some(bytes.as_slice()),
+            _ => None,
+        });
+    let Some(payload) = payload else { return Vec::new(); };
+
+    match Solid::read_brep(&mut Cursor::new(payload)) {
+        Ok(solids) if !solids.is_empty() && solids.iter().all(Solid::is_valid) => solids,
+        Ok(solids) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} has an OCCT B-Rep payload but restoration returned {} empty/invalid solid(s); exact OCCT geometry was not attached.",
+                geometry_id, solids.len()
+            ));
+            Vec::new()
+        }
+        Err(error) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT B-Rep payload could not be restored: {:?}",
+                geometry_id, error
+            ));
+            Vec::new()
+        }
+    }
 }
 
 fn materialize_mesh(
