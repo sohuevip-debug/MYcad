@@ -13,7 +13,7 @@ path = "src/main.rs"
 members = [
     ".",
     "crates/mycad-import-types",
-    "crates/cad-ir-consumer",
+    "cad-ir-consumer",
     "crates/mycad-import-rvt",
     "crates/mycad-import-rvm",
     "crates/mycad-import-vue",
@@ -42,7 +42,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 rfd = "0.18.0"
 cadrum = { workspace = true }
 cad-ir = { workspace = true }
-cad-ir-consumer = { path = "crates/cad-ir-consumer" }
+cad-ir-consumer = { path = "cad-ir-consumer" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
 mycad-import-vue = { path = "crates/mycad-import-vue" }
