@@ -2699,7 +2699,8 @@ impl eframe::App for MyCadApp {
                                     for (label, action) in [
                                         ("剖切分析", 0_u8), ("空间索引", 1), ("射线拾取", 2), ("测量", 3),
                                     ] {
-                                        if ui.add_sized([76.0, 43.0], egui::Button::new(label)).clicked() {
+                                        if ui.add_sized([76.0, 43.0], egui::Button::new(label))
+                                            .on_hover_text(if action == 0 { "在当前模型 Z 中心平面提取剖切轮廓，不修改原模型" } else { "执行空间/拾取/测量分析并在状态栏与日志显示结果" }).clicked() {
                                             match action {
                                                 0 => self.analyze_section(),
                                                 1 => self.analyze_spatial_index(),
