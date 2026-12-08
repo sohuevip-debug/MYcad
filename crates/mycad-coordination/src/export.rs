@@ -324,8 +324,9 @@ pub fn export_html(models: &[ModelGeometry<'_>]) -> Result<String, String> {
 pub fn export_html_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExportMetadata])->Result<String,String>{
     let glb = export_glb_with_metadata(models,metadata)?;
     let payload = base64(&glb);
-    let model_count = models.iter().filter(|m| !m.indices.is_empty()).count();
-    let triangle_count: usize = models.iter().map(|m| m.indices.len() / 3).sum();
+    let visible = |i:usize,m:&&ModelGeometry<'_>| metadata.get(i).is_none_or(|meta|meta.visible) && !m.indices.is_empty();
+    let model_count = models.iter().enumerate().filter(|(i,m)|visible(*i,m)).count();
+    let triangle_count: usize = models.iter().enumerate().filter(|(i,m)|visible(*i,m)).map(|(_,m)|m.indices.len()/3).sum();
     let title = html_escape("MYcad Coordination Model");
     Ok(format!(r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
