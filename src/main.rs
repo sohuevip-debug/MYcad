@@ -22,7 +22,7 @@ use mycad_coordination::{
 };
 use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes};
 use mycad_coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
-use mycad_coordination::clash_xml::serialize_navisworks_clash_report_xml;
+use mycad_coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
 
 
 fn startup_log(message: &str) {
@@ -1628,6 +1628,38 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
+    fn import_clash_matrix_xml(&mut self) {
+        if self.models.len() < 2 || self.meshes.len() != self.models.len() {
+            self.status = "导入碰撞报告前请先加载对应的模型".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new().add_filter("Navisworks Clash Report XML", &["xml"]).pick_file() else { return; };
+        let xml = match std::fs::read_to_string(&path) {
+            Ok(value) => value,
+            Err(error) => {
+                self.status = format!("读取碰撞 XML 失败：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        let views = self.current_model_views();
+        let metadata = self.current_clash_metadata();
+        match parse_navisworks_clash_report_xml(&xml, &views, &metadata) {
+            Ok(matrix) => {
+                let total = matrix.total_clashes();
+                let tests = matrix.cells.len();
+                self.clash_matrix = Some(matrix);
+                self.clash_groups.clear();
+                self.status = format!("已导入 Navisworks 碰撞报告：{tests} 个检测单元，{total} 条结果");
+                self.log(format!("{}：{}", self.status, path.display()));
+            }
+            Err(error) => {
+                self.status = format!("Navisworks 碰撞 XML 解析失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn export_clash_matrix_report(&mut self, format: &str) {
         let Some(matrix) = self.clash_matrix.as_ref() else {
             self.status = "请先执行碰撞矩阵，再导出报告".into();
@@ -2816,14 +2848,15 @@ impl eframe::App for MyCadApp {
                                         if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
                                         ui.label(egui::RichText::new("导出").size(10.0).weak());
                                     });
-                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3)] {
+                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3), ("导入Clash XML", 4)] {
                                         if ui.add_sized([88.0, 43.0], egui::Button::new(label))
                                             .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按接触点邻近关系聚类当前矩阵结果", 2 => "导出独立 HTML 碰撞报告", _ => "导出 Navisworks Clash Report XML" }).clicked() {
                                             match action {
                                                 0 => self.analyze_clash_matrix(),
                                                 1 => self.group_clash_matrix_results(),
                                                 2 => self.export_clash_matrix_report("HTML"),
-                                                _ => self.export_clash_matrix_report("Navisworks XML"),
+                                                3 => self.export_clash_matrix_report("Navisworks XML"),
+                                                _ => self.import_clash_matrix_xml(),
                                             }
                                         }
                                     }
