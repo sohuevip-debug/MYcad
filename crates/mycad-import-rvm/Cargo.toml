@@ -9,5 +9,5 @@ cadrum = { workspace = true }
 glam = "0.30"
 memmap2 = "0.9.12"
 mycad-import-types = { path = "../mycad-import-types" }
-rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "7a628521df2e00496ff553dc68823cdd15212851" }
+rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "aa409f2cbe2b9a4a4675cb3bd597d93323a94b41 }
 cad-ir = { workspace = true }
