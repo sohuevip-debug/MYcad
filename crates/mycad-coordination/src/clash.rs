@@ -61,13 +61,13 @@ fn duplicate_geometry(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool {
     }
     tris(a,tol)==tris(b,tol)
 }
-fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,meta:&[ClashElementMetadata])->bool{
+fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,test_type:ClashTestType,meta:&[ClashElementMetadata])->bool{
     let ma=meta.get(a);let mb=meta.get(b);
     match rule{
         ClashRule::IgnoreSameLayer=>ma.and_then(|m|m.layer.as_ref()).zip(mb.and_then(|m|m.layer.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
         ClashRule::IgnoreSameGroup=>ma.and_then(|m|m.group_key.as_ref()).zip(mb.and_then(|m|m.group_key.as_ref())).is_some_and(|(x,y)|x==y),
         ClashRule::IgnoreSameModel=>ma.and_then(|m|m.model_name.as_ref()).zip(mb.and_then(|m|m.model_name.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
-        ClashRule::IgnoreMinPenetration{threshold}=>d.abs()<threshold.max(0.0),
+        // Hard contacts currently expose no signed penetration depth; never discard them based on the placeholder zero.\n        ClashRule::IgnoreMinPenetration{threshold}=>test_type!=ClashTestType::Hard&&d.abs()<threshold.max(0.0),
         ClashRule::IgnorePropertyEquals{name,value}=>{
             let get=|m:Option<&ClashElementMetadata>|m.and_then(|x|x.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v));
             get(ma).zip(get(mb)).is_some_and(|(x,y)|x==y&&value.as_ref().is_none_or(|v|x==v))
@@ -107,7 +107,7 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
             if let Some((point,distance,ta,tb))=candidate{out.push(ClashPairResult{model_a:a,model_b:b,triangle_a:ta,triangle_b:tb,point,distance,test_type:options.test_type});}
         }}
     }
-    out.into_iter().filter(|c|!options.rules.iter().any(|r|ignored(r,c.model_a,c.model_b,c.distance,metadata))).collect()
+    out.into_iter().filter(|c|!options.rules.iter().any(|r|ignored(r,c.model_a,c.model_b,c.distance,c.test_type,metadata))).collect()
 }
 
 #[cfg(test)]
