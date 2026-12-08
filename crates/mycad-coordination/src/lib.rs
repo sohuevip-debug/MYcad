@@ -175,3 +175,104 @@ mod tests {
     #[test] fn closest_point_clamps_to_triangle_vertex(){let q=closest_point_on_triangle(Vec3::new(-1.0,-1.0,0.0),Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0));assert_eq!(q,Vec3::ZERO);}
     #[test] fn aabb_ray_handles_parallel_axes(){let b=Aabb{min:Vec3::ZERO,max:Vec3::new(1.0,1.0,1.0)};assert!(b.ray_entry(Vec3::new(-1.0,0.5,0.5),Vec3::new(1.0,0.0,0.0),100.0).is_some());assert!(b.ray_entry(Vec3::new(-1.0,2.0,0.5),Vec3::new(1.0,0.0,0.0),100.0).is_none());}
 }
+
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionPlane { pub normal:Vec3, pub distance:f64, pub enabled:bool }
+impl SectionPlane {
+    /// Retains points satisfying normal·point >= distance.
+    pub fn new(normal:Vec3,distance:f64)->Option<Self>{let len=normal.length();if !normal.finite()||!distance.is_finite()||len<1e-12{return None;}Some(Self{normal:normal/len,distance:distance/len,enabled:true})}
+    pub fn signed_distance(self,p:Vec3)->f64{self.normal.dot(p)-self.distance}
+}
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClippedGeometry { pub vertices:Vec<Vec3>,pub indices:Vec<usize>,pub source_triangles:Vec<usize> }
+fn clip_polygon_against_plane(poly:&[Vec3],plane:SectionPlane,tol:f64)->Vec<Vec3>{
+    if poly.is_empty(){return Vec::new();}let mut out=Vec::new();
+    let mut prev=*poly.last().unwrap();let mut dp=plane.signed_distance(prev);let mut prev_in=dp>=-tol;
+    for &cur in poly {let dc=plane.signed_distance(cur);let cur_in=dc>=-tol;
+        if cur_in!=prev_in {let denom=dp-dc;let t=if denom.abs()>1e-15{(dp/denom).clamp(0.0,1.0)}else{0.5};out.push(prev+(cur-prev)*t);}
+        if cur_in{out.push(cur);}prev=cur;dp=dc;prev_in=cur_in;
+    }out
+}
+/// Clips triangle meshes by one or more half-space planes. Each output triangle
+/// records the source triangle index so face selection and material metadata can be retained.
+pub fn clip_model(model:&ImportedModel,planes:&[SectionPlane])->ClippedGeometry{
+    let active:Vec<_>=planes.iter().copied().filter(|p|p.enabled).collect();
+    let mut out=ClippedGeometry{vertices:Vec::new(),indices:Vec::new(),source_triangles:Vec::new()};
+    for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){
+        let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
+        let mut poly=vec![a,b,c];for plane in &active{poly=clip_polygon_against_plane(&poly,*plane,1e-7);if poly.len()<3{break;}}
+        if poly.len()<3{continue;}
+        for i in 1..poly.len()-1{let base=out.vertices.len();out.vertices.extend([poly[0],poly[i],poly[i+1]]);out.indices.extend([base,base+1,base+2]);out.source_triangles.push(ti);}
+    }out
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ClashKind { Hard }
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClashResult { pub model_a:usize,pub model_b:usize,pub triangle_a:usize,pub triangle_b:usize,pub point:Vec3 }
+fn triangle_bounds(a:Vec3,b:Vec3,c:Vec3)->Aabb{Aabb{min:a.min(b).min(c),max:a.max(b).max(c)}}
+fn separated_on_axis(axis:Vec3,a:[Vec3;3],b:[Vec3;3],tol:f64)->bool{
+    let l2=axis.length_squared();if l2<1e-20{return false;}let mut amin=f64::INFINITY;let mut amax=f64::NEG_INFINITY;let mut bmin=f64::INFINITY;let mut bmax=f64::NEG_INFINITY;
+    for p in a{let v=p.dot(axis);amin=amin.min(v);amax=amax.max(v);}for p in b{let v=p.dot(axis);bmin=bmin.min(v);bmax=bmax.max(v);}
+    let margin=tol*l2.sqrt();amax<bmin-margin||bmax<amin-margin
+}
+/// Triangle/triangle SAT test. Includes face normals, edge cross products and
+/// in-plane edge normals for coplanar triangles.
+pub fn triangles_intersect(a:[Vec3;3],b:[Vec3;3],tolerance:f64)->bool{
+    if a.iter().chain(b.iter()).any(|p|!p.finite()){return false;}
+    let ea=[a[1]-a[0],a[2]-a[1],a[0]-a[2]];let eb=[b[1]-b[0],b[2]-b[1],b[0]-b[2]];
+    let na=ea[0].cross(ea[1]);let nb=eb[0].cross(eb[1]);let tol=tolerance.max(0.0);
+    if separated_on_axis(na,a,b,tol)||separated_on_axis(nb,a,b,tol){return false;}
+    for x in ea{for y in eb{if separated_on_axis(x.cross(y),a,b,tol){return false;}}}
+    if na.length_squared()>1e-20{for e in ea{if separated_on_axis(na.cross(e),a,b,tol){return false;}}}
+    if nb.length_squared()>1e-20{for e in eb{if separated_on_axis(nb.cross(e),a,b,tol){return false;}}}
+    true
+}
+/// Broad-phase BVH candidate search followed by triangle-level SAT. Results are
+/// deterministic and contain each unordered model pair only once.
+pub fn detect_hard_clashes(models:&[ImportedModel],tolerance:f64)->Vec<ClashResult>{
+    let index=SpatialIndex::build(models);let mut out=Vec::new();let tol=tolerance.max(0.0);
+    for (ia,ma) in models.iter().enumerate(){
+        let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
+        let expanded=Aabb{min:ba.min-Vec3::new(tol,tol,tol),max:ba.max+Vec3::new(tol,tol,tol)};
+        for ib in index.query_aabb(expanded){if ib<=ia{continue;}let mb=&models[ib];
+            for (ta,tri_a) in ma.mesh.indices.chunks_exact(3).enumerate(){
+                let (Some(a0),Some(a1),Some(a2))=(vertex(ma,tri_a[0]),vertex(ma,tri_a[1]),vertex(ma,tri_a[2]))else{continue;};
+                let tri_box=triangle_bounds(a0,a1,a2);
+                for (tb,tri_b) in mb.mesh.indices.chunks_exact(3).enumerate(){
+                    let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
+                    if !tri_box.intersects(triangle_bounds(b0,b1,b2)){continue;}
+                    if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
+                        out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(a0+a1+a2+b0+b1+b2)/6.0});
+                    }
+                }
+            }
+        }
+    }out
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DiffKind { Added,Removed,Modified,Unchanged }
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct ModelDiff { pub kind:DiffKind,pub key:String,pub baseline_index:Option<usize>,pub revision_index:Option<usize> }
+fn stable_model_key(m:&ImportedModel)->String{
+    if !m.hierarchy_keys.is_empty(){m.hierarchy_keys.join("/") }else{m.name.clone()}
+}
+fn geometry_equivalent(a:&ImportedModel,b:&ImportedModel,tol:f64)->bool{
+    if a.mesh.vertices.len()!=b.mesh.vertices.len()||a.mesh.indices!=b.mesh.indices{return false;}
+    a.mesh.vertices.iter().zip(&b.mesh.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
+}
+/// Geometry-only revision diff. Stable hierarchy keys are preferred; property
+/// record comparison can be layered on when importers expose a shared property schema.
+pub fn diff_models(baseline:&[ImportedModel],revision:&[ImportedModel],tolerance:f64)->Vec<ModelDiff>{
+    use std::collections::{HashMap,VecDeque};let mut old:HashMap<String,VecDeque<usize>>=HashMap::new();
+    for (i,m) in baseline.iter().enumerate(){old.entry(stable_model_key(m)).or_default().push_back(i);}
+    let mut result=Vec::new();let mut matched=vec![false;baseline.len()];
+    for (ri,m) in revision.iter().enumerate(){let key=stable_model_key(m);
+        if let Some(queue)=old.get_mut(&key){if let Some(bi)=queue.pop_front(){matched[bi]=true;let kind=if geometry_equivalent(&baseline[bi],m,tolerance.max(0.0)){DiffKind::Unchanged}else{DiffKind::Modified};result.push(ModelDiff{kind,key,baseline_index:Some(bi),revision_index:Some(ri)});continue;}}
+        result.push(ModelDiff{kind:DiffKind::Added,key,baseline_index:None,revision_index:Some(ri)});
+    }
+    for (bi,m) in baseline.iter().enumerate(){if !matched[bi]{result.push(ModelDiff{kind:DiffKind::Removed,key:stable_model_key(m),baseline_index:Some(bi),revision_index:None});}}
+    result
+}
