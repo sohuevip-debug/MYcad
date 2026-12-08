@@ -1595,7 +1595,7 @@ impl MyCadApp {
             ("工艺设备", &["process", "equipment", "vessel", "pump", "compressor", "工艺", "设备", "泵", "容器"]),
         ];
         for (category, tokens) in categories {
-            if tokens.iter().any(|token| text.contains(&token.to_ascii_lowercase())) {
+            if tokens.iter().any(|token| text.contains(*token)) {
                 return category.to_string();
             }
         }
