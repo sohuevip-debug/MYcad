@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use mycad_ir::{Document, PropertyValue, UnitSystem};
-use mycad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
+use cad_ir::{Document, PropertyValue, UnitSystem};
+use cad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
