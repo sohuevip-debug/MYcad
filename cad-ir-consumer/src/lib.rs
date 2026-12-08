@@ -499,15 +499,27 @@ fn reconstruct_parametric_solids(
     parametric: &cad_ir::ParametricGeometry,
 ) -> Result<Vec<Solid>, String> {
     let origin = DVec3::from_array(parametric.origin);
-    let axis = DVec3::from_array(parametric.axis)
-        .try_normalize()
-        .ok_or_else(|| "axis is zero or non-finite".to_string())?;
-    let reference = DVec3::from_array(parametric.reference_direction)
-        .try_normalize()
-        .ok_or_else(|| "reference direction is zero or non-finite".to_string())?;
-    if axis.cross(reference).length_squared() <= 1.0e-16 {
-        return Err("axis and reference direction are parallel".into());
+    if !origin.is_finite() {
+        return Err("origin is non-finite".into());
     }
+    let axis = if parametric.kind == cad_ir::ParametricGeometryKind::Sphere {
+        DVec3::Z
+    } else {
+        DVec3::from_array(parametric.axis)
+            .try_normalize()
+            .ok_or_else(|| "axis is zero or non-finite".to_string())?
+    };
+    let reference = if parametric.kind == cad_ir::ParametricGeometryKind::Box {
+        let reference = DVec3::from_array(parametric.reference_direction)
+            .try_normalize()
+            .ok_or_else(|| "reference direction is zero or non-finite".to_string())?;
+        if axis.cross(reference).length_squared() <= 1.0e-16 {
+            return Err("axis and reference direction are parallel".into());
+        }
+        reference
+    } else {
+        DVec3::X
+    };
 
     let mut solid = match parametric.kind {
         cad_ir::ParametricGeometryKind::Box => {
@@ -650,7 +662,7 @@ fn materialize_mesh(
         return None;
     };
     let Some(source_mesh) = geometry.data.mesh() else {
-        if let Some(mesh) = materialize_occt_payload_mesh(
+        if let Some(mesh) = materialize_exact_geometry_mesh(
             document, geometry_id, world_transform, occt_solids_cache,
             occt_restore_attempted, occt_mesh_cache, scene, &material_for_triangle,
         ) {
@@ -763,10 +775,10 @@ fn materialize_mesh(
 
 
 
-/// Tessellate an exact OCCT payload at the single IR-consumer boundary.
+/// Tessellate a restored exact OCCT or reconstructed parametric solid at the single consumer boundary.
 /// The returned mesh is transformed into world coordinates and millimeters,
 /// matching the ordinary IR mesh path. The source B-Rep remains unmodified.
-fn materialize_occt_payload_mesh(
+fn materialize_exact_geometry_mesh(
     document: &Document,
     geometry_id: GeometryId,
     world_transform: &Transform,
@@ -847,7 +859,7 @@ fn materialize_occt_payload_mesh(
     let determinant = a * c00 + b * c01 + c * c02;
     if !determinant.is_finite() || determinant.abs() <= f64::EPSILON {
         scene.diagnostics.push(format!(
-            "Geometry {:?} OCCT B-Rep has a singular world transform; exact mesh display was skipped.",
+            "Geometry {:?} exact solid has a singular world transform; mesh display was skipped.",
             geometry_id
         ));
         return None;
