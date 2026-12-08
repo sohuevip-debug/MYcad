@@ -64,11 +64,17 @@ fn geometry_changed(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
  let t=tol.max(0.0);a.vertices.iter().zip(b.vertices).any(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz>t*t})
 }
 fn compare_properties(a:Option<&RevisionElementMetadata>,b:Option<&RevisionElementMetadata>)->Vec<PropertyChange>{
- let mut names=std::collections::BTreeSet::new();if let Some(x)=a{names.extend(x.properties.keys().cloned());}if let Some(x)=b{names.extend(x.properties.keys().cloned());}
- names.into_iter().filter_map(|name|{
-  let old=a.and_then(|x|x.properties.get(&name)).cloned();let new=b.and_then(|x|x.properties.get(&name)).cloned();if old==new{return None;}
-  let kind=match(&old,&new){(None,Some(_))=>PropertyChangeKind::Added,(Some(_),None)=>PropertyChangeKind::Removed,_=>PropertyChangeKind::Modified};
-  Some(PropertyChange{name,old_value:old,new_value:new,kind})
+ let mut old=BTreeMap::new();let mut new=BTreeMap::new();
+ if let Some(meta)=a{for(name,value)in &meta.properties{old.insert(name.to_ascii_lowercase(),(name.clone(),value.clone()));}}
+ if let Some(meta)=b{for(name,value)in &meta.properties{new.insert(name.to_ascii_lowercase(),(name.clone(),value.clone()));}}
+ let names:std::collections::BTreeSet<_>=old.keys().chain(new.keys()).cloned().collect();
+ names.into_iter().filter_map(|key|{
+  let before=old.get(&key);let after=new.get(&key);
+  let old_value=before.map(|x|x.1.clone());let new_value=after.map(|x|x.1.clone());
+  if old_value==new_value{return None;}
+  let name=after.map(|x|x.0.clone()).or_else(||before.map(|x|x.0.clone())).unwrap_or(key);
+  let kind=match(&old_value,&new_value){(None,Some(_))=>PropertyChangeKind::Added,(Some(_),None)=>PropertyChangeKind::Removed,_=>PropertyChangeKind::Modified};
+  Some(PropertyChange{name,old_value,new_value,kind})
  }).collect()
 }
 fn compare_transform(a:Option<&RevisionElementMetadata>,b:Option<&RevisionElementMetadata>,tol:f64)->(bool,Vec3){
