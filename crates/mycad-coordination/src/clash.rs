@@ -109,7 +109,7 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
             if let Some((point,distance,ta,tb))=candidate{out.push(ClashPairResult{model_a:a,model_b:b,triangle_a:ta,triangle_b:tb,point,distance,test_type:options.test_type});}
         }}
     }
-    out.into_iter().filter(|c|!options.rules.iter().any(|r|ignored(r,c.model_a,c.model_b,c.distance,c.test_type,metadata))).collect()
+    out.into_iter().filter(|c|!options.rules.iter().any(|r|ignored(r,c.model_a,c.model_b,c.distance,metadata))).collect()
 }
 
 #[cfg(test)]
