@@ -89,7 +89,7 @@ pub fn export_obj_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExpor
         if meta.is_some_and(|m|!m.visible)||model.indices.is_empty(){continue;}
         let name=obj_comment_value(&export_name(model,meta));
         let mat=safe_material_name(&material_key(model,meta));materials.insert(mat.clone(),export_color(meta));
-        obj.push_str(&format!("\no {}\n",name.replace(['\\n','\\r']," ")));
+        obj.push_str(&format!("\no {}\n",name));
         if let Some(meta)=meta {
             if let Some(id)=meta.stable_id.as_deref().filter(|v|!v.trim().is_empty()) {
                 obj.push_str(&format!("# stable_id: {}\n",obj_comment_value(id)));
