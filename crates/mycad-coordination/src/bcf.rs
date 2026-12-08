@@ -169,7 +169,7 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     let selection = topic.components.iter().filter(|c| !c.ifc_guid.trim().is_empty()).map(component_xml).collect::<String>();
     let coloring = topic.components.iter().filter_map(|c| {
         let [r,g,b]=c.color?;let component=component_xml(c);
-        Some(format!("<Color Color=\"#{r:02X}{g:02X}{b:02X}\">{component}</Color>"))
+        Some(format!("<Color Color=\"{r:02X}{g:02X}{b:02X}\">{component}</Color>"))
     }).collect::<String>();
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
