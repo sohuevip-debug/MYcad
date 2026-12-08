@@ -276,3 +276,23 @@ pub fn diff_models(baseline:&[ImportedModel],revision:&[ImportedModel],tolerance
     for (bi,m) in baseline.iter().enumerate(){if !matched[bi]{result.push(ModelDiff{kind:DiffKind::Removed,key:stable_model_key(m),baseline_index:Some(bi),revision_index:None});}}
     result
 }
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    #[test] fn triangle_sat_detects_crossing_triangles(){
+        let a=[Vec3::new(-1.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        let b=[Vec3::new(0.0,0.25,-1.0),Vec3::new(0.0,0.25,1.0),Vec3::new(0.0,1.25,0.0)];
+        assert!(triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn triangle_sat_rejects_separated_coplanar_triangles(){
+        let a=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        let b=[Vec3::new(2.0,0.0,0.0),Vec3::new(3.0,0.0,0.0),Vec3::new(2.0,1.0,0.0)];
+        assert!(!triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn section_plane_keeps_the_positive_half_space(){
+        let p=SectionPlane::new(Vec3::new(0.0,0.0,2.0),4.0).unwrap();
+        assert!((p.signed_distance(Vec3::new(0.0,0.0,3.0))-1.0).abs()<1e-10);
+        assert!(clip_polygon_against_plane(&[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)],p,1e-7).is_empty());
+    }
+}
