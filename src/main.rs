@@ -1812,7 +1812,7 @@ impl MyCadApp {
             name: item.name.clone(),
             hierarchy_keys: item.hierarchy_keys.clone(),
             bounds: item.bounds,
-            mesh: Mesh { vertices: mesh.vertices.clone(), indices: mesh.indices.clone() },
+            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
         }).collect());
         self.status = format!("已保存版本基线：{} 个构件。打开新版本后点击“版本比较”", self.models.len());
         self.log(self.status.clone());
