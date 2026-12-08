@@ -12,7 +12,8 @@ fn parse_date(s:&str)->Option<chrono::DateTime<chrono::Utc>>{
  .or_else(||chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%dT%H:%M:%S").ok().map(|d|chrono::DateTime::from_naive_utc_and_offset(d,chrono::Utc)))
  .or_else(||chrono::NaiveDate::parse_from_str(s,"%Y-%m-%d").ok().and_then(|d|d.and_hms_opt(0,0,0)).map(|d|chrono::DateTime::from_naive_utc_and_offset(d,chrono::Utc)))
 }
-fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}\nfn duration_hours(start:&str,end:&str)->f64{match(parse_date(start),parse_date(end)){(Some(a),Some(b))=>(b-a).num_seconds().max(0) as f64/3600.0,_=>0.0}}
+fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}
+fn duration_hours(start:&str,end:&str)->f64{match(parse_date(start),parse_date(end)){(Some(a),Some(b))=>(b-a).num_seconds().max(0) as f64/3600.0,_=>0.0}}
 fn from_xer_date(s:&str)->String{chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()}
 
 /// Serialize a schedule to Microsoft Project XML. Nested tasks use OutlineLevel;
