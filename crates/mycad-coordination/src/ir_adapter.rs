@@ -212,7 +212,7 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
 
 /// Materialize one placed product occurrence in document-world coordinates.
 /// The occurrence must reference a definition that owns the requested geometry.
-pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
     let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
     let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
     if !definition.geometries.contains(&geometry_id){return None;}
