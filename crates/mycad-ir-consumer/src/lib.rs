@@ -439,6 +439,7 @@ fn visit_occurrence(
                 occurrence_id, *geometry_id, triangle
             ).map(|resolved| resolved.material)
                 .or_else(|| material_association_for_source(document, occurrence.source_id.as_ref()))
+                .or_else(|| material_association_for_source(document, definition.source_id.as_ref()))
                 .or_else(|| material_association_for_geometry(document, *geometry_id))
                 .or_else(|| material_association_for_source(document, geometry.source_id.as_ref())),
         ) else { continue; };
