@@ -11,7 +11,7 @@ Navifuse is a native Rust desktop engineering-model viewer and coordination appl
 - Model inspection, measurement, clash detection and coordination workflows
 - IFC and BCF exchange, clash reports, revision comparison, and TimeLiner-related workflows
 
-The `cad-IR` integration is in progress. The current RVM, RVT, VUE, and NWD/NWC adapters still expose the transitional `ImportedModel` representation; they must be migrated and validated before the application can claim a fully unified `cad-IR Document` pipeline. The `cadmpeg` adapter is excluded from the workspace pending migration, and the Inventor adapter is intentionally paused.
+Navifuse consumes the canonical `cad-ir` crate through one format-neutral `cad-ir-consumer`. Parser adapters for RVM, RVT, VUE, and NWD/NWC produce `cad_ir::Document`; Inventor remains excluded and paused.
 
 See [IR-CONSUMER-MIGRATION.md](IR-CONSUMER-MIGRATION.md) for the verified hand-off, target architecture, migration order and acceptance criteria.
 
