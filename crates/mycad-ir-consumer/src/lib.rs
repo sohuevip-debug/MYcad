@@ -49,7 +49,10 @@ pub struct ConsumedModel {
 
 pub struct ConsumedScene {
     pub source_format: SourceFormat,
+    /// Units declared by the source document.
     pub units: UnitSystem,
+    /// Units used by viewport meshes: millimeters when source units are known, otherwise raw/unknown.
+    pub viewport_units: UnitSystem,
     pub models: Vec<ConsumedModel>,
     pub diagnostics: Vec<String>,
 }
@@ -67,6 +70,11 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
     let mut scene = ConsumedScene {
         source_format: document.source.format,
         units: document.units,
+        viewport_units: if document.units.convert_length(1.0, UnitSystem::Millimeter).is_some() {
+            UnitSystem::Millimeter
+        } else {
+            UnitSystem::Unknown
+        },
         models: Vec::new(),
         diagnostics: document.diagnostics.iter().map(|item| {
             format!("{:?} [{}]: {}", item.severity, item.code, item.message)
@@ -173,8 +181,18 @@ fn materialize_mesh(
         return None;
     }
 
+    // Navifuse's coordination and measurement APIs use millimeters. Convert
+    // known document units once at the consumer boundary; for Unknown, retain
+    // raw coordinates and keep unit-calibrated operations disabled upstream.
+    let coordinate_scale = document.units
+        .convert_length(1.0, UnitSystem::Millimeter)
+        .unwrap_or(1.0);
     let vertices: Vec<DVec3> = mesh.positions.iter()
-        .map(|point| DVec3::new(point[0], point[1], point[2]))
+        .map(|point| DVec3::new(
+            point[0] * coordinate_scale,
+            point[1] * coordinate_scale,
+            point[2] * coordinate_scale,
+        ))
         .collect();
     let (min, max) = vertices.iter().fold(
         (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
@@ -237,6 +255,58 @@ fn materialize_mesh(
     ))
 }
 
+
+
+/// Compose occurrence transforms even when every participating unit is Unknown.
+/// This preserves relative placement in the source's native coordinate system
+/// without guessing a physical unit. Mixed known/unknown units remain unresolved.
+fn occurrence_world_transform_preserving_native_units(
+    document: &Document,
+    occurrence_id: OccurrenceId,
+) -> Option<Transform> {
+    let mut chain = Vec::new();
+    let mut visited = HashSet::new();
+    let mut cursor = Some(occurrence_id);
+    while let Some(current) = cursor {
+        if !visited.insert(current) {
+            return None;
+        }
+        let occurrence = document.occurrences.iter().find(|item| item.id == current)?;
+        if !occurrence.transform.is_affine() {
+            return None;
+        }
+        chain.push(occurrence);
+        cursor = occurrence.parent;
+    }
+
+    let mut world = Transform::IDENTITY;
+    for occurrence in chain.iter().rev() {
+        let child_units = document.product_definition_units(occurrence.definition)?;
+        let parent_units = match occurrence.parent {
+            Some(parent_id) => document.occurrence_definition_units(parent_id)?,
+            None => document.units,
+        };
+        let unit_scale = if child_units == UnitSystem::Unknown && parent_units == UnitSystem::Unknown {
+            1.0
+        } else {
+            child_units.convert_length(1.0, parent_units)?
+        };
+        let mut local = occurrence.transform;
+        for column in 0..3 {
+            for row in 0..3 {
+                local.matrix[column * 4 + row] *= unit_scale;
+            }
+        }
+        if !local.is_affine() {
+            return None;
+        }
+        world = world.compose(&local);
+        if !world.is_affine() {
+            return None;
+        }
+    }
+    Some(world)
+}
 
 fn material_association_for_target(
     document: &Document,
