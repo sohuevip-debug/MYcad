@@ -556,6 +556,88 @@ pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tole
     SectionContours{segment_count:edges.len(),polylines,diagnostics}
 }
 
+/// Triangulated cap generated from a single simple closed section loop.
+/// Holes and self-intersecting contours are deliberately rejected rather than filled incorrectly.
+#[derive(Clone,Debug,PartialEq)]
+pub struct SectionCap {
+    pub vertices:Vec<Vec3>,
+    pub indices:Vec<usize>,
+    pub source_loop_index:usize,
+    pub normal:Vec3,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SectionCapError {
+    OpenContour,
+    TooFewVertices,
+    Degenerate,
+    SelfIntersecting,
+}
+fn orient2(a:(f64,f64),b:(f64,f64),c:(f64,f64))->f64{
+    (b.0-a.0)*(c.1-a.1)-(b.1-a.1)*(c.0-a.0)
+}
+fn point_in_triangle_2d(p:(f64,f64),a:(f64,f64),b:(f64,f64),c:(f64,f64),eps:f64)->bool{
+    let x=orient2(a,b,p);let y=orient2(b,c,p);let z=orient2(c,a,p);
+    (x>=-eps&&y>=-eps&&z>=-eps)||(x<=eps&&y<=eps&&z<=eps)
+}
+fn segments_intersect_2d(a:(f64,f64),b:(f64,f64),c:(f64,f64),d:(f64,f64),eps:f64)->bool{
+    let o1=orient2(a,b,c);let o2=orient2(a,b,d);let o3=orient2(c,d,a);let o4=orient2(c,d,b);
+    o1*o2 < -eps*eps && o3*o4 < -eps*eps
+}
+/// Ear-clips one simple closed contour. The caller should classify outer loops
+/// and holes before invoking this function; each supplied loop is capped independently.
+pub fn triangulate_section_loop(line:&[Vec3],normal:Vec3,tolerance:f64)->Result<SectionCap,SectionCapError>{
+    let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
+    let n=normal.normalized();
+    if n.length_squared()==0.0{return Err(SectionCapError::Degenerate);}
+    if line.len()<4 || (line[0]-line[line.len()-1]).length()>tol{return Err(SectionCapError::OpenContour);}
+    let mut points=line[..line.len()-1].to_vec();
+    let mut cleaned=Vec::new();
+    for p in points.drain(..){
+        if !p.finite(){return Err(SectionCapError::Degenerate);}
+        if cleaned.last().map_or(true,|q: &Vec3|(*q-p).length()>tol){cleaned.push(p);}
+    }
+    if cleaned.len()>2&&(cleaned[0]-cleaned[cleaned.len()-1]).length()<=tol{cleaned.pop();}
+    if cleaned.len()<3{return Err(SectionCapError::TooFewVertices);}
+    let axis=if n.x.abs()<=n.y.abs()&&n.x.abs()<=n.z.abs(){Vec3::new(1.0,0.0,0.0)}else if n.y.abs()<=n.z.abs(){Vec3::new(0.0,1.0,0.0)}else{Vec3::new(0.0,0.0,1.0)};
+    let u=n.cross(axis).normalized();let v=n.cross(u).normalized();
+    let origin=cleaned[0];
+    let projected:Vec<(f64,f64)>=cleaned.iter().map(|p|{let d=*p-origin;(d.dot(u),d.dot(v))}).collect();
+    let mut area=0.0;
+    for i in 0..projected.len(){let a=projected[i];let b=projected[(i+1)%projected.len()];area+=a.0*b.1-b.0*a.1;}
+    if area.abs()<=tol*tol{return Err(SectionCapError::Degenerate);}
+    let count=projected.len();
+    for i in 0..count{let i2=(i+1)%count;for j in i+1..count{let j2=(j+1)%count;if i==j||i2==j||j2==i{continue;}if segments_intersect_2d(projected[i],projected[i2],projected[j],projected[j2],tol*tol){return Err(SectionCapError::SelfIntersecting);}}}
+    let ccw=area>0.0;
+    let mut remaining:Vec<usize>=(0..count).collect();
+    if !ccw{remaining.reverse();}
+    let mut indices=Vec::with_capacity((count-2)*3);
+    let mut guard=0usize;
+    while remaining.len()>3&&guard<count*count{
+        guard+=1;let mut ear=None;
+        for k in 0..remaining.len(){
+            let ia=remaining[(k+remaining.len()-1)%remaining.len()];
+            let ib=remaining[k];
+            let ic=remaining[(k+1)%remaining.len()];
+            if orient2(projected[ia],projected[ib],projected[ic])<=tol*tol{continue;}
+            let contains=remaining.iter().copied().filter(|i|*i!=ia&&*i!=ib&&*i!=ic).any(|i|point_in_triangle_2d(projected[i],projected[ia],projected[ib],projected[ic],tol*tol));
+            if !contains{ear=Some((k,ia,ib,ic));break;}
+        }
+        let Some((k,a,b,c))=ear else{return Err(SectionCapError::Degenerate);};
+        indices.extend([a,b,c]);remaining.remove(k);
+    }
+    if remaining.len()!=3{return Err(SectionCapError::Degenerate);}
+    indices.extend([remaining[0],remaining[1],remaining[2]]);
+    if !ccw{for tri in indices.chunks_exact_mut(3){tri.swap(1,2);}}
+    Ok(SectionCap{vertices:cleaned,indices,source_loop_index:0,normal:n})
+}
+/// Attempts to cap every closed contour independently. This intentionally does
+/// not guess hole nesting: callers must omit inner loops until loop classification is available.
+pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:f64)->Vec<Result<SectionCap,SectionCapError>>{
+    contours.polylines.iter().enumerate().filter(|(_,line)|line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tolerance.max(1e-10)).map(|(index,line)|{
+        triangulate_section_loop(line,normal,tolerance).map(|mut cap|{cap.source_loop_index=index;cap})
+    }).collect()
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum ClashKind { Hard }
 #[derive(Clone,Debug,PartialEq)]
