@@ -205,9 +205,11 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
     let mesh=ir_triangle_mesh(doc,id)?;
     if mesh.indices.len()%3!=0||mesh.indices.iter().any(|&i|i as usize>=mesh.positions.len()){return None;}
     let vertices=mesh.positions.iter().map(|p|cadrum::DVec3::new(p[0],p[1],p[2])).collect::<Vec<_>>();
+    let normals=if mesh.normals.len()==vertices.len(){mesh.normals.iter().map(|n|cadrum::DVec3::new(n[0],n[1],n[2])).collect()}else{Vec::new()};
     let indices=mesh.indices.iter().map(|&i|i as usize).collect::<Vec<_>>();
+    let face_ids=if mesh.source_face_ids.len()==indices.len()/3{mesh.source_face_ids.clone()}else{Vec::new()};
     let bounds=crate::Aabb::from_points(vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z)))?;
-    Some(IrMeshModel{name:geometry.name.clone().or_else(||source_key(geometry.source_id.as_ref())).unwrap_or_else(||format!("Geometry {}",id.0)),hierarchy_keys,bounds,mesh:cadrum::Mesh{vertices,indices}})
+    Some(IrMeshModel{name:geometry.name.clone().or_else(||source_key(geometry.source_id.as_ref())).unwrap_or_else(||format!("Geometry {}",id.0)),hierarchy_keys,bounds,mesh:cadrum::Mesh{vertices,normals,indices,face_ids,colormap:std::collections::HashMap::new(),edges:Vec::new()}})
 }
 
 /// Materialize one placed product occurrence in document-world coordinates.
