@@ -9,4 +9,4 @@ cadrum = { workspace = true }
 glam = "0.30"
 mycad-import-types = { path = "../mycad-import-types" }
 vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "ebf9d319cc70b9ca4e10d7cac85434584fcd8d44", features = ["mycad-ir-bridge"] }
-mycad-ir = { workspace = true }
+cad-ir = { workspace = true }
