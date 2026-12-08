@@ -26,6 +26,19 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v5
 
+      - name: Configure access to private Git dependencies
+        shell: pwsh
+        env:
+          NAVIFUSE_DEPS_READ_TOKEN: ${{ secrets.NAVIFUSE_DEPS_READ_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:NAVIFUSE_DEPS_READ_TOKEN)) {
+            throw "Missing NAVIFUSE_DEPS_READ_TOKEN. Add a GitHub token with read access to the private cad-IR repository as a repository Actions secret."
+          }
+
+          $url = "https://x-access-token:$env:NAVIFUSE_DEPS_READ_TOKEN@github.com/"
+          git config --global "url.$url.insteadOf" "https://github.com/"
+
       - name: Install Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
@@ -37,6 +50,8 @@ jobs:
           rustup show
 
       - name: Build release executable
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: cargo build --workspace --release --bin navifuse
 
       - name: Prepare build output
