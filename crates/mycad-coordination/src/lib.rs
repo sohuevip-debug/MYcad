@@ -14,7 +14,7 @@ pub mod ir_adapter;
 //! source identity, occurrence properties and placement for compatibility workflows.
 //! ImportedModel constructors remain only as migration compatibility helpers.
 
-pub use mycad_ir;
+pub use cad_ir;
 
 use cadrum::{DVec3, Mesh};
 use mycad_import_types::ImportedModel;
