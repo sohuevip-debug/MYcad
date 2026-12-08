@@ -650,10 +650,6 @@ fn reconstruct_parametric_solids(
                     let center_z = depth - sphere_radius;
                     let start_angle = (-center_z).atan2(radius);
                     let mid_angle = (start_angle + std::f64::consts::FRAC_PI_2) * 0.5;
-                    let mid = DVec3::new(
-                        sphere_radius * mid_angle.cos(), 0.0,
-                        center_z + sphere_radius * mid_angle.sin(),
-                    );
                     let radial = perpendicular_reference(axis, DVec3::X)?;
                     let base = radial * radius;
                     let apex = axis * depth;
