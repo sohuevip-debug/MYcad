@@ -460,12 +460,19 @@ fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
 /// Minimum triangle-surface distance between two imported triangle meshes.
 /// Returns None when either model contains no valid triangle.
 pub fn measure_mesh_to_mesh(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>)->Option<MeshClearance>{
+    let bvh=TriangleBvh::build(b);
+    if bvh.triangle_count()==0{return None;}
     let mut best=f64::INFINITY;let mut result=None;
     for (ia,ta) in a.indices.chunks_exact(3).enumerate(){
         let (Some(a0),Some(a1),Some(a2))=(vertex(a,ta[0]),vertex(a,ta[1]),vertex(a,ta[2]))else{continue;};
         let ba=triangle_bounds(a0,a1,a2);
-        for (ib,tb) in b.indices.chunks_exact(3).enumerate(){
-            let (Some(b0),Some(b1),Some(b2))=(vertex(b,tb[0]),vertex(b,tb[1]),vertex(b,tb[2]))else{continue;};
+        let query=if best.is_finite(){
+            let margin=Vec3::new(best,best,best);
+            Aabb{min:ba.min-margin,max:ba.max+margin}
+        }else{Aabb{min:Vec3::new(f64::NEG_INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY),max:Vec3::new(f64::INFINITY,f64::INFINITY,f64::INFINITY)}};
+        for ib in bvh.query_aabb(query){
+            let base=ib*3;
+            let (Some(b0),Some(b1),Some(b2))=(b.indices.get(base).and_then(|i|vertex(b,*i)),b.indices.get(base+1).and_then(|i|vertex(b,*i)),b.indices.get(base+2).and_then(|i|vertex(b,*i)))else{continue;};
             let bb=triangle_bounds(b0,b1,b2);
             let dx=(ba.min.x-bb.max.x).max(bb.min.x-ba.max.x).max(0.0);
             let dy=(ba.min.y-bb.max.y).max(bb.min.y-ba.max.y).max(0.0);
