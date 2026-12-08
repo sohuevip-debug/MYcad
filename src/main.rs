@@ -1359,6 +1359,7 @@ impl MyCadApp {
                             diagnostics,
                             source_format,
                             units,
+                            viewport_units,
                         } = scene;
                         let mut imported_models = Vec::with_capacity(consumed_models.len());
                         let mut meshes = Vec::with_capacity(consumed_models.len());
@@ -1420,9 +1421,10 @@ impl MyCadApp {
                             self.models.len(), self.total_triangles
                         );
                         self.log(format!(
-                            "统一 IR 导入完成：格式 {:?}，单位 {:?}，{} 个网格、{} 个三角形，用时 {:.2}s | {}",
+                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形，用时 {:.2}s | {}",
                             source_format,
                             units,
+                            viewport_units,
                             self.models.len(),
                             self.total_triangles,
                             elapsed.as_secs_f32(),
@@ -2925,8 +2927,10 @@ impl MyCadApp {
                 .on_hover_text(&hierarchy);
             if let Some(document) = self.ir_document.as_deref() {
                 ui.label(egui::RichText::new(format!(
-                    "cad-IR：{:?}  |  单位：{:?}",
-                    document.source.format, document.units
+                    "cad-IR：{:?}  |  源单位：{:?}  |  场景单位：{}",
+                    document.source.format,
+                    document.units,
+                    if document.units.convert_length(1.0, UnitSystem::Millimeter).is_some() { "mm" } else { "未知" }
                 )).weak().size(10.0));
 
                 if let Some(identity) = self.ir_model_refs.get(index) {
