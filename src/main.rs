@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::document_from_imported_models;
-use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, SourceDocument, SourceFormat};
+use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, GeometryId, NodeId, PropertyValue, SourceDocument, SourceFormat};
 use mycad_ir_consumer::{consume as consume_ir_document, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
@@ -796,6 +796,7 @@ struct MyCadApp {
     source_brep: Option<Arc<Vec<u8>>>,
     /// Retain the validated source-neutral document for properties, topology and future OCCT consumers.
     ir_document: Option<Arc<Document>>,
+    ir_model_refs: Vec<(NodeId, GeometryId)>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
@@ -870,6 +871,7 @@ impl MyCadApp {
             face_details_by_model: Vec::new(),
             source_brep: None,
             ir_document: None,
+            ir_model_refs: Vec::new(),
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
             grid_dirty: true,
@@ -1282,6 +1284,7 @@ impl MyCadApp {
                         self.face_details_by_model = Vec::new();
                         self.source_brep = None;
                         self.ir_document = None;
+                        self.ir_model_refs.clear();
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
                         self.total_triangles = 0;
@@ -1354,11 +1357,13 @@ impl MyCadApp {
                         } = scene;
                         let mut imported_models = Vec::with_capacity(consumed_models.len());
                         let mut meshes = Vec::with_capacity(consumed_models.len());
+                        let mut ir_model_refs = Vec::with_capacity(consumed_models.len());
                         let mut vertex_cache = Vec::with_capacity(consumed_models.len());
                         let mut total_triangles = 0usize;
 
                         for (index, imported) in consumed_models.into_iter().enumerate() {
                             total_triangles += imported.mesh.indices.len() / 3;
+                            ir_model_refs.push((imported.node_id, imported.geometry_id));
                             vertex_cache.push(Self::build_model_vertices(
                                 &imported.mesh, index, None, None, None, &[]
                             ));
@@ -1387,6 +1392,7 @@ impl MyCadApp {
                         self.face_details_by_model.clear();
                         self.source_brep = None;
                         self.ir_document = Some(Arc::new(document));
+                        self.ir_model_refs = ir_model_refs;
                         self.dirty_models = vec![false; self.meshes.len()];
                         self.gpu_dirty_models = vec![true; self.meshes.len()];
                         self.total_triangles = total_triangles;
@@ -2881,6 +2887,38 @@ impl MyCadApp {
             ui.label(egui::RichText::new("实例路径").weak().size(10.0));
             ui.label(egui::RichText::new(&hierarchy).size(11.0))
                 .on_hover_text(&hierarchy);
+            if let Some(document) = self.ir_document.as_deref() {
+                ui.label(egui::RichText::new(format!(
+                    "cad-IR：{:?}  |  单位：{:?}",
+                    document.source.format, document.units
+                )).weak().size(10.0));
+                if let Some((node_id, geometry_id)) = self.ir_model_refs.get(index) {
+                    if let Some(node) = document.nodes.get(node_id) {
+                        if !node.properties.is_empty() {
+                            ui.separator();
+                            ui.strong("IR 节点属性");
+                            for property in &node.properties {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(egui::RichText::new(&property.name).weak());
+                                    ui.label(format_ir_property_value(&property.value));
+                                });
+                            }
+                        }
+                    }
+                    if let Some(geometry) = document.geometries.get(geometry_id) {
+                        if !geometry.properties.is_empty() {
+                            ui.separator();
+                            ui.strong("IR 几何属性");
+                            for property in &geometry.properties {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(egui::RichText::new(&property.name).weak());
+                                    ui.label(format_ir_property_value(&property.value));
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             ui.separator();
             let [min, max] = item.bounds;
             let size = max - min;
@@ -2920,6 +2958,22 @@ impl MyCadApp {
         } else {
             ui.label("请选择模型树中的实体");
         }
+    }
+}
+
+fn format_ir_property_value(value: &PropertyValue) -> String {
+    match value {
+        PropertyValue::String(value) => value.clone(),
+        PropertyValue::Integer(value) => value.to_string(),
+        PropertyValue::Unsigned(value) => value.to_string(),
+        PropertyValue::Float(value) => format!("{value}"),
+        PropertyValue::Boolean(value) => value.to_string(),
+        PropertyValue::Vector3(value) => format!("{:.6}, {:.6}, {:.6}", value[0], value[1], value[2]),
+        PropertyValue::Color(value) => format!(
+            "RGBA({:.3}, {:.3}, {:.3}, {:.3})", value[0], value[1], value[2], value[3]
+        ),
+        PropertyValue::Strings(values) => values.join(", "),
+        PropertyValue::Null => "—".into(),
     }
 }
 
