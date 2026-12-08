@@ -1,6 +1,6 @@
 //! Multi-discipline clash matrix, result grouping and portable reports.
 use crate::{bcf::{export_bcf21, BcfCamera, BcfComponent, BcfTopic}, clash::{detect_clashes, ClashElementMetadata, ClashOptions, ClashPairResult, ClashTestType}, ModelGeometry, Vec3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClashDiscipline { pub name:String, pub model_name_contains:Option<String>, pub hierarchy_contains:Option<String> }
@@ -37,8 +37,12 @@ impl ClashMatrix{
    let opts=ClashOptions{test_type:cell.test_type,tolerance:cell.tolerance,rules:self.global_rules.clone()};let split=ia.len();
    cell.results=detect_clashes(&local,&local_meta,&opts).into_iter().filter_map(|mut r|{
     let (x,y,swapped)=if r.model_a<split&&r.model_b>=split{(r.model_a,r.model_b,false)}else if r.model_b<split&&r.model_a>=split{(r.model_b,r.model_a,true)}else{return None;};
-    let oa=original[x];let ob=original[y];if oa==ob{return None;}if swapped{std::mem::swap(&mut r.triangle_a,&mut r.triangle_b);}r.model_a=oa;r.model_b=ob;Some(r)
+    let mut oa=original[x];let mut ob=original[y];if oa==ob{return None;}if swapped{std::mem::swap(&mut r.triangle_a,&mut r.triangle_b);}
+    if oa>ob{std::mem::swap(&mut oa,&mut ob);std::mem::swap(&mut r.triangle_a,&mut r.triangle_b);}
+    r.model_a=oa;r.model_b=ob;Some(r)
    }).collect();
+   let mut unique=BTreeSet::new();
+   cell.results.retain(|r|unique.insert((r.model_a,r.model_b,r.triangle_a,r.triangle_b)));
   }
  }
  pub fn total_clashes(&self)->usize{self.cells.iter().map(|c|c.results.len()).sum()}
