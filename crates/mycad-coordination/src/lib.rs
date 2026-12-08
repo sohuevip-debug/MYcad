@@ -260,11 +260,49 @@ impl<'a> SpatialIndex<'a> {
         for i in start+1..end {let e=&self.entries[self.order[i]];bounds=bounds.union(e.bounds);cmin=cmin.min(e.centroid);cmax=cmax.max(e.centroid);}
         let id=self.nodes.len(); self.nodes.push(BvhNode{bounds,left:None,right:None,start,end});
         if end-start>4 {
+            let count=end-start;
             let extent=cmax-cmin;
-            let axis=if extent.x>=extent.y&&extent.x>=extent.z{0}else if extent.y>=extent.z{1}else{2};
-            self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
-            let mid=start+(end-start)/2;
-            let left=self.build_node(start,mid); let right=self.build_node(mid,end);
+            const BIN_COUNT:usize=12;
+            let mut best:Option<(usize,usize,f64)>=None;
+            for axis in 0..3 {
+                let span=extent.component(axis);
+                if !span.is_finite()||span<=1e-12 {continue;}
+                let mut bin_bounds=[Aabb::empty();BIN_COUNT];
+                let mut bin_counts=[0usize;BIN_COUNT];
+                for k in start..end {
+                    let entry=&self.entries[self.order[k]];
+                    let bin=((((entry.centroid.component(axis)-cmin.component(axis))/span)*BIN_COUNT as f64) as usize).min(BIN_COUNT-1);
+                    bin_bounds[bin]=if bin_counts[bin]==0 {entry.bounds}else{bin_bounds[bin].union(entry.bounds)};
+                    bin_counts[bin]+=1;
+                }
+                let mut left_bounds=[Aabb::empty();BIN_COUNT-1];
+                let mut right_bounds=[Aabb::empty();BIN_COUNT-1];
+                let mut left_counts=[0usize;BIN_COUNT-1];
+                let mut right_counts=[0usize;BIN_COUNT-1];
+                let(mut b,mut n)=(Aabb::empty(),0usize);
+                for i in 0..BIN_COUNT-1 {if bin_counts[i]>0{b=if n==0{bin_bounds[i]}else{b.union(bin_bounds[i])};n+=bin_counts[i];}left_bounds[i]=b;left_counts[i]=n;}
+                b=Aabb::empty();n=0;
+                for i in (1..BIN_COUNT).rev(){if bin_counts[i]>0{b=if n==0{bin_bounds[i]}else{b.union(bin_bounds[i])};n+=bin_counts[i];}right_bounds[i-1]=b;right_counts[i-1]=n;}
+                for split in 0..BIN_COUNT-1 {
+                    let nl=left_counts[split];let nr=right_counts[split];if nl==0||nr==0{continue;}
+                    let cost=left_bounds[split].surface_area()*nl as f64+right_bounds[split].surface_area()*nr as f64;
+                    if best.map_or(true,|(_,_,c)|cost<c){best=Some((axis,split,cost));}
+                }
+            }
+            let mid=if let Some((axis,split,_))=best {
+                let pivot=cmin.component(axis)+extent.component(axis)*(split+1) as f64/BIN_COUNT as f64;
+                let(mut left,mut right)=(start,end);
+                while left<right {if self.entries[self.order[left]].centroid.component(axis)<pivot{left+=1;}else{right-=1;self.order.swap(left,right);}}
+                if left>start&&left<end{left}else{
+                    self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+                    start+count/2
+                }
+            }else{
+                let axis=if extent.x>=extent.y&&extent.x>=extent.z{0}else if extent.y>=extent.z{1}else{2};
+                self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+                start+count/2
+            };
+            let left=self.build_node(start,mid);let right=self.build_node(mid,end);
             self.nodes[id].left=Some(left);self.nodes[id].right=Some(right);
         }
         id
@@ -471,6 +509,40 @@ pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<Clash
             }
         }
     }out
+}
+
+/// Spatially grouped clash contacts for a model pair. The representative point
+/// is the arithmetic mean of contact points in the cluster; source triangle pairs
+/// remain available for highlighting and diagnostics.
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClashCluster {
+    pub model_a:usize,
+    pub model_b:usize,
+    pub representative_point:Vec3,
+    pub contact_count:usize,
+    pub triangle_pairs:Vec<(usize,usize)>,
+}
+/// Groups raw triangle contacts by model pair and a world-space grid. This reduces
+/// duplicate reports from tessellated adjacent faces without discarding source IDs.
+pub fn cluster_clashes(clashes:&[ClashResult],cell_size:f64)->Vec<ClashCluster>{
+    use std::collections::BTreeMap;
+    let cell=if cell_size.is_finite()&&cell_size>1e-9{cell_size}else{1e-3};
+    let mut groups:BTreeMap<(usize,usize,i64,i64,i64),Vec<&ClashResult>>=BTreeMap::new();
+    for clash in clashes {
+        if !clash.point.finite(){continue;}
+        let key=(clash.model_a.min(clash.model_b),clash.model_a.max(clash.model_b),
+            (clash.point.x/cell).floor() as i64,(clash.point.y/cell).floor() as i64,(clash.point.z/cell).floor() as i64);
+        groups.entry(key).or_default().push(clash);
+    }
+    let mut result=Vec::with_capacity(groups.len());
+    for ((model_a,model_b,_,_,_),items) in groups {
+        let mut sum=Vec3::ZERO;
+        let mut pairs=items.iter().map(|c|(c.triangle_a,c.triangle_b)).collect::<Vec<_>>();
+        for item in &items{sum=sum+item.point;}
+        pairs.sort_unstable();pairs.dedup();
+        result.push(ClashCluster{model_a,model_b,representative_point:sum/(items.len() as f64),contact_count:items.len(),triangle_pairs:pairs});
+    }
+    result
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
