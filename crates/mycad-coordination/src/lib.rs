@@ -625,7 +625,7 @@ pub fn section_models(models:&[ModelGeometry<'_>],plane:SectionPlane,tolerance:f
 pub struct ModelClosedSectionResult {
     pub model_index:usize,
     pub geometry:ClosedSectionGeometry,
-    pub cap_results:Vec<Result<SectionCap,SectionCapError>>,
+    pub cap_attempts:Vec<SectionCapAttempt>,
     pub contours:SectionContours,
 }
 /// Clips all models, extracts their section loops, triangulates supported loops,
@@ -637,16 +637,18 @@ pub fn section_models_closed(
     tolerance:f64,
 )->Vec<ModelClosedSectionResult>{
     section_models(models,plane,tolerance).into_iter().map(|section|{
-        let cap_results=if plane.enabled {
-            triangulate_section_caps(&section.contours,plane.normal,tolerance)
+        let cap_attempts=if plane.enabled {
+            triangulate_section_caps_detailed(&section.contours,plane.normal,tolerance)
         } else {Vec::new()};
+        let cap_results:Vec<Result<SectionCap,SectionCapError>>=
+            cap_attempts.iter().map(|attempt|attempt.result.clone()).collect();
         let geometry=assemble_closed_section_geometry(
             &section.clipped,&cap_results,-plane.normal,
         );
         ModelClosedSectionResult{
             model_index:section.model_index,
             geometry,
-            cap_results,
+            cap_attempts,
             contours:section.contours,
         }
     }).collect()
