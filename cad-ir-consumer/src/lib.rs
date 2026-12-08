@@ -289,7 +289,6 @@ fn record_exact_geometry(
     };
 
     let payload_state = occt_brep_payload(document, geometry_id);
-    let has_native_payload = matches!(&payload_state, Ok(Some(_)));
     let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
     if matches!(&payload_state, Ok(None))
         && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid)
