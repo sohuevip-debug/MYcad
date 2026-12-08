@@ -93,7 +93,7 @@ pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>
 impl<'a> SpatialIndex<'a> {
     pub fn build(models:&'a [ModelGeometry<'a>])->Self {
         let entries:Vec<Entry>=models.iter().enumerate().filter_map(|(i,m)|{
-            let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
+            let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
             Some(Entry{model_index:i,centroid:bounds.center(),bounds})
         }).collect();
         let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None};
@@ -149,12 +149,12 @@ fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
     let t=inv*e2.dot(q);if t<=1e-8||!t.is_finite(){return None;}
     Some((t,e1.cross(e2).normalized()))
 }
-fn raycast_model(m:&ImportedModel,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
+fn raycast_model(m:&ModelGeometry<'_>,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
     let idx=m.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
         if let Some((d,n))=triangle_hit(ray,a,b,c){if d<*best{*best=d;*hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
     }
 }
-fn collect_model_hits(m:&ImportedModel,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
+fn collect_model_hits(m:&ModelGeometry<'_>,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
     for (ti,t) in m.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
         if let Some((d,n))=triangle_hit(ray,a,b,c){if d<=max{out.push(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
     }
@@ -183,7 +183,7 @@ pub fn closest_point_on_triangle(p:Vec3,a:Vec3,b:Vec3,c:Vec3)->Vec3{
 pub struct PointMeshMeasurement { pub closest_point:Vec3,pub distance:f64,pub triangle_index:usize,pub normal:Vec3 }
 pub fn measure_point_to_mesh(point:Vec3,model:&ModelGeometry<'_>)->Option<PointMeshMeasurement>{
     let mut best=f64::INFINITY;let mut result=None;
-    for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
+    for (ti,t) in model.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
         let q=closest_point_on_triangle(point,a,b,c);let d=(q-point).length();if d<best{best=d;result=Some(PointMeshMeasurement{closest_point:q,distance:d,triangle_index:ti,normal:(b-a).cross(c-a).normalized()});}}
     result
 }
@@ -216,10 +216,10 @@ fn clip_polygon_against_plane(poly:&[Vec3],plane:SectionPlane,tol:f64)->Vec<Vec3
 }
 /// Clips triangle meshes by one or more half-space planes. Each output triangle
 /// records the source triangle index so face selection and material metadata can be retained.
-pub fn clip_model(model:&ImportedModel,planes:&[SectionPlane])->ClippedGeometry{
+pub fn clip_model(model:&ModelGeometry<'_>,planes:&[SectionPlane])->ClippedGeometry{
     let active:Vec<_>=planes.iter().copied().filter(|p|p.enabled).collect();
     let mut out=ClippedGeometry{vertices:Vec::new(),indices:Vec::new(),source_triangles:Vec::new()};
-    for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){
+    for (ti,t) in model.indices.chunks_exact(3).enumerate(){
         let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
         let mut poly=vec![a,b,c];for plane in &active{poly=clip_polygon_against_plane(&poly,*plane,1e-7);if poly.len()<3{break;}}
         if poly.len()<3{continue;}
@@ -254,15 +254,15 @@ pub fn triangles_intersect(a:[Vec3;3],b:[Vec3;3],tolerance:f64)->bool{
 pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<ClashResult>{
     let index=SpatialIndex::build(models);let mut out=Vec::new();let tol=tolerance.max(0.0);
     for (ia,ma) in models.iter().enumerate(){
-        let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
+        let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
         let expanded=Aabb{min:ba.min-Vec3::new(tol,tol,tol),max:ba.max+Vec3::new(tol,tol,tol)};
         for ib in index.query_aabb(expanded){if ib<=ia{continue;}let mb=&models[ib];
-            for (ta,tri_a) in ma.mesh.indices.chunks_exact(3).enumerate(){
+            for (ta,tri_a) in ma.indices.chunks_exact(3).enumerate(){
                 let (Some(a0),Some(a1),Some(a2))=(vertex(ma,tri_a[0]),vertex(ma,tri_a[1]),vertex(ma,tri_a[2]))else{continue;};
                 let tri_box=triangle_bounds(a0,a1,a2);
-                for (tb,tri_b) in mb.mesh.indices.chunks_exact(3).enumerate(){
+                for (tb,tri_b) in mb.indices.chunks_exact(3).enumerate(){
                     let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
-                    if !tri_box.intersects(triangle_bounds(b0,b1,b2)){continue;}
+                    let tri_b_box=triangle_bounds(b0,b1,b2);\n                    let expanded_a=Aabb{min:tri_box.min-Vec3::new(tol,tol,tol),max:tri_box.max+Vec3::new(tol,tol,tol)};\n                    if !expanded_a.intersects(tri_b_box){continue;}
                     if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
                         let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);
                         out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(pa+pb)*0.5});
@@ -281,8 +281,8 @@ fn stable_model_key(m:&ModelGeometry<'_>)->String{
     if !m.hierarchy_keys.is_empty(){m.hierarchy_keys.join("/") }else{m.name.to_string()}
 }
 fn geometry_equivalent(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
-    if a.mesh.vertices.len()!=b.mesh.vertices.len()||a.mesh.indices!=b.mesh.indices{return false;}
-    a.mesh.vertices.iter().zip(&b.mesh.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
+    if a.vertices.len()!=b.vertices.len()||a.indices!=b.indices{return false;}
+    a.vertices.iter().zip(&b.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
 }
 /// Geometry-only revision diff. Stable hierarchy keys are preferred; property
 /// record comparison can be layered on when importers expose a shared property schema.
@@ -336,12 +336,12 @@ fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
 }
 /// Minimum triangle-surface distance between two imported triangle meshes.
 /// Returns None when either model contains no valid triangle.
-pub fn measure_mesh_to_mesh(a:&ImportedModel,b:&ImportedModel)->Option<MeshClearance>{
+pub fn measure_mesh_to_mesh(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>)->Option<MeshClearance>{
     let mut best=f64::INFINITY;let mut result=None;
-    for (ia,ta) in a.mesh.indices.chunks_exact(3).enumerate(){
+    for (ia,ta) in a.indices.chunks_exact(3).enumerate(){
         let (Some(a0),Some(a1),Some(a2))=(vertex(a,ta[0]),vertex(a,ta[1]),vertex(a,ta[2]))else{continue;};
         let ba=triangle_bounds(a0,a1,a2);
-        for (ib,tb) in b.mesh.indices.chunks_exact(3).enumerate(){
+        for (ib,tb) in b.indices.chunks_exact(3).enumerate(){
             let (Some(b0),Some(b1),Some(b2))=(vertex(b,tb[0]),vertex(b,tb[1]),vertex(b,tb[2]))else{continue;};
             let bb=triangle_bounds(b0,b1,b2);
             let dx=(ba.min.x-bb.max.x).max(bb.min.x-ba.max.x).max(0.0);
