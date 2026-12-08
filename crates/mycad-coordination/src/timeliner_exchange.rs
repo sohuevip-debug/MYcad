@@ -12,7 +12,7 @@ fn parse_date(s:&str)->Option<chrono::DateTime<chrono::Utc>>{
  .or_else(||chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%dT%H:%M:%S").ok().map(|d|chrono::DateTime::from_naive_utc_and_offset(d,chrono::Utc)))
  .or_else(||chrono::NaiveDate::parse_from_str(s,"%Y-%m-%d").ok().and_then(|d|d.and_hms_opt(0,0,0)).map(|d|chrono::DateTime::from_naive_utc_and_offset(d,chrono::Utc)))
 }
-fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}
+fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}\nfn duration_hours(start:&str,end:&str)->f64{match(parse_date(start),parse_date(end)){(Some(a),Some(b))=>(b-a).num_seconds().max(0) as f64/3600.0,_=>0.0}}
 fn from_xer_date(s:&str)->String{chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()}
 
 /// Serialize a schedule to Microsoft Project XML. Nested tasks use OutlineLevel;
@@ -70,7 +70,7 @@ pub fn write_primavera_xer(s:&TimeLinerSchedule)->String{
    tr.push_str(&format!("%R\t{id}\t1\t{w}\t{}\t{}\tTT_Task\t{}\t{}\t{}\t{}\t{}\t0\t{:.1}\t{}\t{}\t{}\t{}\t{}\n",
     clean(&t.id),clean(&t.name),if t.progress>=1.0{"TK_Complete"}else if t.progress>0.0{"TK_Active"}else{"TK_NotStart"},
     xer_date(&t.planned_start),xer_date(&t.planned_end),t.actual_start.as_deref().map(xer_date).unwrap_or_default(),t.actual_end.as_deref().map(xer_date).unwrap_or_default(),
-    t.progress.clamp(0.0,1.0)*100.0,t.planned_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),t.actual_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),
+    duration_hours(&t.planned_start,&t.planned_end),t.progress.clamp(0.0,1.0)*100.0,t.planned_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),t.actual_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),
     type_name(t.task_type),clean(t.selection_set.as_deref().unwrap_or("")),clean(&t.attached_element_keys.join("|"))));
    emit(&t.children,w,wid,tid,wr,tr);
   }
