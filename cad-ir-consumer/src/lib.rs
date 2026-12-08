@@ -861,7 +861,6 @@ fn visit_node(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
-            occt_mesh_cache,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
@@ -1021,7 +1020,6 @@ fn visit_occurrence(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
-            occt_mesh_cache,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
