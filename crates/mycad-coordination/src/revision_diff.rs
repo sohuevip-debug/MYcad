@@ -40,7 +40,7 @@ impl RevisionDiffReport {
    let p=model.map(|m|m.bounds.center()).unwrap_or(Vec3::ZERO);
    let details=item.property_changes.iter().map(|x|format!("{}: {:?} -> {:?}",x.name,x.old_value,x.new_value)).collect::<Vec<_>>().join("; ");
    let description=format!("Revision change: {:?}. Element: {}. Geometry changed: {}. Transform changed: {}. Translation delta: ({:.6}, {:.6}, {:.6}). {}",item.kind,item.key,item.geometry_changed,item.transform_changed,item.translation_delta.x,item.translation_delta.y,item.translation_delta.z,details);
-   let mut topic=crate::bcf::BcfTopic::issue(format!("{:?}: {}",item.kind,item.name),description);
+   let mut topic=crate::bcf::BcfTopic::issue(format!("{:?}: {}",item.kind,item.name),description);\n   let metadata=item.revision_index.and_then(|i|revision_meta.get(i)).or_else(||item.baseline_index.and_then(|i|baseline_meta.get(i)));\n   if let Some(guid)=metadata.and_then(|m|m.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case("IfcGuid")||k.eq_ignore_ascii_case("GlobalId")).map(|(_,v)|v)).filter(|v|!v.trim().is_empty()){topic.components.push(crate::bcf::BcfComponent{ifc_guid:guid.clone(),originating_system:Some("MYcad".into()),authoring_tool_id:None});}
    topic.camera=crate::bcf::BcfCamera{viewpoint:[p.x+5.,p.y+5.,p.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778};
    topics.push(topic);
   }
