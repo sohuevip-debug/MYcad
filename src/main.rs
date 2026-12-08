@@ -2784,6 +2784,43 @@ impl eframe::App for MyCadApp {
                                 self.geometry_dirty = true;
                                 self.render_dirty = true;
                             }
+                            if let Some(pair_index) = self.selected_clash_pair {
+                                if let Some(pair) = self.clash_pairs.get(pair_index).cloned() {
+                                    let name_a = self.models.get(pair.model_a).map_or("构件 A", |model| model.name.as_str()).to_string();
+                                    let name_b = self.models.get(pair.model_b).map_or("构件 B", |model| model.name.as_str()).to_string();
+                                    let mut triangle_pairs = self.clash_contacts.iter()
+                                        .filter(|contact|
+                                            (contact.model_a == pair.model_a && contact.model_b == pair.model_b)
+                                                || (contact.model_a == pair.model_b && contact.model_b == pair.model_a))
+                                        .map(|contact| {
+                                            if contact.model_a == pair.model_a {
+                                                (contact.triangle_a, contact.triangle_b)
+                                            } else {
+                                                (contact.triangle_b, contact.triangle_a)
+                                            }
+                                        })
+                                        .collect::<Vec<_>>();
+                                    triangle_pairs.sort_unstable();
+                                    triangle_pairs.dedup();
+                                    ui.separator();
+                                    ui.label(egui::RichText::new(format!("当前碰撞：{} ↔ {}", name_a, name_b)).strong());
+                                    ui.label(format!("接触点 {}；唯一三角面组合 {}", pair.contact_count, pair.unique_triangle_pair_count));
+                                    ui.label(format!("接触点中心（mm）：{:.3}, {:.3}, {:.3}",
+                                        pair.centroid.x, pair.centroid.y, pair.centroid.z));
+                                    ui.label(format!("A/B 三角面组合：{} 组", triangle_pairs.len()));
+                                    if !triangle_pairs.is_empty() {
+                                        let samples = triangle_pairs.iter().take(12)
+                                            .map(|(a, b)| format!("{a}/{b}"))
+                                            .collect::<Vec<_>>()
+                                            .join("，");
+                                        ui.label(egui::RichText::new(format!("索引样例（0 起始）：{samples}")).small());
+                                        if triangle_pairs.len() > 12 {
+                                            ui.label(egui::RichText::new(format!("另有 {} 组未显示", triangle_pairs.len() - 12)).weak().small());
+                                        }
+                                    }
+                                    ui.label(egui::RichText::new("三角面索引仅对应当前导入网格，不是 IFC GUID 或永久构件 ID。").weak().small());
+                                }
+                            }
                             if let Some(index) = focus_model {
                                 if self.models.get(index).is_some_and(|model| model.visible) {
                                     self.selected_model = Some(index);
