@@ -6,6 +6,8 @@ description = "Spatial queries, raycasting, measurement and coordination primiti
 license = "MIT"
 
 [dependencies]
+cadrum = { workspace = true }
+serde_json = "1"
 mycad-import-types = { path = "../mycad-import-types" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 roxmltree = "0.20"
