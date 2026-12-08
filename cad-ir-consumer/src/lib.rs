@@ -147,6 +147,8 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
 
     let mut occt_solids_cache: HashMap<GeometryId, Vec<Solid>> = HashMap::new();
     let mut occt_restore_attempted: HashSet<GeometryId> = HashSet::new();
+    // Cache local-space tessellation once; instances only apply their own placement.
+    let mut occt_mesh_cache: HashMap<GeometryId, cadrum::Mesh> = HashMap::new();
 
     if !document.occurrences.is_empty() {
         if document.nodes.values().any(|node| !node.geometries.is_empty()) {
@@ -176,6 +178,7 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
                 &mut hierarchy_keys,
                 &mut occt_solids_cache,
                 &mut occt_restore_attempted,
+                &mut occt_mesh_cache,
                 &mut scene,
             );
         }
@@ -195,6 +198,7 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
                 None,
                 &mut occt_solids_cache,
                 &mut occt_restore_attempted,
+                &mut occt_mesh_cache,
                 &mut scene,
             );
         }
@@ -457,6 +461,7 @@ fn materialize_mesh(
     world_transform: &Transform,
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
     occt_restore_attempted: &mut HashSet<GeometryId>,
+    occt_mesh_cache: &mut HashMap<GeometryId, cadrum::Mesh>,
     scene: &mut ConsumedScene,
     material_for_triangle: impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
@@ -466,7 +471,7 @@ fn materialize_mesh(
     let Some(source_mesh) = geometry.data.mesh() else {
         if let Some(mesh) = materialize_occt_payload_mesh(
             document, geometry_id, world_transform, occt_solids_cache,
-            occt_restore_attempted, scene, &material_for_triangle,
+            occt_restore_attempted, occt_mesh_cache, scene, &material_for_triangle,
         ) {
             return Some(mesh);
         }
@@ -586,6 +591,7 @@ fn materialize_occt_payload_mesh(
     world_transform: &Transform,
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
     occt_restore_attempted: &mut HashSet<GeometryId>,
+    occt_mesh_cache: &mut HashMap<GeometryId, cadrum::Mesh>,
     scene: &mut ConsumedScene,
     material_for_triangle: &impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
@@ -600,33 +606,39 @@ fn materialize_occt_payload_mesh(
             return None;
         }
     };
-    ensure_occt_brep_restored(
-        document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
-    );
-    let Some(solids) = occt_solids_cache.get(&geometry_id) else {
-        return None;
-    };
-    let source = match Solid::mesh(solids.iter(), cadrum::Tessellation::default()) {
-        Ok(mesh) => mesh,
-        Err(error) => {
+    if !occt_mesh_cache.contains_key(&geometry_id) {
+        ensure_occt_brep_restored(
+            document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
+        );
+        let Some(solids) = occt_solids_cache.get(&geometry_id) else {
+            return None;
+        };
+        let source = match Solid::mesh(solids.iter(), cadrum::Tessellation::default()) {
+            Ok(mesh) => mesh,
+            Err(error) => {
+                scene.diagnostics.push(format!(
+                    "Geometry {:?} OCCT B-Rep tessellation failed: {:?}",
+                    geometry_id, error
+                ));
+                return None;
+            }
+        };
+        if source.indices.is_empty() || source.vertices.is_empty()
+            || source.indices.len() % 3 != 0
+            || source.face_ids.len() != source.indices.len() / 3
+            || source.normals.len() != source.vertices.len()
+        {
             scene.diagnostics.push(format!(
-                "Geometry {:?} OCCT B-Rep tessellation failed: {:?}",
-                geometry_id, error
+                "Geometry {:?} OCCT tessellator returned inconsistent vertex/normal/triangle/face data.",
+                geometry_id
             ));
             return None;
         }
-    };
-    if source.indices.is_empty() || source.vertices.is_empty()
-        || source.indices.len() % 3 != 0
-        || source.face_ids.len() != source.indices.len() / 3
-        || source.normals.len() != source.vertices.len()
-    {
-        scene.diagnostics.push(format!(
-            "Geometry {:?} OCCT tessellator returned inconsistent vertex/normal/triangle/face data.",
-            geometry_id
-        ));
-        return None;
+        occt_mesh_cache.insert(geometry_id, source);
     }
+    let Some(source) = occt_mesh_cache.get(&geometry_id) else {
+        return None;
+    };
 
     let matrix = world_transform.matrix;
     let coordinate_scale = document.units
@@ -814,6 +826,7 @@ fn visit_node(
     instance_owner: Option<NodeId>,
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
     occt_restore_attempted: &mut HashSet<GeometryId>,
+    occt_mesh_cache: &mut HashMap<GeometryId, cadrum::Mesh>,
     scene: &mut ConsumedScene,
 ) {
     if instance_owner.is_none() && definition_nodes.contains(&node_id) {
@@ -848,6 +861,7 @@ fn visit_node(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
+            occt_mesh_cache,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
@@ -856,6 +870,7 @@ fn visit_node(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
+            occt_mesh_cache,
             scene,
             |triangle| {
                 geometry.data.mesh()
@@ -912,6 +927,7 @@ fn visit_node(
                 Some(display_node_id),
                 occt_solids_cache,
                 occt_restore_attempted,
+                occt_mesh_cache,
                 scene,
             );
             active_definitions.remove(&definition_id);
@@ -935,6 +951,7 @@ fn visit_node(
             instance_owner,
             occt_solids_cache,
             occt_restore_attempted,
+            occt_mesh_cache,
             scene,
         );
     }
@@ -949,6 +966,7 @@ fn visit_occurrence(
     hierarchy_keys: &mut Vec<String>,
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
     occt_restore_attempted: &mut HashSet<GeometryId>,
+    occt_mesh_cache: &mut HashMap<GeometryId, cadrum::Mesh>,
     scene: &mut ConsumedScene,
 ) {
     let Some(occurrence) = document.occurrences.iter().find(|item| item.id == occurrence_id) else {
@@ -1003,6 +1021,7 @@ fn visit_occurrence(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
+            occt_mesh_cache,
             scene,
         );
         let Some((mesh, bounds)) = materialize_mesh(
@@ -1011,6 +1030,7 @@ fn visit_occurrence(
             &world_transform,
             occt_solids_cache,
             occt_restore_attempted,
+            occt_mesh_cache,
             scene,
             |triangle| document.resolve_occurrence_triangle_material(
                 occurrence_id, *geometry_id, triangle
@@ -1059,7 +1079,7 @@ fn visit_occurrence(
     for child in children {
         visit_occurrence(
             document, child, hierarchy, hierarchy_keys,
-            occt_solids_cache, occt_restore_attempted, scene,
+            occt_solids_cache, occt_restore_attempted, occt_mesh_cache, scene,
         );
     }
 
