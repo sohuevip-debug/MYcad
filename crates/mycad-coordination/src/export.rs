@@ -12,12 +12,14 @@ pub struct MeshExportMetadata {
     pub name: Option<String>,
     pub stable_id: Option<String>,
     pub material_name: Option<String>,
+    pub layer: Option<String>,
+    pub properties: BTreeMap<String, String>,
     /// Linear RGBA base colour in the 0..=1 range.
     pub base_color: [f32; 4],
     pub visible: bool,
 }
 impl Default for MeshExportMetadata {
-    fn default() -> Self { Self { name: None, stable_id: None, material_name: None, base_color: [0.8,0.8,0.8,1.0], visible: true } }
+    fn default() -> Self { Self { name: None, stable_id: None, material_name: None, layer: None, properties: BTreeMap::new(), base_color: [0.8,0.8,0.8,1.0], visible: true } }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,11 +246,13 @@ pub fn export_glb_with_metadata(models:&[ModelGeometry<'_>],metadata:&[MeshExpor
             }]
         }));
         let mut node=json!({ "name": name, "mesh": mesh_index });
-        if let Some(id)=meta.and_then(|m|m.stable_id.as_ref()).filter(|s|!s.is_empty()) {
-            node["extras"]=json!({"stableId":id,"hierarchy":model.hierarchy_keys});
-        } else if !model.hierarchy_keys.is_empty() {
-            node["extras"]=json!({"hierarchy":model.hierarchy_keys});
-        }
+        let extras=json!({
+            "stableId":meta.and_then(|m|m.stable_id.as_deref()),
+            "layer":meta.and_then(|m|m.layer.as_deref()),
+            "hierarchy":model.hierarchy_keys,
+            "properties":meta.map(|m|&m.properties)
+        });
+        node["extras"]=extras;
         nodes.push(node);
     }
 
