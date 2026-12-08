@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
 use mycad_coordination::{
     ModelGeometry,
+    ClashPairSummary,
+    summarize_clash_pairs,
     detect_hard_clashes,
     bcf::{BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
@@ -784,6 +786,7 @@ struct MyCadApp {
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
+    clash_pairs: Vec<ClashPairSummary>,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -843,6 +846,7 @@ impl MyCadApp {
             selected_model: None,
             selected_face: None,
             selected_edge: None,
+            clash_pairs: Vec::new(),
             edge_selection_mode: false,
             current_file: None,
             log: vec!["MYcad Rust CAD application started.".into()],
@@ -1409,21 +1413,19 @@ impl MyCadApp {
             .collect();
         let tolerance_mm = 0.1;
         let clashes = detect_hard_clashes(&views, tolerance_mm);
-        let mut pair_counts = std::collections::BTreeMap::<(usize, usize), usize>::new();
-        for clash in &clashes {
-            *pair_counts.entry((clash.model_a, clash.model_b)).or_default() += 1;
-        }
+        self.clash_pairs = summarize_clash_pairs(&clashes);
         self.status = format!(
             "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
-            clashes.len(), pair_counts.len(), tolerance_mm
+            clashes.len(), self.clash_pairs.len(), tolerance_mm
         );
         self.log(self.status.clone());
-        for ((a, b), count) in pair_counts.iter().take(30) {
-            self.log(format!("  {} ↔ {}：{} 个三角面接触",
-                self.models[*a].name, self.models[*b].name, count));
+        for pair in self.clash_pairs.iter().take(30) {
+            let a = self.models.get(pair.model_a).map_or("<构件已失效>", |m| m.name.as_str());
+            let b = self.models.get(pair.model_b).map_or("<构件已失效>", |m| m.name.as_str());
+            self.log(format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count));
         }
-        if pair_counts.len() > 30 {
-            self.log(format!("  另有 {} 对构件未展开", pair_counts.len() - 30));
+        if self.clash_pairs.len() > 30 {
+            self.log(format!("  另有 {} 对构件未展开", self.clash_pairs.len() - 30));
         }
     }
 
@@ -2545,6 +2547,40 @@ impl eframe::App for MyCadApp {
                         });
                         ui.separator();
                         self.draw_properties(ui);
+                    });
+                    ui.separator();
+                    egui::CollapsingHeader::new(format!("碰撞结果（{} 对）", self.clash_pairs.len())).default_open(false).show(ui, |ui| {
+                        if self.clash_pairs.is_empty() {
+                            ui.label(egui::RichText::new("暂无结果；请在“协调”页执行碰撞检测").weak());
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("构件对：{}；接触点：{}", self.clash_pairs.len(),
+                                    self.clash_pairs.iter().map(|pair| pair.contact_count).sum::<usize>()));
+                                if ui.small_button("清除").clicked() { self.clash_pairs.clear(); }
+                            });
+                            let mut focus_model = None;
+                            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                for (index, pair) in self.clash_pairs.iter().enumerate() {
+                                    let a = self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str());
+                                    let b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
+                                    let label = format!("{}. {} ↔ {}\n{} 接触点 / {} 唯一面组",
+                                        index + 1, a, b, pair.contact_count, pair.unique_triangle_pair_count);
+                                    if ui.selectable_label(false, label).on_hover_text("选择并定位到第一构件").clicked() {
+                                        focus_model = Some(pair.model_a);
+                                    }
+                                }
+                            });
+                            if let Some(index) = focus_model {
+                                if self.models.get(index).is_some_and(|model| model.visible) {
+                                    self.selected_model = Some(index);
+                                    self.selected_face = None;
+                                    self.selected_edge = None;
+                                    self.fit_selected();
+                                } else if self.models.get(index).is_some() {
+                                    self.status = "碰撞结果中的第一构件当前已隐藏".into();
+                                }
+                            }
+                        }
                     });
                     ui.separator();
                     egui::CollapsingHeader::new("视点").default_open(true).show(ui, |ui| {
