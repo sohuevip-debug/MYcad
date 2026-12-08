@@ -11,6 +11,7 @@ use mycad_ir::{
     Transform, UnitSystem, ValidationError,
 };
 use mycad_ir::products::{OccurrenceId, ProductDefinitionId};
+use mycad_ir::relationships::{RelationshipKind, RelationshipTarget};
 
 #[derive(Clone, Copy)]
 pub enum ConsumedModelRef {
@@ -236,6 +237,40 @@ fn materialize_mesh(
     ))
 }
 
+
+fn material_association_for_target(
+    document: &Document,
+    target: &RelationshipTarget,
+) -> Option<MaterialId> {
+    document.relationships.iter()
+        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
+        .filter(|relationship| relationship.endpoints.iter().any(|endpoint| &endpoint.target == target))
+        .find_map(|relationship| relationship.endpoints.iter().find_map(|endpoint| {
+            if let RelationshipTarget::Material(material_id) = endpoint.target {
+                Some(material_id)
+            } else {
+                None
+            }
+        }))
+}
+
+fn material_association_for_node(document: &Document, node_id: NodeId) -> Option<MaterialId> {
+    material_association_for_target(document, &RelationshipTarget::Node(node_id))
+}
+
+fn material_association_for_geometry(document: &Document, geometry_id: GeometryId) -> Option<MaterialId> {
+    material_association_for_target(document, &RelationshipTarget::Geometry(geometry_id))
+}
+
+fn material_association_for_source(
+    document: &Document,
+    source_id: Option<&SourceId>,
+) -> Option<MaterialId> {
+    source_id.and_then(|source| {
+        material_association_for_target(document, &RelationshipTarget::Source(source.clone()))
+    })
+}
+
 fn visit_node(
     document: &Document,
     node_id: NodeId,
@@ -277,6 +312,10 @@ fn visit_node(
                 geometry.data.mesh()
                     .and_then(|data| data.triangle_materials.get(triangle).copied().flatten())
                     .or(geometry.material)
+                    .or_else(|| material_association_for_node(document, display_node_id))
+                    .or_else(|| material_association_for_node(document, node_id))
+                    .or_else(|| material_association_for_geometry(document, *geometry_id))
+                    .or_else(|| material_association_for_source(document, geometry.source_id.as_ref()))
             },
         ) else { continue; };
 
@@ -398,7 +437,10 @@ fn visit_occurrence(
             scene,
             |triangle| document.resolve_occurrence_triangle_material(
                 occurrence_id, *geometry_id, triangle
-            ).map(|resolved| resolved.material),
+            ).map(|resolved| resolved.material)
+                .or_else(|| material_association_for_source(document, occurrence.source_id.as_ref()))
+                .or_else(|| material_association_for_geometry(document, *geometry_id))
+                .or_else(|| material_association_for_source(document, geometry.source_id.as_ref())),
         ) else { continue; };
 
         scene.models.push(ConsumedModel {
