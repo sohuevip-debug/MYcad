@@ -1070,3 +1070,55 @@ pub fn measure_angle(a:Vec3,b:Vec3)->f64{
     let la=a.length();let lb=b.length();if la<1e-12||lb<1e-12{return 0.0;}
     (a.dot(b)/(la*lb)).clamp(-1.0,1.0).acos().to_degrees()
 }
+
+
+#[cfg(test)]
+mod section_and_overlay_tests {
+    use super::*;
+
+    #[test]
+    fn section_cap_rejects_non_planar_loop() {
+        let loop_points=[
+            Vec3::new(0.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),
+            Vec3::new(1.0,1.0,0.1),Vec3::new(0.0,1.0,0.0),
+            Vec3::new(0.0,0.0,0.0),
+        ];
+        assert_eq!(
+            triangulate_section_loop(&loop_points,Vec3::new(0.0,0.0,1.0),1e-6),
+            Err(SectionCapError::NonPlanarContour)
+        );
+    }
+
+    #[test]
+    fn robust_segment_intersection_detects_collinear_overlap_and_touch() {
+        assert!(segments_intersect_2d((0.0,0.0),(2.0,0.0),(1.0,0.0),(3.0,0.0),1e-12));
+        assert!(segments_intersect_2d((0.0,0.0),(1.0,1.0),(1.0,1.0),(2.0,0.0),1e-12));
+        assert!(!segments_intersect_2d((0.0,0.0),(1.0,0.0),(2.0,0.0),(3.0,0.0),1e-12));
+    }
+
+    #[test]
+    fn cap_assembly_aligns_winding_and_preserves_loop_provenance() {
+        let clipped=ClippedGeometry::default();
+        let cap=SectionCap{
+            vertices:vec![Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)],
+            indices:vec![0,1,2],source_loop_index:7,normal:Vec3::new(0.0,0.0,1.0),
+        };
+        let closed=assemble_closed_section_geometry(&clipped,&[Ok(cap)],Vec3::new(0.0,0.0,-1.0));
+        assert_eq!(closed.indices,vec![0,2,1]);
+        assert_eq!(closed.source_triangles,vec![None]);
+        assert_eq!(closed.cap_source_loops,vec![Some(7)]);
+    }
+
+    #[test]
+    fn clash_marker_keeps_face_ids() {
+        let detail=ClashContactDetail{
+            model_a:2,model_b:5,triangle_a:11,triangle_b:19,
+            point:Vec3::new(1.0,2.0,3.0),
+            normal_a:Vec3::new(0.0,0.0,1.0),normal_b:Vec3::new(0.0,0.0,-1.0),
+            normal_alignment:-1.0,bisector_normal:Vec3::new(0.0,0.0,1.0),
+        };
+        let lines=build_clash_marker_lines(&[detail],0.25,true);
+        assert_eq!(lines.len(),4);
+        assert!(lines.iter().all(|line|line.model_a==2&&line.model_b==5&&line.triangle_a==11&&line.triangle_b==19));
+    }
+}
