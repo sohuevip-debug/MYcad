@@ -2752,6 +2752,7 @@ impl eframe::App for MyCadApp {
                                 }
                             }
                             let mut focus_model = None;
+                            let mut clash_selection_changed = false;
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                 for (index, pair) in self.clash_pairs.iter().enumerate() {
                                     let a = self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str());
@@ -2762,9 +2763,7 @@ impl eframe::App for MyCadApp {
                                         if ui.selectable_label(self.selected_clash_pair == Some(index), label)
                                             .on_hover_text("选择该构件对的碰撞标记").clicked() {
                                             self.selected_clash_pair = Some(index);
-                                            self.mark_all_models_dirty();
-                                            self.geometry_dirty = true;
-                                            self.render_dirty = true;
+                                            clash_selection_changed = true;
                                             focus_model = Some(pair.model_a);
                                         }
                                         if ui.small_button("A").on_hover_text("定位到构件 A").clicked() {
@@ -2776,14 +2775,17 @@ impl eframe::App for MyCadApp {
                                         }
                                         if ui.small_button("B").on_hover_text("定位到构件 B").clicked() {
                                             self.selected_clash_pair = Some(index);
-                                            self.mark_all_models_dirty();
-                                            self.geometry_dirty = true;
-                                            self.render_dirty = true;
+                                            clash_selection_changed = true;
                                             focus_model = Some(pair.model_b);
                                         }
                                     });
                                 }
                             });
+                            if clash_selection_changed {
+                                self.mark_all_models_dirty();
+                                self.geometry_dirty = true;
+                                self.render_dirty = true;
+                            }
                             if let Some(index) = focus_model {
                                 if self.models.get(index).is_some_and(|model| model.visible) {
                                     self.selected_model = Some(index);
