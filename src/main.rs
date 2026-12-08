@@ -1484,10 +1484,20 @@ impl MyCadApp {
             format!("Hard clash: {} / {}", name_a, name_b),
             description,
         );
-        topic.comment = Some(format!(
-            "Triangle-pair indices (zero-based): {}",
-            triangle_pairs.iter().take(200).map(|(a,b)| format!("{a}:{b}")).collect::<Vec<_>>().join(", ")
-        ));
+        let triangle_pair_sample = triangle_pairs.iter().take(200)
+            .map(|(a, b)| format!("{a}:{b}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let omitted_pairs = triangle_pairs.len().saturating_sub(200);
+        topic.comment = Some(if omitted_pairs > 0 {
+            format!(
+                "Triangle-pair indices (zero-based; A/B order follows the topic components): {triangle_pair_sample}. {omitted_pairs} additional unique pairs omitted from this comment; the issue description retains the total count."
+            )
+        } else {
+            format!(
+                "Triangle-pair indices (zero-based; A/B order follows the topic components): {triangle_pair_sample}"
+            )
+        });
         topic.camera = BcfCamera {
             viewpoint: [eye.x, eye.y, eye.z],
             direction: [forward.x, forward.y, forward.z],
