@@ -6,12 +6,12 @@ Navifuse is a native Rust desktop engineering-model viewer and coordination appl
 
 - Native desktop UI with model tree, properties, console, status bar, and resizable panels
 - STEP import/export through cadrum
-- In-process import adapters for RVM, RVT, VUE, and NWD/NWC workflows
+- In-process import adapters for RVM, RVT, VUE, and NWD/NWC (currently using the transitional `ImportedModel` representation)
 - Native 3D GPU viewport with shaded geometry, topology edges, depth testing, and face picking
 - Model inspection, measurement, clash detection and coordination workflows
 - IFC and BCF exchange, clash reports, revision comparison, and TimeLiner-related workflows
 
-The application uses the shared `cad-IR` model representation as its interchange boundary. Format-specific adapters remain separate crates; the desktop application consumes their normalized model data.
+The `cad-IR` integration is in progress. The current RVM, RVT, VUE, and NWD/NWC adapters still expose the transitional `ImportedModel` representation; they must be migrated and validated before the application can claim a fully unified `cad-IR Document` pipeline. The `cadmpeg` adapter is excluded from the workspace pending migration, and the Inventor adapter is intentionally paused.
 
 ## Build (Windows x64 MSVC)
 
