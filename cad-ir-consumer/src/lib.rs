@@ -524,17 +524,42 @@ fn reconstruct_parametric_solids(
             }
             let left = reconstruct_parametric_solids(&parametric.operands[0])?;
             let right = reconstruct_parametric_solids(&parametric.operands[1])?;
-            if left.len() != 1 || right.len() != 1 {
-                return Err("Boolean operands must each reconstruct to exactly one solid; multi-solid operands are not silently fused".into());
+            if left.is_empty() || right.is_empty() {
+                return Err("Boolean operands must each produce at least one solid".into());
             }
-            let clauses: &[i64] = match parametric.boolean_operation {
-                Some(BooleanOp::Union) => &[1, 0, 2, 0],
-                Some(BooleanOp::Difference) => &[1, -2, 0],
-                Some(BooleanOp::Intersection) => &[1, 2, 0],
+            // Boolean operands may themselves be Compound/multi-solid results.
+            // Build the DNF over all source solids without first fusing away
+            // operand identity or topology history.
+            let left_count = left.len();
+            let right_count = right.len();
+            let mut operands: Vec<Solid> = left.iter().chain(right.iter())
+                .map(Solid::shallow).collect();
+            let mut clauses = Vec::new();
+            match parametric.boolean_operation {
+                Some(BooleanOp::Union) => {
+                    for index in 1..=left_count + right_count {
+                        clauses.extend([index as i64, 0]);
+                    }
+                }
+                Some(BooleanOp::Difference) => {
+                    for left_index in 1..=left_count {
+                        clauses.push(left_index as i64);
+                        for right_index in 1..=right_count {
+                            clauses.push(-((left_count + right_index) as i64));
+                        }
+                        clauses.push(0);
+                    }
+                }
+                Some(BooleanOp::Intersection) => {
+                    for left_index in 1..=left_count {
+                        for right_index in 1..=right_count {
+                            clauses.extend([left_index as i64, (left_count + right_index) as i64, 0]);
+                        }
+                    }
+                }
                 None => return Err("Boolean operation is missing".into()),
-            };
-            let operands = [left[0].shallow(), right[0].shallow()];
-            let result = Solid::boolean_build(&operands, clauses)
+            }
+            let result = Solid::boolean_build(&operands, &clauses)
                 .map_err(|error| format!("OCCT boolean operation failed: {error}"))?;
             if result.is_empty() {
                 return Err("OCCT boolean operation returned no solids".into());
