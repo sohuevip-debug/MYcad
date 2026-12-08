@@ -80,8 +80,16 @@ fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,meta:&[ClashElementMetadata])->
 pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadata],options:&ClashOptions)->Vec<ClashPairResult>{
     let tol=options.tolerance.max(0.0);let mut out=Vec::new();
     if options.test_type==ClashTestType::Hard{
-        out.extend(detect_hard_clashes(models,tol).into_iter().map(|c:ClashResult|ClashPairResult{
-            model_a:c.model_a,model_b:c.model_b,triangle_a:Some(c.triangle_a),triangle_b:Some(c.triangle_b),point:c.point,distance:0.0,test_type:ClashTestType::Hard
+        out.extend(detect_hard_clashes(models,tol).into_iter().map(|c:ClashResult|{
+            let penetration=match (model_bounds(&models[c.model_a]),model_bounds(&models[c.model_b])) {
+                (Some(a),Some(b)) if a.intersects(b) => {
+                    let x=(a.max.x.min(b.max.x)-a.min.x.max(b.min.x)).max(0.0);
+                    let y=(a.max.y.min(b.max.y)-a.min.y.max(b.min.y)).max(0.0);
+                    let z=(a.max.z.min(b.max.z)-a.min.z.max(b.min.z)).max(0.0);
+                    x.min(y).min(z)
+                }, _=>0.0
+            };
+            ClashPairResult{model_a:c.model_a,model_b:c.model_b,triangle_a:Some(c.triangle_a),triangle_b:Some(c.triangle_b),point:c.point,distance:-penetration,test_type:ClashTestType::Hard}
         }));
     }else{
         let bounds:Vec<_>=models.iter().map(model_bounds).collect();
