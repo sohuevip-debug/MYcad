@@ -68,7 +68,7 @@ pub fn write_primavera_xer(s:&TimeLinerSchedule)->String{
  fn emit(ts:&[TimeLinerTask],parent:usize,wid:&mut usize,tid:&mut usize,wr:&mut String,tr:&mut String){
   for t in ts{let w=*wid;*wid+=1;let id=*tid;*tid+=1;
    wr.push_str(&format!("%R\t{w}\t1\t{parent}\t{}\t{}\n",clean(&t.id),clean(&t.name)));
-   tr.push_str(&format!("%R\t{id}\t1\t{w}\t{}\t{}\tTT_Task\t{}\t{}\t{}\t{}\t{}\t0\t{:.1}\t{}\t{}\t{}\t{}\t{}\n",
+   tr.push_str(&format!("%R\t{id}\t1\t{w}\t{}\t{}\tTT_Task\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{:.1}\t{}\t{}\t{}\t{}\t{}\n",
     clean(&t.id),clean(&t.name),if t.progress>=1.0{"TK_Complete"}else if t.progress>0.0{"TK_Active"}else{"TK_NotStart"},
     xer_date(&t.planned_start),xer_date(&t.planned_end),t.actual_start.as_deref().map(xer_date).unwrap_or_default(),t.actual_end.as_deref().map(xer_date).unwrap_or_default(),
     duration_hours(&t.planned_start,&t.planned_end),t.progress.clamp(0.0,1.0)*100.0,t.planned_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),t.actual_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),
