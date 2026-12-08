@@ -11,6 +11,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CandidateConversionError {
     InvalidPath,
+    InvalidMemberIdentity,
+    SameMemberPair,
 }
 
 /// Build deterministic, review-only weld records from classified geometry candidates.
@@ -23,6 +25,13 @@ pub fn records_from_classified_candidates(
     member_b: &MemberRef,
     candidates: &[ClassifiedJointCandidate],
 ) -> Result<Vec<WeldRecord>, CandidateConversionError> {
+    if member_a.id.0.trim().is_empty() || member_b.id.0.trim().is_empty() {
+        return Err(CandidateConversionError::InvalidMemberIdentity);
+    }
+    if member_a.id == member_b.id {
+        return Err(CandidateConversionError::SameMemberPair);
+    }
+
     let mut records = Vec::with_capacity(candidates.len());
     let mut seen = std::collections::BTreeSet::new();
 
