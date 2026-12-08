@@ -203,10 +203,19 @@ fn record_exact_geometry(
 ) {
     let Some(geometry) = document.geometries.get(&geometry_id) else { return; };
     let (kind, topology, hybrid_mapping) = match &geometry.data {
-        GeometryData::TriangleMesh(_) => {
+        GeometryData::TriangleMesh(_) | GeometryData::MorphTargetMesh { .. } => {
             // A mesh-only representation can still carry an exact OCCT shape.
             // Do not drop that payload merely because the canonical IR topology
             // arena is absent for this geometry.
+            if !has_occt_brep_payload(document, geometry_id) {
+                return;
+            }
+            (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
+        }
+        GeometryData::Primitive(_) => {
+            // Point/line geometry is not a B-Rep display representation. It
+            // only enters the exact-geometry hand-off if an explicit OCCT
+            // payload exists alongside it.
             if !has_occt_brep_payload(document, geometry_id) {
                 return;
             }
