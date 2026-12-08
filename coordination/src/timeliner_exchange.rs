@@ -38,7 +38,7 @@ pub fn write_ms_project_xml(s:&TimeLinerSchedule)->String{
 /// Read Microsoft Project XML, reconstructing task nesting from OutlineLevel.
 pub fn read_ms_project_xml(xml:&str)->Result<TimeLinerSchedule,String>{
  let doc=roxmltree::Document::parse(xml).map_err(|e|format!("MS Project XML parse error: {e}"))?;let root=doc.root_element();
- let val=|n:roxmltree::Node<'_, '_>,k:&str|n.children().find(|x|x.is_element()&&x.tag_name().name()==k).and_then(|x|x.text()).unwrap_or("");
+ let val=|n:roxmltree::Node<'_, '_>,k:&str|n.children().find(|x|x.is_element()&&x.tag_name().name()==k).and_then(|x|x.text()).map(str::to_owned).unwrap_or_default();
  let mut s=TimeLinerSchedule{name:root.children().find(|x|x.is_element()&&x.tag_name().name()=="Name").and_then(|x|x.text()).unwrap_or("MS Project Schedule").to_string(),..Default::default()};
  let Some(tasks)=root.children().find(|x|x.is_element()&&x.tag_name().name()=="Tasks")else{return Ok(s)};
  let mut stack:Vec<TimeLinerTask>=Vec::new();
@@ -100,7 +100,7 @@ pub fn read_primavera_xer(xer:&str)->Result<TimeLinerSchedule,String>{
  let mut tasks:HashMap<String,TimeLinerTask>=HashMap::new();
  for(i,m)in task_rows.iter().enumerate(){let w=m.get("wbs_id").cloned().unwrap_or_default();let id=m.get("task_code").cloned().filter(|x|!x.is_empty()).unwrap_or_else(||format!("task-{}",i+1));
   let pct=m.get("phys_complete_pct").and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);let keys=m.get("mycad_element_keys").map(|x|x.split('|').filter(|v|!v.is_empty()).map(str::to_string).collect()).unwrap_or_default();
-  tasks.insert(w,TimeLinerTask{id,name:m.get("task_name").cloned().unwrap_or_else(||id.clone()),task_type:parse_type(m.get("mycad_task_type").or_else(||m.get("nwcio_task_type")).map(String::as_str).unwrap_or("Construct")),
+  tasks.insert(w,TimeLinerTask{id:id.clone(),name:m.get("task_name").cloned().unwrap_or_else(||id.clone()),task_type:parse_type(m.get("mycad_task_type").or_else(||m.get("nwcio_task_type")).map(String::as_str).unwrap_or("Construct")),
    planned_start:from_xer_date(m.get("target_start_date").map(String::as_str).unwrap_or("")),planned_end:from_xer_date(m.get("target_end_date").map(String::as_str).unwrap_or("")),
    actual_start:m.get("act_start_date").map(|x|from_xer_date(x)).filter(|x|!x.is_empty()),actual_end:m.get("act_end_date").map(|x|from_xer_date(x)).filter(|x|!x.is_empty()),
    planned_cost:m.get("target_cost").and_then(|x|x.parse().ok()),actual_cost:m.get("act_cost").and_then(|x|x.parse().ok()),progress:(pct/100.0).clamp(0.0,1.0),
