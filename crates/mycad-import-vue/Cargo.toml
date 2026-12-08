@@ -5,5 +5,5 @@ edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
-vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "1e1a8ef8c41744a7f76151dd94004e93f996e43e", features = ["cad-ir-bridge"] }
+vue-rs = { git = "https://github.com/sohuevip-debug/vue-rs", rev = "b4d28be1da70a0d361ba95b220241d7c5f8cfe5a", features = ["cad-ir-bridge"] }
 cad-ir = { workspace = true }
