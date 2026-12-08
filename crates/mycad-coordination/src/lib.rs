@@ -2,6 +2,7 @@
 pub mod timeliner;
 pub mod timeliner_exchange;
 pub mod export;
+pub mod export_appearance;
 pub mod ifc;
 pub mod bcf;
 pub mod clash;
