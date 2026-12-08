@@ -13,6 +13,7 @@ use mycad_import_types::ImportedModel;
 use mycad_coordination::{
     ModelGeometry,
     ClashPairSummary,
+    ClashResult,
     summarize_clash_pairs,
     detect_hard_clashes,
     bcf::{BcfTopic, export_bcf21},
@@ -787,6 +788,7 @@ struct MyCadApp {
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
     clash_pairs: Vec<ClashPairSummary>,
+    clash_contacts: Vec<ClashResult>,
     selected_clash_pair: Option<usize>,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
@@ -848,6 +850,7 @@ impl MyCadApp {
             selected_face: None,
             selected_edge: None,
             clash_pairs: Vec::new(),
+            clash_contacts: Vec::new(),
             selected_clash_pair: None,
             edge_selection_mode: false,
             current_file: None,
@@ -1057,7 +1060,7 @@ impl MyCadApp {
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true })
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
-                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), None, None);
+                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), None, None, &[]);
                         batch_meshes.push(mesh);
                         batch_vertices.push(vertices);
                         if batch_meshes.len() >= BATCH_SIZE {
@@ -1174,6 +1177,9 @@ impl MyCadApp {
                 match message {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
+                        self.clash_pairs.clear();
+                        self.clash_contacts.clear();
+                        self.selected_clash_pair = None;
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
                             hierarchy_keys: metrics.hierarchy_keys,
@@ -1259,7 +1265,7 @@ impl MyCadApp {
                         let mut total_triangles = 0usize;
                         for (index, imported) in models.into_iter().enumerate() {
                             total_triangles += imported.mesh.indices.len() / 3;
-                            vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None));
+                            vertex_cache.push(Self::build_model_vertices(&imported.mesh, index, None, None, None, &[]));
                             imported_models.push(ModelItem {
                                 hierarchy: imported.hierarchy,
                                 hierarchy_keys: imported.hierarchy_keys,
@@ -1272,6 +1278,9 @@ impl MyCadApp {
                             });
                             meshes.push(imported.mesh);
                         }
+                        self.clash_pairs.clear();
+                        self.clash_contacts.clear();
+                        self.selected_clash_pair = None;
                         self.models = imported_models;
                         self.model_tree_cache = None;
                         self.meshes = meshes;
@@ -1416,7 +1425,11 @@ impl MyCadApp {
         let tolerance_mm = 0.1;
         let clashes = detect_hard_clashes(&views, tolerance_mm);
         self.clash_pairs = summarize_clash_pairs(&clashes);
+        self.clash_contacts = clashes;
         self.selected_clash_pair = None;
+        self.mark_all_models_dirty();
+        self.geometry_dirty = true;
+        self.render_dirty = true;
         self.status = format!(
             "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
             clashes.len(), self.clash_pairs.len(), tolerance_mm
@@ -1628,6 +1641,7 @@ impl MyCadApp {
         selected_model: Option<usize>,
         selected_face: Option<u64>,
         selected_edge: Option<usize>,
+        clash_triangles: &[usize],
     ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
         let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
@@ -1643,6 +1657,9 @@ impl MyCadApp {
                 .map(|c| c.to_linear()).unwrap_or([0.78, 0.81, 0.86]);
             if selected_model == Some(model_index) && selected_face == Some(face_id) {
                 color = [1.0, 0.58, 0.12];
+            }
+            if clash_triangles.binary_search(&triangle).is_ok() {
+                color = [1.0, 0.18, 0.72];
             }
             let normal_at = |index: usize| {
                 mesh.normals.get(index).copied()
@@ -1727,7 +1744,20 @@ impl MyCadApp {
             }
             let mesh = &self.meshes[model_index];
             self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
-                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge)
+                let mut clash_triangles = Vec::new();
+                if let Some(pair_index) = self.selected_clash_pair {
+                    if let Some(pair) = self.clash_pairs.get(pair_index) {
+                        for contact in self.clash_contacts.iter().filter(|contact|
+                            (contact.model_a == pair.model_a && contact.model_b == pair.model_b)
+                                || (contact.model_a == pair.model_b && contact.model_b == pair.model_a)) {
+                            if contact.model_a == model_index { clash_triangles.push(contact.triangle_a); }
+                            if contact.model_b == model_index { clash_triangles.push(contact.triangle_b); }
+                        }
+                    }
+                }
+                clash_triangles.sort_unstable();
+                clash_triangles.dedup();
+                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge, &clash_triangles)
             } else {
                 (Vec::new(), Vec::new())
             };
@@ -2115,6 +2145,9 @@ impl MyCadApp {
                     .map(|(_, index)| index);
                 if let Some(index) = picked_clash {
                     self.selected_clash_pair = Some(index);
+                    self.mark_all_models_dirty();
+                    self.geometry_dirty = true;
+                    self.render_dirty = true;
                     if let Some(pair) = self.clash_pairs.get(index) {
                         let model_index = pair.model_a;
                         if self.models.get(model_index).is_some_and(|model| model.visible) {
@@ -2637,7 +2670,14 @@ impl eframe::App for MyCadApp {
                             ui.horizontal(|ui| {
                                 ui.label(format!("构件对：{}；接触点：{}", self.clash_pairs.len(),
                                     self.clash_pairs.iter().map(|pair| pair.contact_count).sum::<usize>()));
-                                if ui.small_button("清除").clicked() { self.clash_pairs.clear(); self.selected_clash_pair = None; }
+                                if ui.small_button("清除").clicked() {
+                                    self.clash_pairs.clear();
+                                    self.clash_contacts.clear();
+                                    self.selected_clash_pair = None;
+                                    self.mark_all_models_dirty();
+                                    self.geometry_dirty = true;
+                                    self.render_dirty = true;
+                                }
                             });
                             let mut focus_model = None;
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -2650,14 +2690,23 @@ impl eframe::App for MyCadApp {
                                         if ui.selectable_label(self.selected_clash_pair == Some(index), label)
                                             .on_hover_text("选择该构件对的碰撞标记").clicked() {
                                             self.selected_clash_pair = Some(index);
+                                            self.mark_all_models_dirty();
+                                            self.geometry_dirty = true;
+                                            self.render_dirty = true;
                                             focus_model = Some(pair.model_a);
                                         }
                                         if ui.small_button("A").on_hover_text("定位到构件 A").clicked() {
                                             self.selected_clash_pair = Some(index);
+                                            self.mark_all_models_dirty();
+                                            self.geometry_dirty = true;
+                                            self.render_dirty = true;
                                             focus_model = Some(pair.model_a);
                                         }
                                         if ui.small_button("B").on_hover_text("定位到构件 B").clicked() {
                                             self.selected_clash_pair = Some(index);
+                                            self.mark_all_models_dirty();
+                                            self.geometry_dirty = true;
+                                            self.render_dirty = true;
                                             focus_model = Some(pair.model_b);
                                         }
                                     });
