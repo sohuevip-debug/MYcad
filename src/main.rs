@@ -1462,6 +1462,11 @@ impl MyCadApp {
                 group_key: if item.hierarchy_keys.len() > 1 {
                     Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
                 } else { None },
+                element_key: if item.hierarchy_keys.is_empty() {
+                    None
+                } else {
+                    Some(item.hierarchy_keys.join("/"))
+                },
                 ..Default::default()
             }
         }).collect();
