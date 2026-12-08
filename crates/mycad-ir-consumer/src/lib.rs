@@ -67,7 +67,11 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
     if !document.occurrences.is_empty() {
         if document.nodes.values().any(|node| !node.geometries.is_empty()) {
             scene.diagnostics.push(
-                "Both node-tree geometry and product occurrences are present; the consumer uses                  the occurrence graph as the placed-instance authority to avoid rendering                  shared definitions twice. Node metadata remains available in the retained IR."
+                concat!(
+                    "Both node-tree geometry and product occurrences are present; the consumer uses ",
+                    "the occurrence graph as the placed-instance authority to avoid rendering ",
+                    "shared definitions twice. Node metadata remains available in the retained IR."
+                )
                     .to_string(),
             );
         }
