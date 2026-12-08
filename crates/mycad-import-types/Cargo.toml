@@ -6,4 +6,4 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 cadrum = { workspace = true }
-mycad-ir = { workspace = true }
+cad-ir = { workspace = true }
