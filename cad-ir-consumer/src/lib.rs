@@ -5,7 +5,7 @@
 
 use std::{collections::{HashMap, HashSet}, io::Cursor};
 
-use cadrum::{Color, DVec3, Mesh, Solid};
+use cadrum::{Color, DVec3, Edge, Frame, Mesh, Solid};
 use cad_ir::{
     Document, GeometryData, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
     Transform, UnitSystem, ValidationError,
@@ -500,106 +500,333 @@ fn ensure_parametric_geometry_restored(
 fn reconstruct_parametric_solids(
     parametric: &cad_ir::ParametricGeometry,
 ) -> Result<Vec<Solid>, String> {
+    use cad_ir::{ParametricBooleanOperation as BooleanOp, ParametricGeometryKind as Kind};
+
     let origin = DVec3::from_array(parametric.origin);
     if !origin.is_finite() {
         return Err("origin is non-finite".into());
     }
-    let axis = if parametric.kind == cad_ir::ParametricGeometryKind::Sphere {
-        DVec3::Z
-    } else {
-        DVec3::from_array(parametric.axis)
-            .try_normalize()
-            .ok_or_else(|| "axis is zero or non-finite".to_string())?
-    };
-    let reference = if parametric.kind == cad_ir::ParametricGeometryKind::Box {
-        let reference = DVec3::from_array(parametric.reference_direction)
-            .try_normalize()
-            .ok_or_else(|| "reference direction is zero or non-finite".to_string())?;
-        if axis.cross(reference).length_squared() <= 1.0e-16 {
-            return Err("axis and reference direction are parallel".into());
+
+    let mut solids = match parametric.kind {
+        Kind::Compound => {
+            let mut solids = Vec::new();
+            for operand in &parametric.operands {
+                solids.extend(reconstruct_parametric_solids(operand)?);
+            }
+            if solids.is_empty() {
+                return Err("Compound has no reconstructable operands".into());
+            }
+            solids.into_iter().map(|solid| solid.translate(origin)).collect()
         }
-        reference
-    } else {
-        DVec3::X
+        Kind::Boolean => {
+            if parametric.operands.len() != 2 {
+                return Err("Boolean requires exactly two operands".into());
+            }
+            let left = reconstruct_parametric_solids(&parametric.operands[0])?;
+            let right = reconstruct_parametric_solids(&parametric.operands[1])?;
+            if left.len() != 1 || right.len() != 1 {
+                return Err("Boolean operands must each reconstruct to exactly one solid; multi-solid operands are not silently fused".into());
+            }
+            let clauses: &[i64] = match parametric.boolean_operation {
+                Some(BooleanOp::Union) => &[1, 0, 2, 0],
+                Some(BooleanOp::Difference) => &[1, -2, 0],
+                Some(BooleanOp::Intersection) => &[1, 2, 0],
+                None => return Err("Boolean operation is missing".into()),
+            };
+            let operands = [left[0].shallow(), right[0].shallow()];
+            let result = Solid::boolean_build(&operands, clauses)
+                .map_err(|error| format!("OCCT boolean operation failed: {error}"))?;
+            if result.is_empty() {
+                return Err("OCCT boolean operation returned no solids".into());
+            }
+            result.into_iter().map(|solid| solid.translate(origin)).collect()
+        }
+        Kind::Box | Kind::Cylinder | Kind::Sphere | Kind::Torus | Kind::Snout
+        | Kind::RectangularTorus | Kind::Pyramid | Kind::Dish
+        | Kind::Extrusion | Kind::Revolution | Kind::Sweep => {
+            let axis = if parametric.kind == Kind::Sphere {
+                DVec3::Z
+            } else {
+                DVec3::from_array(parametric.axis)
+                    .try_normalize()
+                    .ok_or_else(|| "axis is zero or non-finite".to_string())?
+            };
+            let reference = if parametric.kind == Kind::Box {
+                let reference = DVec3::from_array(parametric.reference_direction)
+                    .try_normalize()
+                    .ok_or_else(|| "reference direction is zero or non-finite".to_string())?;
+                if axis.cross(reference).length_squared() <= 1.0e-16 {
+                    return Err("axis and reference direction are parallel".into());
+                }
+                reference
+            } else {
+                DVec3::X
+            };
+
+            let solid = match parametric.kind {
+                Kind::Box => {
+                    let x = required_positive(parametric, "length_x")?;
+                    let y = required_positive(parametric, "length_y")?;
+                    let z = required_positive(parametric, "length_z")?;
+                    Solid::cube(DVec3::ZERO, DVec3::new(x, y, z))
+                        .align_z(axis, reference)
+                }
+                Kind::Cylinder => {
+                    let radius = required_positive(parametric, "radius")?;
+                    let depth = required_positive_depth(parametric)?;
+                    Solid::cylinder(radius, axis * depth)
+                }
+                Kind::Sphere => {
+                    let radius = required_positive(parametric, "radius")?;
+                    Solid::sphere(radius)
+                }
+                Kind::Torus => {
+                    let major = required_positive(parametric, "major_radius")?;
+                    let minor = required_positive(parametric, "minor_radius")?;
+                    let angle = parametric.parameters.get("angle").copied()
+                        .or(parametric.angle_radians).unwrap_or(std::f64::consts::TAU);
+                    if major <= minor {
+                        return Err("Torus requires major_radius > minor_radius".into());
+                    }
+                    if !angle.is_finite() || (angle - std::f64::consts::TAU).abs() > 1.0e-6 {
+                        return Err("partial Torus is not supported by cadrum's exact torus primitive".into());
+                    }
+                    Solid::torus(major, minor, axis)
+                }
+                Kind::Snout => {
+                    let bottom = required_nonnegative(parametric, "bottom_radius")?;
+                    let top = required_nonnegative(parametric, "top_radius")?;
+                    let depth = required_positive_depth(parametric)?;
+                    let offsets = ["offset_x", "offset_y", "bottom_shear_x", "bottom_shear_y", "top_shear_x", "top_shear_y"];
+                    if offsets.iter().any(|name| parametric.parameters.get(*name).is_some_and(|value| value.abs() > 1.0e-10)) {
+                        return Err("offset/sheared Snout requires loft reconstruction and is not approximated as a cone".into());
+                    }
+                    if bottom.max(top) <= 0.0 {
+                        return Err("Snout radii are both zero".into());
+                    }
+                    Solid::cone(bottom, top, axis * depth)
+                }
+                Kind::RectangularTorus => {
+                    let inner = required_positive(parametric, "inner_radius")?;
+                    let outer = required_positive(parametric, "outer_radius")?;
+                    let depth = required_positive_depth(parametric)?;
+                    if outer <= inner {
+                        return Err("RectangularTorus requires outer_radius > inner_radius".into());
+                    }
+                    // Exact rectangular radial section revolved around the axis.
+                    let z = depth * 0.5;
+                    let points = [
+                        DVec3::new(inner, 0.0, -z), DVec3::new(outer, 0.0, -z),
+                        DVec3::new(outer, 0.0, z), DVec3::new(inner, 0.0, z),
+                    ];
+                    let edges = Edge::polygon(&points).map_err(|e| format!("RectangularTorus profile: {e}"))?;
+                    Solid::revolve(&edges, DVec3::ZERO, axis, std::f64::consts::TAU)
+                        .map_err(|e| format!("RectangularTorus revolve: {e}"))?
+                }
+                Kind::Pyramid => {
+                    let bottom_x = required_positive(parametric, "bottom_x")?;
+                    let bottom_y = required_positive(parametric, "bottom_y")?;
+                    let top_x = required_positive(parametric, "top_x")
+                        .map_err(|_| "Pyramid with a zero-width apex is not supported by cadrum loft; use a non-zero top_x".to_string())?;
+                    let top_y = required_positive(parametric, "top_y")
+                        .map_err(|_| "Pyramid with a zero-width apex is not supported by cadrum loft; use a non-zero top_y".to_string())?;
+                    let height = required_positive(parametric, "height")?;
+                    let bottom = rectangle_profile(bottom_x, bottom_y, 0.0)?;
+                    let top = rectangle_profile(top_x, top_y, height)?;
+                    Solid::loft([bottom.as_slice(), top.as_slice()], true)
+                        .map_err(|e| format!("Pyramid loft: {e}"))?
+                }
+                Kind::Dish => {
+                    let radius = required_positive(parametric, "base_radius")?;
+                    let depth = required_positive_depth(parametric)?;
+                    if depth >= radius * 2.0 {
+                        return Err("Dish depth must be less than twice the base radius".into());
+                    }
+                    // Circular-arc meridian of a spherical cap, closed by its base.
+                    let sphere_radius = (radius * radius + depth * depth) / (2.0 * depth);
+                    let center_z = depth - sphere_radius;
+                    let start_angle = (-center_z).atan2(radius);
+                    let mid_angle = (start_angle + std::f64::consts::FRAC_PI_2) * 0.5;
+                    let mid = DVec3::new(
+                        sphere_radius * mid_angle.cos(), 0.0,
+                        center_z + sphere_radius * mid_angle.sin(),
+                    );
+                    let base = DVec3::new(radius, 0.0, 0.0);
+                    let apex = DVec3::new(0.0, 0.0, depth);
+                    let arc = Edge::arc_3pts(base, mid, apex)
+                        .map_err(|e| format!("Dish spherical profile arc: {e}"))?;
+                    let closing = Edge::line(apex, base)
+                        .map_err(|e| format!("Dish profile closure: {e}"))?;
+                    Solid::revolve([&arc, &closing], DVec3::ZERO, axis, std::f64::consts::TAU)
+                        .map_err(|e| format!("Dish revolve: {e}"))?
+                }
+                Kind::Extrusion => {
+                    let depth = required_positive_depth(parametric)?;
+                    let profile = parametric.profile.as_ref()
+                        .ok_or_else(|| "Extrusion profile is missing".to_string())?;
+                    let edges = profile_edges(profile, DVec3::ZERO, DVec3::X, DVec3::Y)?;
+                    Solid::extrude(&edges, axis * depth)
+                        .map_err(|e| format!("Extrusion: {e}"))?
+                }
+                Kind::Revolution => {
+                    let angle = parametric.angle_radians
+                        .ok_or_else(|| "Revolution angle is missing".to_string())?;
+                    if !angle.is_finite() || angle <= 0.0 || angle > std::f64::consts::TAU + 1.0e-8 {
+                        return Err("Revolution angle must be in (0, 2π]".into());
+                    }
+                    let profile = parametric.profile.as_ref()
+                        .ok_or_else(|| "Revolution profile is missing".to_string())?;
+                    let edges = profile_edges(profile, DVec3::ZERO, DVec3::X, DVec3::Y)?;
+                    Solid::revolve(&edges, DVec3::ZERO, axis, angle)
+                        .map_err(|e| format!("Revolution: {e}"))?
+                }
+                Kind::Sweep => {
+                    let profile = parametric.profile.as_ref()
+                        .ok_or_else(|| "Sweep profile is missing".to_string())?;
+                    let path: Vec<DVec3> = parametric.path.iter()
+                        .map(|point| DVec3::from_array(*point))
+                        .collect();
+                    if path.len() < 2 || path.iter().any(|point| !point.is_finite()) {
+                        return Err("Sweep path must contain at least two finite points".into());
+                    }
+                    let tangent = (path[1] - path[0]).try_normalize()
+                        .ok_or_else(|| "Sweep path has a zero-length first segment".to_string())?;
+                    let up = DVec3::from_array(parametric.reference_direction)
+                        .try_normalize()
+                        .ok_or_else(|| "Sweep reference direction is zero".to_string())?;
+                    let x_axis = (up - tangent * up.dot(tangent)).try_normalize()
+                        .ok_or_else(|| "Sweep reference direction is parallel to the initial path tangent".to_string())?;
+                    let y_axis = tangent.cross(x_axis).try_normalize()
+                        .ok_or_else(|| "Sweep profile frame is degenerate".to_string())?;
+                    let profile_origin = path[0];
+                    let edges = profile_edges(profile, profile_origin, x_axis, y_axis)?;
+                    let spine: Vec<Edge> = path.windows(2).map(|segment|
+                        Edge::line(segment[0], segment[1]).map_err(|e| format!("Sweep spine edge: {e}"))
+                    ).collect::<Result<_, _>>()?;
+                    Solid::sweep(&edges, &spine, Frame::Up(up))
+                        .map_err(|e| format!("Sweep: {e}"))?
+                }
+                _ => unreachable!("parametric kind handled above"),
+            };
+            vec![solid.translate(origin)]
+        }
     };
 
-    let mut solid = match parametric.kind {
-        cad_ir::ParametricGeometryKind::Box => {
-            let length_x = *parametric.parameters.get("length_x")
-                .ok_or_else(|| "Box is missing length_x".to_string())?;
-            let length_y = *parametric.parameters.get("length_y")
-                .ok_or_else(|| "Box is missing length_y".to_string())?;
-            let length_z = *parametric.parameters.get("length_z")
-                .ok_or_else(|| "Box is missing length_z".to_string())?;
-            if ![length_x, length_y, length_z].iter().all(|value| value.is_finite() && *value > 0.0) {
-                return Err("Box dimensions must be finite and positive".into());
-            }
-            Solid::cube(DVec3::ZERO, DVec3::new(length_x, length_y, length_z))
-                .align_z(axis, reference)
-                .translate(origin)
-        }
-        cad_ir::ParametricGeometryKind::Cylinder => {
-            let radius = *parametric.parameters.get("radius")
-                .ok_or_else(|| "Cylinder is missing radius".to_string())?;
-            let depth = parametric.depth
-                .ok_or_else(|| "Cylinder is missing depth".to_string())?;
-            if !radius.is_finite() || radius <= 0.0 || !depth.is_finite() || depth <= 0.0 {
-                return Err("Cylinder radius and depth must be finite and positive".into());
-            }
-            Solid::cylinder(radius, axis * depth).translate(origin)
-        }
-        cad_ir::ParametricGeometryKind::Sphere => {
-            let radius = *parametric.parameters.get("radius")
-                .ok_or_else(|| "Sphere is missing radius".to_string())?;
-            if !radius.is_finite() || radius <= 0.0 {
-                return Err("Sphere radius must be finite and positive".into());
-            }
-            Solid::sphere(radius).translate(origin)
-        }
-        cad_ir::ParametricGeometryKind::Torus => {
-            let major_radius = *parametric.parameters.get("major_radius")
-                .ok_or_else(|| "Torus is missing major_radius".to_string())?;
-            let minor_radius = *parametric.parameters.get("minor_radius")
-                .ok_or_else(|| "Torus is missing minor_radius".to_string())?;
-            let angle = parametric.parameters.get("angle").copied()
-                .or(parametric.angle_radians).unwrap_or(std::f64::consts::TAU);
-            if !major_radius.is_finite() || !minor_radius.is_finite()
-                || major_radius <= minor_radius || minor_radius <= 0.0
-            {
-                return Err("Torus radii must be finite, positive, and major_radius > minor_radius".into());
-            }
-            if !angle.is_finite() || (angle - std::f64::consts::TAU).abs() > 1.0e-6 {
-                return Err("partial torus is not supported by the current cadrum constructor".into());
-            }
-            Solid::torus(major_radius, minor_radius, axis).translate(origin)
-        }
-        cad_ir::ParametricGeometryKind::Snout => {
-            let bottom_radius = *parametric.parameters.get("bottom_radius")
-                .ok_or_else(|| "Snout is missing bottom_radius".to_string())?;
-            let top_radius = *parametric.parameters.get("top_radius")
-                .ok_or_else(|| "Snout is missing top_radius".to_string())?;
-            let depth = parametric.depth
-                .ok_or_else(|| "Snout is missing depth".to_string())?;
-            let unsupported_offsets = ["offset_x", "offset_y", "bottom_shear_x", "bottom_shear_y", "top_shear_x", "top_shear_y"];
-            if unsupported_offsets.iter().any(|name| {
-                parametric.parameters.get(*name).is_some_and(|value| value.abs() > 1.0e-10)
-            }) {
-                return Err("offset/sheared Snout requires loft reconstruction and is not approximated as a cone".into());
-            }
-            if !bottom_radius.is_finite() || bottom_radius < 0.0
-                || !top_radius.is_finite() || top_radius < 0.0
-                || bottom_radius.max(top_radius) <= 0.0
-                || !depth.is_finite() || depth <= 0.0
-            {
-                return Err("Snout radii and depth are invalid".into());
-            }
-            Solid::cone(bottom_radius, top_radius, axis * depth).translate(origin)
-        }
-        other => return Err(format!("{other:?} reconstruction is not implemented yet")),
-    };
+    for solid in &mut solids {
+        let transformed = apply_parametric_transform(solid.shallow(), &parametric.transform)?;
+        *solid = transformed;
+    }
+    Ok(solids)
+}
 
-    solid = apply_parametric_transform(solid, &parametric.transform)?;
-    Ok(vec![solid])
+fn required_positive(
+    parametric: &cad_ir::ParametricGeometry,
+    name: &str,
+) -> Result<f64, String> {
+    let value = *parametric.parameters.get(name)
+        .ok_or_else(|| format!("{} is missing {name}", parametric.kind_name()))?;
+    if !value.is_finite() || value <= 0.0 {
+        return Err(format!("{} parameter {name} must be finite and positive", parametric.kind_name()));
+    }
+    Ok(value)
+}
+
+fn required_nonnegative(
+    parametric: &cad_ir::ParametricGeometry,
+    name: &str,
+) -> Result<f64, String> {
+    let value = *parametric.parameters.get(name)
+        .ok_or_else(|| format!("{} is missing {name}", parametric.kind_name()))?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!("{} parameter {name} must be finite and nonnegative", parametric.kind_name()));
+    }
+    Ok(value)
+}
+
+fn required_positive_depth(
+    parametric: &cad_ir::ParametricGeometry,
+) -> Result<f64, String> {
+    let depth = parametric.depth
+        .ok_or_else(|| format!("{} depth is missing", parametric.kind_name()))?;
+    if !depth.is_finite() || depth <= 0.0 {
+        return Err(format!("{} depth must be finite and positive", parametric.kind_name()));
+    }
+    Ok(depth)
+}
+
+fn rectangle_profile(width: f64, height: f64, z: f64) -> Result<Vec<Edge>, String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 || !z.is_finite() {
+        return Err("rectangle profile dimensions are invalid".into());
+    }
+    let points = [
+        DVec3::new(-width * 0.5, -height * 0.5, z),
+        DVec3::new(width * 0.5, -height * 0.5, z),
+        DVec3::new(width * 0.5, height * 0.5, z),
+        DVec3::new(-width * 0.5, height * 0.5, z),
+    ];
+    Edge::polygon(&points).map_err(|e| format!("rectangle profile: {e}"))
+}
+
+/// Build one or more closed profile loops. Segment Arc indices mean
+/// [start, through-point, end], matching cad-IR's three-point arc contract.
+fn profile_edges(
+    profile: &cad_ir::ParametricProfile,
+    origin: DVec3,
+    x_axis: DVec3,
+    y_axis: DVec3,
+) -> Result<Vec<Edge>, String> {
+    let mut result = profile_loop_edges(
+        &profile.outer, &profile.outer_segments, origin, x_axis, y_axis, "outer",
+    )?;
+    for (index, points) in profile.voids.iter().enumerate() {
+        let segments = profile.void_segments.get(index)
+            .ok_or_else(|| format!("profile void {index} has no segment list"))?;
+        result.extend(profile_loop_edges(
+            points, segments, origin, x_axis, y_axis, &format!("void {index}"),
+        )?);
+    }
+    Ok(result)
+}
+
+fn profile_loop_edges(
+    points: &[[f64; 2]],
+    segments: &[cad_ir::ParametricCurveSegment],
+    origin: DVec3,
+    x_axis: DVec3,
+    y_axis: DVec3,
+    label: &str,
+) -> Result<Vec<Edge>, String> {
+    let to_world = |index: usize| -> Result<DVec3, String> {
+        let point = points.get(index)
+            .ok_or_else(|| format!("{label} profile segment index {index} is out of range"))?;
+        if !point.iter().all(|value| value.is_finite()) {
+            return Err(format!("{label} profile contains a non-finite point"));
+        }
+        Ok(origin + x_axis * point[0] + y_axis * point[1])
+    };
+    if segments.is_empty() {
+        let mapped: Vec<DVec3> = (0..points.len())
+            .map(to_world).collect::<Result<_, _>>()?;
+        if mapped.len() < 3 {
+            return Err(format!("{label} polygon profile needs at least three points"));
+        }
+        return Edge::polygon(&mapped).map_err(|e| format!("{label} profile polygon: {e}"));
+    }
+    let mut edges = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let edge = match segment {
+            cad_ir::ParametricCurveSegment::Line(indices) => {
+                Edge::line(to_world(indices[0])?, to_world(indices[1])?)
+                    .map_err(|e| format!("{label} profile line: {e}"))?
+            }
+            cad_ir::ParametricCurveSegment::Arc(indices) => {
+                Edge::arc_3pts(to_world(indices[0])?, to_world(indices[1])?, to_world(indices[2])?)
+                    .map_err(|e| format!("{label} profile arc: {e}"))?
+            }
+        };
+        edges.push(edge);
+    }
+    Ok(edges)
 }
 
 /// cadrum exposes rigid transforms and uniform scaling, not arbitrary affine
