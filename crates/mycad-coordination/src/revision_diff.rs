@@ -127,7 +127,7 @@ pub fn diff_models_with_metadata(
 mod tests{
  use super::*;use cadrum::{DVec3,Mesh};
  fn make<'a>(name:&'a str,keys:&'a[String],mesh:&'a Mesh)->ModelGeometry<'a>{let bounds=crate::Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap();ModelGeometry{name,hierarchy_keys:keys,bounds,vertices:&mesh.vertices,indices:&mesh.indices}}
- #[test]fn detects_property_and_transform_changes(){let keys=vec!["element-1".into()];let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.)],indices:vec![0,1,2]};let a=make("Beam",&keys,&mesh);let b=make("Beam",&keys,&mesh);
+ #[test]fn detects_property_and_transform_changes(){let keys=vec!["element-1".into()];let mesh=Mesh{vertices:vec![DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.),DVec3::new(0.,1.,0.)],normals:Vec::new(),indices:vec![0,1,2],face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()};let a=make("Beam",&keys,&mesh);let b=make("Beam",&keys,&mesh);
   let mut old=RevisionElementMetadata{element_key:"global-1".into(),..Default::default()};old.properties.insert("Grade".into(),"A".into());
   let mut new=old.clone();new.properties.insert("Grade".into(),"B".into());new.transform[12]=2.;
   let r=diff_models_with_metadata(&[a],&[old],&[b],&[new],&RevisionDiffOptions::default(),"old","new");
