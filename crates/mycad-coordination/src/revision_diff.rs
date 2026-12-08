@@ -106,7 +106,7 @@ pub fn diff_models_with_metadata(
    let (transform,delta)=if options.compare_transforms{compare_transform(baseline_meta.get(bi),revision_meta.get(ri),options.transform_tolerance)}else{(false,Vec3::ZERO)};
    let changed=geom||transform||!props.is_empty();
    report.items.push(RevisionDiffItem{key,name:m.name.to_string(),class_name:revision_meta.get(ri).and_then(|x|x.class_name.clone()).or_else(||baseline_meta.get(bi).and_then(|x|x.class_name.clone())),kind:if changed{DiffKind::Modified}else{DiffKind::Unchanged},baseline_index:Some(bi),revision_index:Some(ri),geometry_changed:geom,transform_changed:transform,translation_delta:delta,property_changes:props});continue;
-  }}
+  }
   report.items.push(RevisionDiffItem{key,name:m.name.to_string(),class_name:revision_meta.get(ri).and_then(|x|x.class_name.clone()),kind:DiffKind::Added,baseline_index:None,revision_index:Some(ri),geometry_changed:false,transform_changed:false,translation_delta:Vec3::ZERO,property_changes:Vec::new()});
  }
  for(bi,m)in baseline.iter().enumerate(){if !matched[bi]&&passes_filter(m,baseline_meta.get(bi),options.name_filter.as_deref()){report.items.push(RevisionDiffItem{key:stable_key(m,baseline_meta.get(bi)),name:m.name.to_string(),class_name:baseline_meta.get(bi).and_then(|x|x.class_name.clone()),kind:DiffKind::Removed,baseline_index:Some(bi),revision_index:None,geometry_changed:false,transform_changed:false,translation_delta:Vec3::ZERO,property_changes:Vec::new()});}}
