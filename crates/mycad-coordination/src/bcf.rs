@@ -216,6 +216,6 @@ mod tests {
 
     #[test]
     fn xml_escape_removes_xml_10_control_characters() {
-        assert_eq!(xml_escape("A\\u{1}<&>"), "A&lt;&amp;&gt;");
+        assert_eq!(xml_escape(&format!("A{}<&>", '\u{1}')), "A&lt;&amp;&gt;");
     }
 }
