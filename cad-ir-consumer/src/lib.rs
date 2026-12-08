@@ -325,9 +325,15 @@ fn record_exact_geometry(
     };
 
     let payload_state = occt_brep_payload(document, geometry_id);
-    ensure_occt_brep_restored(
-        document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
-    );
+    if kind == ExactGeometryKind::Parametric {
+        ensure_parametric_geometry_restored(
+            document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
+        );
+    } else {
+        ensure_occt_brep_restored(
+            document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
+        );
+    }
     if matches!(&payload_state, Ok(None)) {
         match kind {
             ExactGeometryKind::BRep | ExactGeometryKind::Hybrid => {
@@ -340,10 +346,8 @@ fn record_exact_geometry(
                 ));
             }
             ExactGeometryKind::Parametric => {
-                scene.diagnostics.push(format!(
-                    "Geometry {:?} contains a kernel-neutral parametric solid definition but no occt.brep/brep_bin payload. The definition is retained in the IR; OCCT reconstruction and viewport tessellation are not yet implemented.",
-                    geometry_id,
-                ));
+                // Parametric reconstruction reports its own supported/unsupported
+                // shape result above; do not misreport a reconstructed solid as missing.
             }
             ExactGeometryKind::OcctPayload => {}
         }
@@ -453,6 +457,183 @@ fn ensure_occt_brep_restored(
     if !solids.is_empty() {
         cache.insert(geometry_id, solids);
     }
+}
+
+/// Reconstruct the supported kernel-neutral primitive subset into local-space
+/// OCCT solids. Unsupported parameter families are retained in IR and diagnosed;
+/// they are never approximated with a different primitive.
+fn ensure_parametric_geometry_restored(
+    document: &Document,
+    geometry_id: GeometryId,
+    cache: &mut HashMap<GeometryId, Vec<Solid>>,
+    attempted: &mut HashSet<GeometryId>,
+    scene: &mut ConsumedScene,
+) {
+    if !attempted.insert(geometry_id) {
+        return;
+    }
+    let Some(geometry) = document.geometries.get(&geometry_id) else {
+        return;
+    };
+    let GeometryData::Parametric(parametric) = &geometry.data else {
+        return;
+    };
+    match reconstruct_parametric_solids(parametric) {
+        Ok(solids) if !solids.is_empty() && solids.iter().all(Solid::is_valid) => {
+            cache.insert(geometry_id, solids);
+        }
+        Ok(solids) => scene.diagnostics.push(format!(
+            "Geometry {:?} parametric reconstruction returned {} empty/invalid OCCT solid(s).",
+            geometry_id, solids.len()
+        )),
+        Err(reason) => scene.diagnostics.push(format!(
+            "Geometry {:?} parametric definition retained in IR but not reconstructed by OCCT consumer: {}.",
+            geometry_id, reason
+        )),
+    }
+}
+
+/// The cadrum constructors create local primitives; the IR's origin/axis and
+/// local affine transform are applied before the occurrence placement.
+fn reconstruct_parametric_solids(
+    parametric: &cad_ir::ParametricGeometry,
+) -> Result<Vec<Solid>, String> {
+    let origin = DVec3::from_array(parametric.origin);
+    let axis = DVec3::from_array(parametric.axis)
+        .try_normalize()
+        .ok_or_else(|| "axis is zero or non-finite".to_string())?;
+    let reference = DVec3::from_array(parametric.reference_direction)
+        .try_normalize()
+        .ok_or_else(|| "reference direction is zero or non-finite".to_string())?;
+    if axis.cross(reference).length_squared() <= 1.0e-16 {
+        return Err("axis and reference direction are parallel".into());
+    }
+
+    let mut solid = match parametric.kind {
+        cad_ir::ParametricGeometryKind::Box => {
+            let length_x = *parametric.parameters.get("length_x")
+                .ok_or_else(|| "Box is missing length_x".to_string())?;
+            let length_y = *parametric.parameters.get("length_y")
+                .ok_or_else(|| "Box is missing length_y".to_string())?;
+            let length_z = *parametric.parameters.get("length_z")
+                .ok_or_else(|| "Box is missing length_z".to_string())?;
+            if ![length_x, length_y, length_z].iter().all(|value| value.is_finite() && *value > 0.0) {
+                return Err("Box dimensions must be finite and positive".into());
+            }
+            Solid::cube(DVec3::ZERO, DVec3::new(length_x, length_y, length_z))
+                .align_z(axis, reference)
+                .translate(origin)
+        }
+        cad_ir::ParametricGeometryKind::Cylinder => {
+            let radius = *parametric.parameters.get("radius")
+                .ok_or_else(|| "Cylinder is missing radius".to_string())?;
+            let depth = parametric.depth
+                .ok_or_else(|| "Cylinder is missing depth".to_string())?;
+            if !radius.is_finite() || radius <= 0.0 || !depth.is_finite() || depth <= 0.0 {
+                return Err("Cylinder radius and depth must be finite and positive".into());
+            }
+            Solid::cylinder(radius, axis * depth).translate(origin)
+        }
+        cad_ir::ParametricGeometryKind::Sphere => {
+            let radius = *parametric.parameters.get("radius")
+                .ok_or_else(|| "Sphere is missing radius".to_string())?;
+            if !radius.is_finite() || radius <= 0.0 {
+                return Err("Sphere radius must be finite and positive".into());
+            }
+            Solid::sphere(radius).translate(origin)
+        }
+        cad_ir::ParametricGeometryKind::Torus => {
+            let major_radius = *parametric.parameters.get("major_radius")
+                .ok_or_else(|| "Torus is missing major_radius".to_string())?;
+            let minor_radius = *parametric.parameters.get("minor_radius")
+                .ok_or_else(|| "Torus is missing minor_radius".to_string())?;
+            let angle = parametric.parameters.get("angle").copied()
+                .or(parametric.angle_radians).unwrap_or(std::f64::consts::TAU);
+            if !major_radius.is_finite() || !minor_radius.is_finite()
+                || major_radius <= minor_radius || minor_radius <= 0.0
+            {
+                return Err("Torus radii must be finite, positive, and major_radius > minor_radius".into());
+            }
+            if !angle.is_finite() || (angle - std::f64::consts::TAU).abs() > 1.0e-6 {
+                return Err("partial torus is not supported by the current cadrum constructor".into());
+            }
+            Solid::torus(major_radius, minor_radius, axis).translate(origin)
+        }
+        cad_ir::ParametricGeometryKind::Snout => {
+            let bottom_radius = *parametric.parameters.get("bottom_radius")
+                .ok_or_else(|| "Snout is missing bottom_radius".to_string())?;
+            let top_radius = *parametric.parameters.get("top_radius")
+                .ok_or_else(|| "Snout is missing top_radius".to_string())?;
+            let depth = parametric.depth
+                .ok_or_else(|| "Snout is missing depth".to_string())?;
+            let unsupported_offsets = ["offset_x", "offset_y", "bottom_shear_x", "bottom_shear_y", "top_shear_x", "top_shear_y"];
+            if unsupported_offsets.iter().any(|name| {
+                parametric.parameters.get(*name).is_some_and(|value| value.abs() > 1.0e-10)
+            }) {
+                return Err("offset/sheared Snout requires loft reconstruction and is not approximated as a cone".into());
+            }
+            if !bottom_radius.is_finite() || bottom_radius < 0.0
+                || !top_radius.is_finite() || top_radius < 0.0
+                || bottom_radius.max(top_radius) <= 0.0
+                || !depth.is_finite() || depth <= 0.0
+            {
+                return Err("Snout radii and depth are invalid".into());
+            }
+            Solid::cone(bottom_radius, top_radius, axis * depth).translate(origin)
+        }
+        other => return Err(format!("{other:?} reconstruction is not implemented yet")),
+    };
+
+    solid = apply_parametric_transform(solid, &parametric.transform)?;
+    Ok(vec![solid])
+}
+
+/// cadrum exposes rigid transforms and uniform scaling, not arbitrary affine
+/// deformation. Reject shear, non-uniform scale, and reflection instead of
+/// silently changing the parametric shape.
+fn apply_parametric_transform(
+    solid: Solid,
+    transform: &Transform,
+) -> Result<Solid, String> {
+    if !transform.is_affine() {
+        return Err("local transform is not a finite affine matrix".into());
+    }
+    let matrix = transform.matrix;
+    let columns = [
+        DVec3::new(matrix[0], matrix[1], matrix[2]),
+        DVec3::new(matrix[4], matrix[5], matrix[6]),
+        DVec3::new(matrix[8], matrix[9], matrix[10]),
+    ];
+    let scales = columns.map(DVec3::length);
+    if scales.iter().any(|scale| !scale.is_finite() || *scale <= 1.0e-12) {
+        return Err("local transform has a singular linear component".into());
+    }
+    let scale = (scales[0] + scales[1] + scales[2]) / 3.0;
+    if scales.iter().any(|value| (*value - scale).abs() > scale * 1.0e-8) {
+        return Err("non-uniform local scale is not supported by cadrum Solid transforms".into());
+    }
+    let basis = [columns[0] / scale, columns[1] / scale, columns[2] / scale];
+    if basis[0].dot(basis[1]).abs() > 1.0e-8
+        || basis[0].dot(basis[2]).abs() > 1.0e-8
+        || basis[1].dot(basis[2]).abs() > 1.0e-8
+    {
+        return Err("local transform contains shear".into());
+    }
+    let rotation_matrix = cadrum::DMat3::from_cols(basis[0], basis[1], basis[2]);
+    if rotation_matrix.determinant() <= 0.0 {
+        return Err("reflected local transforms are not supported for parametric reconstruction".into());
+    }
+    let mut result = if (scale - 1.0).abs() > 1.0e-10 {
+        solid.scale(DVec3::ZERO, scale)
+    } else {
+        solid
+    };
+    let (rotation_axis, rotation_angle) = cadrum::DQuat::from_mat3(&rotation_matrix).to_axis_angle();
+    if rotation_angle.abs() > 1.0e-10 {
+        result = result.rotate(DVec3::ZERO, rotation_axis, rotation_angle);
+    }
+    result = result.translate(DVec3::new(matrix[12], matrix[13], matrix[14]));
+    Ok(result)
 }
 
 fn materialize_mesh(
@@ -595,17 +776,21 @@ fn materialize_occt_payload_mesh(
     scene: &mut ConsumedScene,
     material_for_triangle: &impl Fn(usize) -> Option<MaterialId>,
 ) -> Option<(Mesh, [DVec3; 2])> {
-    match occt_brep_payload(document, geometry_id) {
-        Ok(Some(_)) => {}
-        Ok(None) => return None,
-        Err(reason) => {
-            scene.diagnostics.push(format!(
-                "Geometry {:?} OCCT display payload rejected: {}.",
-                geometry_id, reason
-            ));
-            return None;
-        }
-    };
+    let is_parametric = document.geometries.get(&geometry_id)
+        .is_some_and(|geometry| matches!(&geometry.data, GeometryData::Parametric(_)));
+    if !is_parametric {
+        match occt_brep_payload(document, geometry_id) {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(reason) => {
+                scene.diagnostics.push(format!(
+                    "Geometry {:?} OCCT display payload rejected: {}.",
+                    geometry_id, reason
+                ));
+                return None;
+            }
+        };
+    }
     if !occt_mesh_cache.contains_key(&geometry_id) {
         ensure_occt_brep_restored(
             document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
