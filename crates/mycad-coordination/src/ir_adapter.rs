@@ -96,13 +96,36 @@ fn geometry_material(doc:&Document,id:GeometryId)->Option<&Material>{
 }
 
 /// Build clash metadata in the same order as the supplied viewport node IDs.
-pub fn clash_metadata_for_nodes(doc:&Document,node_ids:&[NodeId])->Vec<ClashElementMetadata>{
-    node_ids.iter().map(|id|{
-        let Some(node)=doc.nodes.get(id)else{return ClashElementMetadata::default()};
-        let(group_key,layer)=node_group_and_layer(doc,*id);
-        let effective_properties=effective_node_properties(doc,*id);
-        let ifc_guid=find_property(&effective_properties,&["IfcGuid","IFC GUID","GlobalId","Ifc GlobalId"])
-            .filter(|value|value.len()==22&&value.bytes().all(|byte|byte.is_ascii_alphanumeric()||byte==b'_'||byte==b'
+pub fn clash_metadata_for_nodes(
+    doc: &Document,
+    node_ids: &[NodeId],
+) -> Vec<ClashElementMetadata> {
+    node_ids.iter().map(|id| {
+        let Some(node) = doc.nodes.get(id) else {
+            return ClashElementMetadata::default();
+        };
+        let (group_key, hierarchy_layer) = node_group_and_layer(doc, *id);
+        let effective_properties = effective_node_properties(doc, *id);
+        let ifc_guid = find_property(
+            &effective_properties,
+            &["IfcGuid", "IFC GUID", "GlobalId", "Ifc GlobalId"],
+        )
+        .filter(|value| {
+            value.len() == 22
+                && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == 95 || byte == 36)
+        })
+        .or_else(|| source_ifc_guid(node.source_id.as_ref()));
+
+        ClashElementMetadata {
+            model_name: Some(doc.source.file_name.clone()),
+            discipline: find_property(&effective_properties, &["Discipline", "System", "Classification"]),
+            ifc_guid,
+            layer: hierarchy_layer.or_else(|| find_property(&effective_properties, &["Layer", "LayerName"])),
+            group_key,
+            element_key: source_key(node.source_id.as_ref())
+                .or_else(|| Some(format!("node:{}", id.0))),
+            properties: properties(&effective_properties),
+        }
     }).collect()
 }
 
@@ -118,12 +141,36 @@ pub fn clash_metadata_for_occurrences(
         };
         let effective = doc.occurrence_effective_properties(*id).unwrap_or_default();
         let property_items: Vec<Property> = effective.values().cloned().collect();
-        let property_map = properties(&property_items);
         let ifc_guid = find_property(
             &property_items,
             &["IfcGuid", "IFC GUID", "GlobalId", "Ifc GlobalId"],
-        ).filter(|value| value.len() == 22
-            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'
+        )
+        .filter(|value| {
+            value.len() == 22
+                && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == 95 || byte == 36)
+        })
+        .or_else(|| source_ifc_guid(occurrence.source_id.as_ref()));
+        let group_key = occurrence.parent.and_then(|parent_id| {
+            doc.occurrences.iter().find(|parent| parent.id == parent_id).map(|parent| {
+                source_key(parent.source_id.as_ref()).unwrap_or_else(|| {
+                    parent.name.clone().unwrap_or_else(|| format!("occurrence:{}", parent.id.0))
+                })
+            })
+        });
+
+        ClashElementMetadata {
+            model_name: Some(doc.source.file_name.clone()),
+            discipline: find_property(&property_items, &["Discipline", "System", "Classification"]),
+            ifc_guid,
+            layer: find_property(&property_items, &["Layer", "LayerName"]),
+            group_key,
+            element_key: source_key(occurrence.source_id.as_ref())
+                .or_else(|| Some(format!("occurrence:{}", occurrence.id.0))),
+            properties: properties(&property_items),
+        }
+    }).collect()
+}
+
 /// Build property/transform-aware revision metadata in the supplied node order.
 pub fn revision_metadata_for_nodes(doc:&Document,node_ids:&[NodeId])->Vec<RevisionElementMetadata>{
     node_ids.iter().map(|id|{
