@@ -1,0 +1,11 @@
+[package]
+name = "mycad-coordination"
+version = "0.1.0"
+edition = "2024"
+description = "Spatial queries, raycasting, measurement and coordination primitives for MYcad"
+license = "MIT"
+
+[dependencies]
+mycad-import-types = { path = "../mycad-import-types" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+roxmltree = "0.20"

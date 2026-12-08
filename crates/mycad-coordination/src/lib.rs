@@ -1,0 +1,360 @@
+//! Geometry analysis primitives ported from the NwcIO Compatibility design.\npub mod timeliner;
+//! This crate operates on MYcad's shared ImportedModel mesh representation,
+//! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
+
+use cadrum::{DVec3, Mesh};
+use mycad_import_types::ImportedModel;
+use std::cmp::Ordering;
+
+/// Borrowed view over a displayed model. It avoids duplicating large mesh buffers
+/// when the desktop application builds analysis indexes.
+#[derive(Clone, Copy)]
+pub struct ModelGeometry<'a> {
+    pub name: &'a str,
+    pub hierarchy_keys: &'a [String],
+    pub bounds: Aabb,
+    pub vertices: &'a [DVec3],
+    pub indices: &'a [usize],
+}
+impl<'a> ModelGeometry<'a> {
+    pub fn from_parts(name:&'a str,hierarchy_keys:&'a [String],bounds:[DVec3;2],mesh:&'a Mesh)->Self{
+        Self{name,hierarchy_keys,bounds:Aabb{min:Vec3::new(bounds[0].x,bounds[0].y,bounds[0].z),max:Vec3::new(bounds[1].x,bounds[1].y,bounds[1].z)},vertices:&mesh.vertices,indices:&mesh.indices}
+    }
+    pub fn from_imported(model:&'a ImportedModel)->Self{
+        Self::from_parts(&model.name,&model.hierarchy_keys,model.bounds,&model.mesh)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vec3 { pub x: f64, pub y: f64, pub z: f64 }
+impl Vec3 {
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
+    pub fn new(x:f64,y:f64,z:f64)->Self { Self{x,y,z} }
+    pub fn dot(self,b:Self)->f64 { self.x*b.x+self.y*b.y+self.z*b.z }
+    pub fn cross(self,b:Self)->Self { Self::new(self.y*b.z-self.z*b.y,self.z*b.x-self.x*b.z,self.x*b.y-self.y*b.x) }
+    pub fn length_squared(self)->f64 { self.dot(self) }
+    pub fn length(self)->f64 { self.length_squared().sqrt() }
+    pub fn normalized(self)->Self { let n=self.length(); if n>1e-15 && n.is_finite(){self/n}else{Self::ZERO} }
+    pub fn finite(self)->bool { self.x.is_finite()&&self.y.is_finite()&&self.z.is_finite() }
+    fn min(self,b:Self)->Self { Self::new(self.x.min(b.x),self.y.min(b.y),self.z.min(b.z)) }
+    fn max(self,b:Self)->Self { Self::new(self.x.max(b.x),self.y.max(b.y),self.z.max(b.z)) }
+    fn component(self,axis:usize)->f64 { match axis {0=>self.x,1=>self.y,_=>self.z} }
+}
+impl std::ops::Add for Vec3 { type Output=Self; fn add(self,b:Self)->Self{Self::new(self.x+b.x,self.y+b.y,self.z+b.z)} }
+impl std::ops::Sub for Vec3 { type Output=Self; fn sub(self,b:Self)->Self{Self::new(self.x-b.x,self.y-b.y,self.z-b.z)} }
+impl std::ops::Mul<f64> for Vec3 { type Output=Self; fn mul(self,s:f64)->Self{Self::new(self.x*s,self.y*s,self.z*s)} }
+impl std::ops::Div<f64> for Vec3 { type Output=Self; fn div(self,s:f64)->Self{Self::new(self.x/s,self.y/s,self.z/s)} }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aabb { pub min:Vec3, pub max:Vec3 }
+impl Aabb {
+    pub fn empty()->Self { Self{min:Vec3::new(f64::INFINITY,f64::INFINITY,f64::INFINITY),max:Vec3::new(f64::NEG_INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY)} }
+    pub fn from_points(points:impl IntoIterator<Item=Vec3>)->Option<Self>{
+        let mut b=Self::empty(); let mut any=false;
+        for p in points { if !p.finite(){return None;} b.min=b.min.min(p); b.max=b.max.max(p); any=true; }
+        any.then_some(b)
+    }
+    pub fn from_model(m:&ModelGeometry<'_>)->Option<Self>{
+        let b=m.bounds;
+        b.valid().then_some(b)
+    }
+    pub fn valid(self)->bool { self.min.finite()&&self.max.finite()&&self.min.x<=self.max.x&&self.min.y<=self.max.y&&self.min.z<=self.max.z }
+    pub fn center(self)->Vec3 { (self.min+self.max)*0.5 }
+    pub fn union(self,b:Self)->Self { Self{min:self.min.min(b.min),max:self.max.max(b.max)} }
+    pub fn intersects(self,b:Self)->bool { self.min.x<=b.max.x&&self.max.x>=b.min.x&&self.min.y<=b.max.y&&self.max.y>=b.min.y&&self.min.z<=b.max.z&&self.max.z>=b.min.z }
+    pub fn contains(self,p:Vec3)->bool { p.x>=self.min.x&&p.x<=self.max.x&&p.y>=self.min.y&&p.y<=self.max.y&&p.z>=self.min.z&&p.z<=self.max.z }
+    fn ray_entry(self,o:Vec3,d:Vec3,max:f64)->Option<f64>{
+        let mut lo=0.0_f64; let mut hi=max;
+        for axis in 0..3 {
+            let origin=o.component(axis); let dir=d.component(axis);
+            let mn=self.min.component(axis); let mx=self.max.component(axis);
+            if dir.abs()<1e-15 { if origin<mn||origin>mx{return None;} }
+            else { let inv=1.0/dir; let mut a=(mn-origin)*inv; let mut b=(mx-origin)*inv; if a>b{std::mem::swap(&mut a,&mut b);} lo=lo.max(a); hi=hi.min(b); if hi<lo{return None;} }
+        }
+        Some(lo)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ray { pub origin:Vec3, pub direction:Vec3 }
+impl Ray { pub fn new(origin:Vec3,direction:Vec3)->Option<Self>{let d=direction.normalized(); (origin.finite()&&d.length_squared()>0.0).then_some(Self{origin,direction:d})} }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RaycastHit { pub model_index:usize, pub triangle_index:usize, pub distance:f64, pub point:Vec3, pub normal:Vec3 }
+
+#[derive(Clone, Debug)]
+struct Entry { model_index:usize, bounds:Aabb, centroid:Vec3 }
+#[derive(Clone, Debug)]
+struct BvhNode { bounds:Aabb, left:Option<usize>, right:Option<usize>, start:usize, end:usize }
+impl BvhNode { fn leaf(&self)->bool { self.left.is_none()&&self.right.is_none() } }
+
+/// SAH-inspired median BVH; leaves contain at most four model meshes.
+pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize> }
+impl<'a> SpatialIndex<'a> {
+    pub fn build(models:&'a [ModelGeometry<'a>])->Self {
+        let entries:Vec<Entry>=models.iter().enumerate().filter_map(|(i,m)|{
+            let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
+            Some(Entry{model_index:i,centroid:bounds.center(),bounds})
+        }).collect();
+        let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None};
+        if !index.order.is_empty(){let root=index.build_node(0,index.order.len());index.root=Some(root);}
+        index
+    }
+    fn build_node(&mut self,start:usize,end:usize)->usize {
+        let mut bounds=self.entries[self.order[start]].bounds;
+        let mut cmin=self.entries[self.order[start]].centroid; let mut cmax=cmin;
+        for i in start+1..end {let e=&self.entries[self.order[i]];bounds=bounds.union(e.bounds);cmin=cmin.min(e.centroid);cmax=cmax.max(e.centroid);}
+        let id=self.nodes.len(); self.nodes.push(BvhNode{bounds,left:None,right:None,start,end});
+        if end-start>4 {
+            let extent=cmax-cmin;
+            let axis=if extent.x>=extent.y&&extent.x>=extent.z{0}else if extent.y>=extent.z{1}else{2};
+            self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+            let mid=start+(end-start)/2;
+            let left=self.build_node(start,mid); let right=self.build_node(mid,end);
+            self.nodes[id].left=Some(left);self.nodes[id].right=Some(right);
+        }
+        id
+    }
+    pub fn mesh_count(&self)->usize { self.entries.len() }
+    pub fn query_aabb(&self,query:Aabb)->Vec<usize>{
+        let mut out=Vec::new();let Some(root)=self.root else{return out};let mut stack=vec![root];
+        while let Some(id)=stack.pop(){let n=&self.nodes[id];if !n.bounds.intersects(query){continue;}
+            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if e.bounds.intersects(query){out.push(e.model_index);}}}
+            else{if let Some(l)=n.left{stack.push(l);}if let Some(r)=n.right{stack.push(r);}}
+        }
+        out.sort_unstable();out.dedup();out
+    }
+    pub fn raycast(&self,ray:Ray,max_distance:f64)->Option<RaycastHit>{
+        let root=self.root?;let mut best=max_distance;let mut hit=None;let mut stack=vec![root];
+        while let Some(id)=stack.pop(){let n=&self.nodes[id];if n.bounds.ray_entry(ray.origin,ray.direction,best).is_none(){continue;}
+            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let Some(m)=self.models.get(e.model_index){raycast_model(m,e.model_index,ray,&mut best,&mut hit);}}}
+            else{if let Some(l)=n.left{stack.push(l);}if let Some(r)=n.right{stack.push(r);}}
+        } hit
+    }
+    pub fn raycast_all(&self,ray:Ray,max_distance:f64)->Vec<RaycastHit>{
+        let mut hits=Vec::new();let Some(root)=self.root else{return hits};let mut stack=vec![root];
+        while let Some(id)=stack.pop(){let n=&self.nodes[id];if n.bounds.ray_entry(ray.origin,ray.direction,max_distance).is_none(){continue;}
+            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let Some(m)=self.models.get(e.model_index){collect_model_hits(m,e.model_index,ray,max_distance,&mut hits);}}}
+            else{if let Some(l)=n.left{stack.push(l);}if let Some(r)=n.right{stack.push(r);}}
+        }
+        hits.sort_by(|a,b|a.distance.partial_cmp(&b.distance).unwrap_or(Ordering::Equal));hits
+    }
+}
+
+fn vertex(m:&ModelGeometry<'_>,i:usize)->Option<Vec3>{let p=*m.vertices.get(i)?;Some(Vec3::new(p.x,p.y,p.z))}
+fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
+    let e1=b-a;let e2=c-a;let h=ray.direction.cross(e2);let det=e1.dot(h);
+    if det.abs()<1e-12{return None;}let inv=1.0/det;let s=ray.origin-a;let u=inv*s.dot(h);if !(0.0..=1.0).contains(&u){return None;}
+    let q=s.cross(e1);let v=inv*ray.direction.dot(q);if v<0.0||u+v>1.0{return None;}
+    let t=inv*e2.dot(q);if t<=1e-8||!t.is_finite(){return None;}
+    Some((t,e1.cross(e2).normalized()))
+}
+fn raycast_model(m:&ImportedModel,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
+    let idx=m.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
+        if let Some((d,n))=triangle_hit(ray,a,b,c){if d<*best{*best=d;*hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
+    }
+}
+fn collect_model_hits(m:&ImportedModel,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
+    for (ti,t) in m.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
+        if let Some((d,n))=triangle_hit(ray,a,b,c){if d<=max{out.push(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceMeasurement { pub distance:f64,pub delta:Vec3,pub horizontal:f64,pub vertical:f64,pub pitch_degrees:f64,pub azimuth_degrees:f64 }
+pub fn measure_distance(a:Vec3,b:Vec3)->DistanceMeasurement{
+    let d=b-a;let distance=d.length();let horizontal=(d.x*d.x+d.y*d.y).sqrt();
+    let pitch=if distance>1e-12{(d.z/distance).clamp(-1.0,1.0).asin().to_degrees()}else{0.0};
+    let mut azimuth=if horizontal>1e-12{d.y.atan2(d.x).to_degrees()}else{0.0};if azimuth<0.0{azimuth+=360.0;}
+    DistanceMeasurement{distance,delta:d,horizontal,vertical:d.z.abs(),pitch_degrees:pitch,azimuth_degrees:azimuth}
+}
+pub fn measure_path(points:&[Vec3])->(Vec<f64>,f64){let mut segments=Vec::with_capacity(points.len().saturating_sub(1));let mut total=0.0;for w in points.windows(2){let d=(w[1]-w[0]).length();segments.push(d);total+=d;}(segments,total)}
+pub fn triangle_area(a:Vec3,b:Vec3,c:Vec3)->f64{(b-a).cross(c-a).length()*0.5}
+pub fn closest_point_on_triangle(p:Vec3,a:Vec3,b:Vec3,c:Vec3)->Vec3{
+    let ab=b-a;let ac=c-a;let ap=p-a;let d1=ab.dot(ap);let d2=ac.dot(ap);if d1<=0.0&&d2<=0.0{return a;}
+    let bp=p-b;let d3=ab.dot(bp);let d4=ac.dot(bp);if d3>=0.0&&d4<=d3{return b;}
+    let vc=d1*d4-d3*d2;if vc<=0.0&&d1>=0.0&&d3<=0.0{return a+ab*(d1/(d1-d3));}
+    let cp=p-c;let d5=ab.dot(cp);let d6=ac.dot(cp);if d6>=0.0&&d5<=d6{return c;}
+    let vb=d5*d2-d1*d6;if vb<=0.0&&d2>=0.0&&d6<=0.0{return a+ac*(d2/(d2-d6));}
+    let va=d3*d6-d5*d4;if va<=0.0&&(d4-d3)>=0.0&&(d5-d6)>=0.0{return b+(c-b)*((d4-d3)/((d4-d3)+(d5-d6)));}
+    let denom=1.0/(va+vb+vc);a+ab*(vb*denom)+ac*(vc*denom)
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct PointMeshMeasurement { pub closest_point:Vec3,pub distance:f64,pub triangle_index:usize,pub normal:Vec3 }
+pub fn measure_point_to_mesh(point:Vec3,model:&ModelGeometry<'_>)->Option<PointMeshMeasurement>{
+    let mut best=f64::INFINITY;let mut result=None;
+    for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
+        let q=closest_point_on_triangle(point,a,b,c);let d=(q-point).length();if d<best{best=d;result=Some(PointMeshMeasurement{closest_point:q,distance:d,triangle_index:ti,normal:(b-a).cross(c-a).normalized()});}}
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn distance_has_horizontal_vertical_and_angles(){let r=measure_distance(Vec3::ZERO,Vec3::new(3.0,4.0,12.0));assert!((r.distance-13.0).abs()<1e-10);assert!((r.horizontal-5.0).abs()<1e-10);assert!((r.vertical-12.0).abs()<1e-10);}
+    #[test] fn closest_point_clamps_to_triangle_vertex(){let q=closest_point_on_triangle(Vec3::new(-1.0,-1.0,0.0),Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0));assert_eq!(q,Vec3::ZERO);}
+    #[test] fn aabb_ray_handles_parallel_axes(){let b=Aabb{min:Vec3::ZERO,max:Vec3::new(1.0,1.0,1.0)};assert!(b.ray_entry(Vec3::new(-1.0,0.5,0.5),Vec3::new(1.0,0.0,0.0),100.0).is_some());assert!(b.ray_entry(Vec3::new(-1.0,2.0,0.5),Vec3::new(1.0,0.0,0.0),100.0).is_none());}
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionPlane { pub normal:Vec3, pub distance:f64, pub enabled:bool }
+impl SectionPlane {
+    /// Retains points satisfying normal·point >= distance.
+    pub fn new(normal:Vec3,distance:f64)->Option<Self>{let len=normal.length();if !normal.finite()||!distance.is_finite()||len<1e-12{return None;}Some(Self{normal:normal/len,distance:distance/len,enabled:true})}
+    pub fn signed_distance(self,p:Vec3)->f64{self.normal.dot(p)-self.distance}
+}
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClippedGeometry { pub vertices:Vec<Vec3>,pub indices:Vec<usize>,pub source_triangles:Vec<usize> }
+fn clip_polygon_against_plane(poly:&[Vec3],plane:SectionPlane,tol:f64)->Vec<Vec3>{
+    if poly.is_empty(){return Vec::new();}let mut out=Vec::new();
+    let mut prev=*poly.last().unwrap();let mut dp=plane.signed_distance(prev);let mut prev_in=dp>=-tol;
+    for &cur in poly {let dc=plane.signed_distance(cur);let cur_in=dc>=-tol;
+        if cur_in!=prev_in {let denom=dp-dc;let t=if denom.abs()>1e-15{(dp/denom).clamp(0.0,1.0)}else{0.5};out.push(prev+(cur-prev)*t);}
+        if cur_in{out.push(cur);}prev=cur;dp=dc;prev_in=cur_in;
+    }out
+}
+/// Clips triangle meshes by one or more half-space planes. Each output triangle
+/// records the source triangle index so face selection and material metadata can be retained.
+pub fn clip_model(model:&ImportedModel,planes:&[SectionPlane])->ClippedGeometry{
+    let active:Vec<_>=planes.iter().copied().filter(|p|p.enabled).collect();
+    let mut out=ClippedGeometry{vertices:Vec::new(),indices:Vec::new(),source_triangles:Vec::new()};
+    for (ti,t) in model.mesh.indices.chunks_exact(3).enumerate(){
+        let (Some(a),Some(b),Some(c))=(vertex(model,t[0]),vertex(model,t[1]),vertex(model,t[2]))else{continue;};
+        let mut poly=vec![a,b,c];for plane in &active{poly=clip_polygon_against_plane(&poly,*plane,1e-7);if poly.len()<3{break;}}
+        if poly.len()<3{continue;}
+        for i in 1..poly.len()-1{let base=out.vertices.len();out.vertices.extend([poly[0],poly[i],poly[i+1]]);out.indices.extend([base,base+1,base+2]);out.source_triangles.push(ti);}
+    }out
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ClashKind { Hard }
+#[derive(Clone,Debug,PartialEq)]
+pub struct ClashResult { pub model_a:usize,pub model_b:usize,pub triangle_a:usize,pub triangle_b:usize,pub point:Vec3 }
+fn triangle_bounds(a:Vec3,b:Vec3,c:Vec3)->Aabb{Aabb{min:a.min(b).min(c),max:a.max(b).max(c)}}
+fn separated_on_axis(axis:Vec3,a:[Vec3;3],b:[Vec3;3],tol:f64)->bool{
+    let l2=axis.length_squared();if l2<1e-20{return false;}let mut amin=f64::INFINITY;let mut amax=f64::NEG_INFINITY;let mut bmin=f64::INFINITY;let mut bmax=f64::NEG_INFINITY;
+    for p in a{let v=p.dot(axis);amin=amin.min(v);amax=amax.max(v);}for p in b{let v=p.dot(axis);bmin=bmin.min(v);bmax=bmax.max(v);}
+    let margin=tol*l2.sqrt();amax<bmin-margin||bmax<amin-margin
+}
+/// Triangle/triangle SAT test. Includes face normals, edge cross products and
+/// in-plane edge normals for coplanar triangles.
+pub fn triangles_intersect(a:[Vec3;3],b:[Vec3;3],tolerance:f64)->bool{
+    if a.iter().chain(b.iter()).any(|p|!p.finite()){return false;}
+    let ea=[a[1]-a[0],a[2]-a[1],a[0]-a[2]];let eb=[b[1]-b[0],b[2]-b[1],b[0]-b[2]];
+    let na=ea[0].cross(ea[1]);let nb=eb[0].cross(eb[1]);let tol=tolerance.max(0.0);
+    if separated_on_axis(na,a,b,tol)||separated_on_axis(nb,a,b,tol){return false;}
+    for x in ea{for y in eb{if separated_on_axis(x.cross(y),a,b,tol){return false;}}}
+    if na.length_squared()>1e-20{for e in ea{if separated_on_axis(na.cross(e),a,b,tol){return false;}}}
+    if nb.length_squared()>1e-20{for e in eb{if separated_on_axis(nb.cross(e),a,b,tol){return false;}}}
+    true
+}
+/// Broad-phase BVH candidate search followed by triangle-level SAT. Results are
+/// deterministic and contain each unordered model pair only once.
+pub fn detect_hard_clashes(models:&[ModelGeometry<'_>],tolerance:f64)->Vec<ClashResult>{
+    let index=SpatialIndex::build(models);let mut out=Vec::new();let tol=tolerance.max(0.0);
+    for (ia,ma) in models.iter().enumerate(){
+        let Some(ba)=Aabb::from_model(ma).or_else(||Aabb::from_points(ma.mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))else{continue;};
+        let expanded=Aabb{min:ba.min-Vec3::new(tol,tol,tol),max:ba.max+Vec3::new(tol,tol,tol)};
+        for ib in index.query_aabb(expanded){if ib<=ia{continue;}let mb=&models[ib];
+            for (ta,tri_a) in ma.mesh.indices.chunks_exact(3).enumerate(){
+                let (Some(a0),Some(a1),Some(a2))=(vertex(ma,tri_a[0]),vertex(ma,tri_a[1]),vertex(ma,tri_a[2]))else{continue;};
+                let tri_box=triangle_bounds(a0,a1,a2);
+                for (tb,tri_b) in mb.mesh.indices.chunks_exact(3).enumerate(){
+                    let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
+                    if !tri_box.intersects(triangle_bounds(b0,b1,b2)){continue;}
+                    if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
+                        let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);
+                        out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(pa+pb)*0.5});
+                    }
+                }
+            }
+        }
+    }out
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DiffKind { Added,Removed,Modified,Unchanged }
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct ModelDiff { pub kind:DiffKind,pub key:String,pub baseline_index:Option<usize>,pub revision_index:Option<usize> }
+fn stable_model_key(m:&ModelGeometry<'_>)->String{
+    if !m.hierarchy_keys.is_empty(){m.hierarchy_keys.join("/") }else{m.name.to_string()}
+}
+fn geometry_equivalent(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
+    if a.mesh.vertices.len()!=b.mesh.vertices.len()||a.mesh.indices!=b.mesh.indices{return false;}
+    a.mesh.vertices.iter().zip(&b.mesh.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
+}
+/// Geometry-only revision diff. Stable hierarchy keys are preferred; property
+/// record comparison can be layered on when importers expose a shared property schema.
+pub fn diff_models(baseline:&[ModelGeometry<'_>],revision:&[ModelGeometry<'_>],tolerance:f64)->Vec<ModelDiff>{
+    use std::collections::{HashMap,VecDeque};let mut old:HashMap<String,VecDeque<usize>>=HashMap::new();
+    for (i,m) in baseline.iter().enumerate(){old.entry(stable_model_key(m)).or_default().push_back(i);}
+    let mut result=Vec::new();let mut matched=vec![false;baseline.len()];
+    for (ri,m) in revision.iter().enumerate(){let key=stable_model_key(m);
+        if let Some(queue)=old.get_mut(&key){if let Some(bi)=queue.pop_front(){matched[bi]=true;let kind=if geometry_equivalent(&baseline[bi],m,tolerance.max(0.0)){DiffKind::Unchanged}else{DiffKind::Modified};result.push(ModelDiff{kind,key,baseline_index:Some(bi),revision_index:Some(ri)});continue;}}
+        result.push(ModelDiff{kind:DiffKind::Added,key,baseline_index:None,revision_index:Some(ri)});
+    }
+    for (bi,m) in baseline.iter().enumerate(){if !matched[bi]{result.push(ModelDiff{kind:DiffKind::Removed,key:stable_model_key(m),baseline_index:Some(bi),revision_index:None});}}
+    result
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    #[test] fn triangle_sat_detects_crossing_triangles(){
+        let a=[Vec3::new(-1.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        let b=[Vec3::new(0.0,0.25,-1.0),Vec3::new(0.0,0.25,1.0),Vec3::new(0.0,1.25,0.0)];
+        assert!(triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn triangle_sat_rejects_separated_coplanar_triangles(){
+        let a=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        let b=[Vec3::new(2.0,0.0,0.0),Vec3::new(3.0,0.0,0.0),Vec3::new(2.0,1.0,0.0)];
+        assert!(!triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn section_plane_keeps_the_positive_half_space(){
+        let p=SectionPlane::new(Vec3::new(0.0,0.0,2.0),4.0).unwrap();
+        assert!((p.signed_distance(Vec3::new(0.0,0.0,3.0))-1.0).abs()<1e-10);
+        assert!(clip_polygon_against_plane(&[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)],p,1e-7).is_empty());
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct MeshClearance { pub distance:f64,pub point_a:Vec3,pub point_b:Vec3,pub triangle_a:usize,pub triangle_b:usize }
+fn closest_points_segments(p1:Vec3,q1:Vec3,p2:Vec3,q2:Vec3)->(Vec3,Vec3){
+    let d1=q1-p1;let d2=q2-p2;let r=p1-p2;let a=d1.dot(d1);let e=d2.dot(d2);let f=d2.dot(r);let (mut s,mut t);
+    if a<=1e-20&&e<=1e-20{return(p1,p2);}
+    if a<=1e-20{s=0.0;t=(f/e).clamp(0.0,1.0);}
+    else{let c=d1.dot(r);if e<=1e-20{t=0.0;s=(-c/a).clamp(0.0,1.0);}else{let b=d1.dot(d2);let denom=a*e-b*b;s=if denom.abs()>1e-20{((b*f-c*e)/denom).clamp(0.0,1.0)}else{0.0};t=(b*s+f)/e;if t<0.0{t=0.0;s=(-c/a).clamp(0.0,1.0);}else if t>1.0{t=1.0;s=((b-c)/a).clamp(0.0,1.0);}}}
+    (p1+d1*s,p2+d2*t)
+}
+fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
+    let mut best=(a[0],b[0]);let mut d2=f64::INFINITY;
+    for p in a{let q=closest_point_on_triangle(p,b[0],b[1],b[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(p,q);}}
+    for p in b{let q=closest_point_on_triangle(p,a[0],a[1],a[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(q,p);}}
+    for i in 0..3{for j in 0..3{let (p,q)=closest_points_segments(a[i],a[(i+1)%3],b[j],b[(j+1)%3]);let d=(q-p).length_squared();if d<d2{d2=d;best=(p,q);}}}
+    best
+}
+/// Minimum triangle-surface distance between two imported triangle meshes.
+/// Returns None when either model contains no valid triangle.
+pub fn measure_mesh_to_mesh(a:&ImportedModel,b:&ImportedModel)->Option<MeshClearance>{
+    let mut best=f64::INFINITY;let mut result=None;
+    for (ia,ta) in a.mesh.indices.chunks_exact(3).enumerate(){
+        let (Some(a0),Some(a1),Some(a2))=(vertex(a,ta[0]),vertex(a,ta[1]),vertex(a,ta[2]))else{continue;};
+        let ba=triangle_bounds(a0,a1,a2);
+        for (ib,tb) in b.mesh.indices.chunks_exact(3).enumerate(){
+            let (Some(b0),Some(b1),Some(b2))=(vertex(b,tb[0]),vertex(b,tb[1]),vertex(b,tb[2]))else{continue;};
+            let bb=triangle_bounds(b0,b1,b2);
+            let dx=(ba.min.x-bb.max.x).max(bb.min.x-ba.max.x).max(0.0);
+            let dy=(ba.min.y-bb.max.y).max(bb.min.y-ba.max.y).max(0.0);
+            let dz=(ba.min.z-bb.max.z).max(bb.min.z-ba.max.z).max(0.0);
+            if dx*dx+dy*dy+dz*dz>best*best{continue;}
+            let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);let d=(pb-pa).length();
+            if d<best{best=d;result=Some(MeshClearance{distance:d,point_a:pa,point_b:pb,triangle_a:ia,triangle_b:ib});}
+            if best<=1e-12{return result;}
+        }
+    }result
+}
+pub fn measure_angle(a:Vec3,b:Vec3)->f64{
+    let la=a.length();let lb=b.length();if la<1e-12||lb<1e-12{return 0.0;}
+    (a.dot(b)/(la*lb)).clamp(-1.0,1.0).acos().to_degrees()
+}
