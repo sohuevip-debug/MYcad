@@ -25,7 +25,7 @@ impl ClashMatrix{
  pub fn new(name:impl Into<String>)->Self{Self{name:name.into(),..Default::default()}}
  pub fn add_discipline(&mut self,d:ClashDiscipline){self.disciplines.push(d);}
  pub fn populate_standard(&mut self,tolerance:f64,test_type:ClashTestType,include_self:bool){
-  self.cells.clear();for i in 0..self.disciplines.len(){for j in (if include_self{i}else{i+1})..self.disciplines.len(){self.cells.push(ClashMatrixCell::new(&self.disciplines[i].name,&self.disciplines[j].name,test_type,tolerance));}}
+  self.cells.clear();for i in 0..self.disciplines.len(){for j in (if include_self{i}else{i+1})..self.disciplines.len(){self.cells.push(ClashMatrixCell::new(self.disciplines[i].name.clone(),self.disciplines[j].name.clone(),test_type,tolerance));}}
  }
  /// Execute each enabled discipline pair. Model indices in results refer to the original input slice.
  pub fn execute(&mut self,models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadata]){
