@@ -64,8 +64,7 @@ fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,test_type:ClashTestType,meta:&[
         ClashRule::IgnoreSameLayer=>ma.and_then(|m|m.layer.as_ref()).zip(mb.and_then(|m|m.layer.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
         ClashRule::IgnoreSameGroup=>ma.and_then(|m|m.group_key.as_ref()).zip(mb.and_then(|m|m.group_key.as_ref())).is_some_and(|(x,y)|x==y),
         ClashRule::IgnoreSameModel=>ma.and_then(|m|m.model_name.as_ref()).zip(mb.and_then(|m|m.model_name.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
-        // Hard contacts currently expose no signed penetration depth; never discard them based on the placeholder zero.
-        ClashRule::IgnoreMinPenetration{threshold}=>test_type!=ClashTestType::Hard&&d.abs()<threshold.max(0.0),
+        ClashRule::IgnoreMinPenetration{threshold}=>d.abs()<threshold.max(0.0),
         ClashRule::IgnorePropertyEquals{name,value}=>{
             let get=|m:Option<&ClashElementMetadata>|m.and_then(|x|x.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v));
             match value {
