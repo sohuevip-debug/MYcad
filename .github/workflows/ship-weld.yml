@@ -195,6 +195,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "MYcad integration compile failed with exit code $LASTEXITCODE" }
 
       - name: Build MYcad release executable
+        if: ${{ env.RVM_RS_PRIVATE_DEPS_AVAILABLE == 'true' }}
         shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
@@ -206,6 +207,7 @@ jobs:
           if (!(Test-Path $exe -PathType Leaf)) { throw "Release executable was not produced: $exe" }
 
       - name: Package MYcad Windows x64 delivery
+        if: ${{ env.RVM_RS_PRIVATE_DEPS_AVAILABLE == 'true' }}
         shell: pwsh
         env:
           OCCT_ROOT: ${{ runner.temp }}/mycad-ship-weld-occt
@@ -256,6 +258,7 @@ jobs:
           Write-Host "Packaged MYcad delivery: $zip"
 
       - name: Publish MYcad Windows x64 release
+        if: ${{ env.RVM_RS_PRIVATE_DEPS_AVAILABLE == 'true' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
