@@ -720,9 +720,9 @@ fn materialize_occt_payload_mesh(
                     .flat_map(|triangle| [triangle[0], triangle[2], triangle[1]])
                     .collect()
             } else {
-                source.indices
+                source.indices.clone()
             },
-            face_ids: source.face_ids,
+            face_ids: source.face_ids.clone(),
             colormap,
             edges,
         },
