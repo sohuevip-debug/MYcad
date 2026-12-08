@@ -288,7 +288,17 @@ fn record_exact_geometry(
         }
     };
 
+    let has_native_payload = has_occt_brep_payload(document, geometry_id);
     let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
+    if !has_native_payload && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid) {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} contains kernel-neutral {:?} topology ({} faces, {} edges) but no occt.brep/brep_bin payload. The consumer retains the IR topology; it does not fabricate an OCCT Solid from incomplete or unverified kernel data.",
+            geometry_id,
+            kind,
+            topology.faces,
+            topology.edges,
+        ));
+    }
     scene.exact_geometries.push(ConsumedExactGeometry {
         identity,
         geometry_id,
