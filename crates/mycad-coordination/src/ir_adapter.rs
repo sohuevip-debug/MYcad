@@ -3,7 +3,7 @@
 //! stable identity, hierarchy, material and property data onto the analysis/export APIs.
 use std::collections::BTreeMap;
 
-use mycad_ir::{
+use cad_ir::{
     Document, GeometryId, Material, NodeId, NodeKind, Property, PropertyValue, SourceId, Transform,
 };
 use crate::{
@@ -133,7 +133,7 @@ pub fn clash_metadata_for_nodes(
 /// Effective instance properties and parent occurrence identity are preserved.
 pub fn clash_metadata_for_occurrences(
     doc: &Document,
-    occurrence_ids: &[mycad_ir::products::OccurrenceId],
+    occurrence_ids: &[cad_ir::products::OccurrenceId],
 ) -> Vec<ClashElementMetadata> {
     occurrence_ids.iter().map(|id| {
         let Some(occurrence) = doc.occurrences.iter().find(|item| item.id == *id) else {
@@ -226,12 +226,12 @@ pub fn ifc_metadata_for_geometries(doc:&Document,geometry_ids:&[GeometryId])->Ve
 #[cfg(test)]
 mod tests{
     use super::*;
-    use mycad_ir::{SourceDocument,SourceFormat,Transform};
+    use cad_ir::{SourceDocument,SourceFormat,Transform};
 
     #[test]
     fn projects_source_identity_properties_and_transform_into_compatibility(){
         let mut doc=Document::new(SourceDocument{format:SourceFormat::Rvt,file_name:"ship.rvt".into(),source_path:Some("C:/models/ship.rvt".into()),source_version:None});
-        let mut node=mycad_ir::Node::new("Deck Beam",NodeKind::Part);
+        let mut node=cad_ir::Node::new("Deck Beam",NodeKind::Part);
         node.source_id=Some(SourceId{namespace:"rvt-element".into(),value:"beam-42".into()});
         node.transform=Transform::from_column_major([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,5.,6.,7.,1.]);
         node.properties.push(Property{name:"Grade".into(),value:PropertyValue::String("S355".into()),source_id:None});
@@ -261,12 +261,12 @@ impl IrMeshModel {
     }
 }
 
-fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&mycad_ir::TriangleMesh>{
+fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&cad_ir::TriangleMesh>{
     let geometry=doc.geometries.get(&id)?;
     match &geometry.data{
-        mycad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
-        mycad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
-        mycad_ir::GeometryData::BRep(_)=>None,
+        cad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        cad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
+        cad_ir::GeometryData::BRep(_)=>None,
     }
 }
 
@@ -292,7 +292,7 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
 
 /// Materialize one placed product occurrence in document-world coordinates.
 /// The occurrence must reference a definition that owns the requested geometry.
-pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:cad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
     let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
     let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
     if !definition.geometries.contains(&geometry_id){return None;}
@@ -314,7 +314,7 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
 #[cfg(test)]
 mod ir_mesh_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
 
     #[test]
     fn materializes_ir_triangle_mesh_for_compatibility(){
@@ -341,8 +341,8 @@ mod ir_mesh_tests{
 #[cfg(test)]
 mod ir_occurrence_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
-    use mycad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
+    use cad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
@@ -446,12 +446,12 @@ pub fn ifc_metadata_for_geometries(doc:&Document,geometry_ids:&[GeometryId])->Ve
 #[cfg(test)]
 mod tests{
     use super::*;
-    use mycad_ir::{SourceDocument,SourceFormat,Transform};
+    use cad_ir::{SourceDocument,SourceFormat,Transform};
 
     #[test]
     fn projects_source_identity_properties_and_transform_into_compatibility(){
         let mut doc=Document::new(SourceDocument{format:SourceFormat::Rvt,file_name:"ship.rvt".into(),source_path:Some("C:/models/ship.rvt".into()),source_version:None});
-        let mut node=mycad_ir::Node::new("Deck Beam",NodeKind::Part);
+        let mut node=cad_ir::Node::new("Deck Beam",NodeKind::Part);
         node.source_id=Some(SourceId{namespace:"rvt-element".into(),value:"beam-42".into()});
         node.transform=Transform::from_column_major([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,5.,6.,7.,1.]);
         node.properties.push(Property{name:"Grade".into(),value:PropertyValue::String("S355".into()),source_id:None});
@@ -481,12 +481,12 @@ impl IrMeshModel {
     }
 }
 
-fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&mycad_ir::TriangleMesh>{
+fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&cad_ir::TriangleMesh>{
     let geometry=doc.geometries.get(&id)?;
     match &geometry.data{
-        mycad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
-        mycad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
-        mycad_ir::GeometryData::BRep(_)=>None,
+        cad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        cad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
+        cad_ir::GeometryData::BRep(_)=>None,
     }
 }
 
@@ -512,7 +512,7 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
 
 /// Materialize one placed product occurrence in document-world coordinates.
 /// The occurrence must reference a definition that owns the requested geometry.
-pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:cad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
     let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
     let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
     if !definition.geometries.contains(&geometry_id){return None;}
@@ -534,7 +534,7 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
 #[cfg(test)]
 mod ir_mesh_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
 
     #[test]
     fn materializes_ir_triangle_mesh_for_compatibility(){
@@ -561,8 +561,8 @@ mod ir_mesh_tests{
 #[cfg(test)]
 mod ir_occurrence_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
-    use mycad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
+    use cad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
@@ -607,7 +607,7 @@ mod ir_occurrence_tests{
 /// Effective instance properties and parent occurrence identity are preserved.
 pub fn clash_metadata_for_occurrences(
     doc: &Document,
-    occurrence_ids: &[mycad_ir::products::OccurrenceId],
+    occurrence_ids: &[cad_ir::products::OccurrenceId],
 ) -> Vec<ClashElementMetadata> {
     occurrence_ids.iter().map(|id| {
         let Some(occurrence) = doc.occurrences.iter().find(|item| item.id == *id) else {
@@ -676,12 +676,12 @@ pub fn ifc_metadata_for_geometries(doc:&Document,geometry_ids:&[GeometryId])->Ve
 #[cfg(test)]
 mod tests{
     use super::*;
-    use mycad_ir::{SourceDocument,SourceFormat,Transform};
+    use cad_ir::{SourceDocument,SourceFormat,Transform};
 
     #[test]
     fn projects_source_identity_properties_and_transform_into_compatibility(){
         let mut doc=Document::new(SourceDocument{format:SourceFormat::Rvt,file_name:"ship.rvt".into(),source_path:Some("C:/models/ship.rvt".into()),source_version:None});
-        let mut node=mycad_ir::Node::new("Deck Beam",NodeKind::Part);
+        let mut node=cad_ir::Node::new("Deck Beam",NodeKind::Part);
         node.source_id=Some(SourceId{namespace:"rvt-element".into(),value:"beam-42".into()});
         node.transform=Transform::from_column_major([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,5.,6.,7.,1.]);
         node.properties.push(Property{name:"Grade".into(),value:PropertyValue::String("S355".into()),source_id:None});
@@ -711,12 +711,12 @@ impl IrMeshModel {
     }
 }
 
-fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&mycad_ir::TriangleMesh>{
+fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&cad_ir::TriangleMesh>{
     let geometry=doc.geometries.get(&id)?;
     match &geometry.data{
-        mycad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
-        mycad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
-        mycad_ir::GeometryData::BRep(_)=>None,
+        cad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        cad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
+        cad_ir::GeometryData::BRep(_)=>None,
     }
 }
 
@@ -742,7 +742,7 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
 
 /// Materialize one placed product occurrence in document-world coordinates.
 /// The occurrence must reference a definition that owns the requested geometry.
-pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:cad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
     let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
     let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
     if !definition.geometries.contains(&geometry_id){return None;}
@@ -764,7 +764,7 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
 #[cfg(test)]
 mod ir_mesh_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
 
     #[test]
     fn materializes_ir_triangle_mesh_for_compatibility(){
@@ -791,8 +791,8 @@ mod ir_mesh_tests{
 #[cfg(test)]
 mod ir_occurrence_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
-    use mycad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
+    use cad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
@@ -896,12 +896,12 @@ pub fn ifc_metadata_for_geometries(doc:&Document,geometry_ids:&[GeometryId])->Ve
 #[cfg(test)]
 mod tests{
     use super::*;
-    use mycad_ir::{SourceDocument,SourceFormat,Transform};
+    use cad_ir::{SourceDocument,SourceFormat,Transform};
 
     #[test]
     fn projects_source_identity_properties_and_transform_into_compatibility(){
         let mut doc=Document::new(SourceDocument{format:SourceFormat::Rvt,file_name:"ship.rvt".into(),source_path:Some("C:/models/ship.rvt".into()),source_version:None});
-        let mut node=mycad_ir::Node::new("Deck Beam",NodeKind::Part);
+        let mut node=cad_ir::Node::new("Deck Beam",NodeKind::Part);
         node.source_id=Some(SourceId{namespace:"rvt-element".into(),value:"beam-42".into()});
         node.transform=Transform::from_column_major([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,5.,6.,7.,1.]);
         node.properties.push(Property{name:"Grade".into(),value:PropertyValue::String("S355".into()),source_id:None});
@@ -931,12 +931,12 @@ impl IrMeshModel {
     }
 }
 
-fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&mycad_ir::TriangleMesh>{
+fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&cad_ir::TriangleMesh>{
     let geometry=doc.geometries.get(&id)?;
     match &geometry.data{
-        mycad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
-        mycad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
-        mycad_ir::GeometryData::BRep(_)=>None,
+        cad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        cad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
+        cad_ir::GeometryData::BRep(_)=>None,
     }
 }
 
@@ -962,7 +962,7 @@ pub fn ir_mesh_model(doc:&Document,id:GeometryId,hierarchy_keys:Vec<String>)->Op
 
 /// Materialize one placed product occurrence in document-world coordinates.
 /// The occurrence must reference a definition that owns the requested geometry.
-pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
+pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:cad_ir::products::OccurrenceId,geometry_id:GeometryId,hierarchy_keys:Vec<String>)->Option<IrMeshModel>{
     let occurrence=doc.occurrences.iter().find(|item|item.id==occurrence_id)?;
     let definition=doc.product_definitions.iter().find(|item|item.id==occurrence.definition)?;
     if !definition.geometries.contains(&geometry_id){return None;}
@@ -984,7 +984,7 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
 #[cfg(test)]
 mod ir_mesh_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality};
 
     #[test]
     fn materializes_ir_triangle_mesh_for_compatibility(){
@@ -1011,8 +1011,8 @@ mod ir_mesh_tests{
 #[cfg(test)]
 mod ir_occurrence_tests{
     use super::*;
-    use mycad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
-    use mycad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
+    use cad_ir::{Geometry,GeometryData,SourceDocument,SourceFormat,TriangleMesh,MeshQuality,UnitSystem,Transform};
+    use cad_ir::products::{ComponentOccurrence,OccurrenceId,ProductDefinition,ProductDefinitionId,ProductDefinitionKind};
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
