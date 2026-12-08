@@ -195,7 +195,8 @@ impl<'a> SpatialIndex<'a> {
             let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
             Some(Entry{model_index:i,centroid:bounds.center(),bounds})
         }).collect();
-        let triangle_bvhs=models.iter().map(TriangleBvh::build).collect();\n        let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None,triangle_bvhs};
+        let triangle_bvhs=models.iter().map(TriangleBvh::build).collect();
+        let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None,triangle_bvhs};
         if !index.order.is_empty(){let root=index.build_node(0,index.order.len());index.root=Some(root);}
         index
     }
