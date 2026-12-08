@@ -8,11 +8,11 @@ use cadrum::{Color, DVec3, Mesh};
 use glam::Vec3;
 use memmap2::Mmap;
 use mycad_import_types::ImportedModel;
-use mycad_ir::{
+use cad_ir::{
     Diagnostic, DiagnosticSeverity, Document, EdgeKind, MeshEdge, MeshQuality,
     Transform, UnitSystem,
 };
-use mycad_ir::rvm::{
+use cad_ir::rvm::{
     RvmAdapter, RvmGeometryRole, RvmMaterialRecord, RvmMeshRecord,
     RvmNormalizedDocument, RvmObjectKind, RvmObjectRecord,
 };
