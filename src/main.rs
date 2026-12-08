@@ -1551,8 +1551,8 @@ impl MyCadApp {
         let z = views.iter().map(|m| (m.bounds.min.z + m.bounds.max.z) * 0.5).sum::<f64>() / views.len() as f64;
         let Some(plane) = SectionPlane::new(Vec3::new(0.0, 0.0, 1.0), z) else { return; };
         let results = section_models(&views, plane, 0.01);
-        let contours: usize = results.iter().map(|r| r.contours.len()).sum();
-        let points: usize = results.iter().map(|r| r.contours.iter().map(|c| c.points.len()).sum::<usize>()).sum();
+        let contours: usize = results.iter().map(|r| r.contours.polylines.len()).sum();
+        let points: usize = results.iter().map(|r| r.contours.polylines.iter().map(Vec::len).sum::<usize>()).sum();
         self.status = format!("剖切分析完成：{} 个构件，{} 条截面轮廓，{} 个轮廓点（Z={:.3} mm）", results.len(), contours, points, z);
         self.log(self.status.clone());
     }
