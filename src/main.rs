@@ -3662,6 +3662,92 @@ impl eframe::App for MyCadApp {
                                             }
                                         }
                                     }
+                                    if let Some(document) = self.ir_document.as_deref() {
+                                        if let Some(geometry) = document.geometries.get(&exact.geometry_id) {
+                                            match &geometry.data {
+                                                cad_ir::GeometryData::BRep(brep)
+                                                | cad_ir::GeometryData::Hybrid { brep, .. } => {
+                                                    egui::CollapsingHeader::new(format!("IR B-Rep 面明细（{}）", brep.faces.len()))
+                                                        .default_open(false)
+                                                        .show(ui, |ui| {
+                                                            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                                                for face in brep.faces.iter().take(80) {
+                                                                    let surface_name = match &face.surface {
+                                                                        cad_ir::topology::SurfaceGeometry::Plane { .. } => "平面",
+                                                                        cad_ir::topology::SurfaceGeometry::Cylinder { .. } => "圆柱面",
+                                                                        cad_ir::topology::SurfaceGeometry::Cone { .. } => "圆锥面",
+                                                                        cad_ir::topology::SurfaceGeometry::Sphere { .. } => "球面",
+                                                                        cad_ir::topology::SurfaceGeometry::Torus { .. } => "圆环面",
+                                                                        cad_ir::topology::SurfaceGeometry::BSpline(_) => "NURBS 曲面",
+                                                                        cad_ir::topology::SurfaceGeometry::Other { type_name } => type_name.as_str(),
+                                                                    };
+                                                                    ui.label(format!(
+                                                                        "Face {} | {} | wires {} | p-curves {} | {:?} | tol {:.6}（源单位）",
+                                                                        face.id.0, surface_name, face.wires.len(),
+                                                                        face.edge_curves.len(), face.orientation, face.tolerance
+                                                                    ));
+                                                                }
+                                                                if brep.faces.len() > 80 {
+                                                                    ui.label(format!("其余 {} 个面未展开显示", brep.faces.len() - 80));
+                                                                }
+                                                            });
+                                                        });
+                                                    egui::CollapsingHeader::new(format!("IR B-Rep 边明细（{}）", brep.edges.len()))
+                                                        .default_open(false)
+                                                        .show(ui, |ui| {
+                                                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                                                for edge in brep.edges.iter().take(80) {
+                                                                    let curve_name = match &edge.curve {
+                                                                        cad_ir::topology::CurveGeometry::Line { .. } => "直线",
+                                                                        cad_ir::topology::CurveGeometry::Circle { .. } => "圆弧",
+                                                                        cad_ir::topology::CurveGeometry::Ellipse { .. } => "椭圆",
+                                                                        cad_ir::topology::CurveGeometry::BSpline(_) => "NURBS 曲线",
+                                                                        cad_ir::topology::CurveGeometry::Other { type_name } => type_name.as_str(),
+                                                                    };
+                                                                    ui.label(format!(
+                                                                        "Edge {} | {} | vertices {} | range [{:.4}, {:.4}] | closed {} | tol {:.6}",
+                                                                        edge.id.0, curve_name, edge.vertices.len(),
+                                                                        edge.range.start, edge.range.end, edge.is_closed, edge.tolerance
+                                                                    ));
+                                                                }
+                                                                if brep.edges.len() > 80 {
+                                                                    ui.label(format!("其余 {} 条边未展开显示", brep.edges.len() - 80));
+                                                                }
+                                                            });
+                                                        });
+                                                }
+                                                cad_ir::GeometryData::Parametric(parametric) => {
+                                                    egui::CollapsingHeader::new("IR 参数化几何")
+                                                        .default_open(false)
+                                                        .show(ui, |ui| {
+                                                            ui.label(format!("类型：{:?}", parametric.kind));
+                                                            ui.label(format!(
+                                                                "原点：{:.4}, {:.4}, {:.4}",
+                                                                parametric.origin[0], parametric.origin[1], parametric.origin[2]
+                                                            ));
+                                                            ui.label(format!(
+                                                                "轴向：{:.4}, {:.4}, {:.4}",
+                                                                parametric.axis[0], parametric.axis[1], parametric.axis[2]
+                                                            ));
+                                                            if let Some(depth) = parametric.depth {
+                                                                ui.label(format!("深度：{:.6}（源单位）", depth));
+                                                            }
+                                                            if let Some(angle) = parametric.angle_radians {
+                                                                ui.label(format!("角度：{:.6} rad", angle));
+                                                            }
+                                                            for (name, value) in &parametric.parameters {
+                                                                ui.label(format!("{name}：{value:.6}（源单位/参数值）"));
+                                                            }
+                                                            ui.label(format!("轮廓路径点：{}；扫掠路径点：{}", 
+                                                                parametric.profile.as_ref().map_or(0, |profile| profile.outer.len()),
+                                                                parametric.path.len()
+                                                            ));
+                                                        });
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
                                 }
                             } else if self.selected_model.is_some() && self.ir_document.is_some() {
                                 ui.label(egui::RichText::new(
