@@ -133,14 +133,15 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
         (length > 1.0e-12).then_some([v[0] / length, v[1] / length, v[2] / length])
     };
     let direction = normalize(c.direction);
-    let up = normalize(c.up);
-    let valid_frame = match (direction, up) {
-        (Some(d), Some(u)) => {
-            let cross = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
-            (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt() > 1.0e-6
-        }
-        _ => false,
+    let up = match (direction, normalize(c.up)) {
+        (Some(d), Some(u)) => normalize([
+            u[0] - d[0] * (u[0] * d[0] + u[1] * d[1] + u[2] * d[2]),
+            u[1] - d[1] * (u[0] * d[0] + u[1] * d[1] + u[2] * d[2]),
+            u[2] - d[2] * (u[0] * d[0] + u[1] * d[1] + u[2] * d[2]),
+        ]),
+        _ => None,
     };
+    let valid_frame = direction.is_some() && up.is_some();
     if c.viewpoint.iter().any(|v| !v.is_finite()) || !valid_frame
         || !c.field_of_view.is_finite() || !c.aspect_ratio.is_finite()
         || c.field_of_view <= 0.0 || c.field_of_view >= 180.0 || c.aspect_ratio <= 0.0
