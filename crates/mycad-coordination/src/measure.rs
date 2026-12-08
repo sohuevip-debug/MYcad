@@ -1,7 +1,7 @@
 //! Mesh aggregate measurements matching NwcIO's surface-area, volume and centroid APIs.
 use crate::{ModelGeometry,Vec3};
 
-#[derive(Clone,Copy,Debug,Default,PartialEq)]
+#[derive(Clone,Copy,Debug,PartialEq)]
 pub struct MeshMeasurements { pub surface_area:f64,pub volume:f64,pub centroid:Vec3,pub valid_triangle_count:usize,pub skipped_triangle_count:usize }
 fn vertex(m:&ModelGeometry<'_>,i:usize)->Option<Vec3>{let p=m.vertices.get(i)?;let v=Vec3::new(p.x,p.y,p.z);v.finite().then_some(v)}
 pub fn mesh_surface_area(m:&ModelGeometry<'_>)->f64{
