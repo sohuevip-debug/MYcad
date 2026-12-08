@@ -351,3 +351,38 @@ function animate(){{requestAnimationFrame(animate);controls.update();renderer.re
 </script></body></html>"#))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadrum::{DVec3, Mesh};
+
+    fn sample() -> Mesh {
+        Mesh { vertices: vec![DVec3::new(0.0,0.0,0.0),DVec3::new(1.0,0.0,0.0),DVec3::new(0.0,1.0,0.0)], indices: vec![0,1,2] }
+    }
+    fn model<'a>(mesh:&'a Mesh)->ModelGeometry<'a>{
+        let bounds=crate::Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap();
+        ModelGeometry{name:"Beam",hierarchy_keys:&[],bounds,vertices:&mesh.vertices,indices:&mesh.indices}
+    }
+
+    #[test]
+    fn obj_bundle_contains_material_and_color() {
+        let mesh=sample();let models=[model(&mesh)];
+        let meta=[MeshExportMetadata{name:Some("Main Beam".into()),stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel S355".into()),base_color:[0.2,0.3,0.4,0.75],visible:true}];
+        let bundle=export_obj_with_metadata(&models,&meta).unwrap();
+        assert!(bundle.obj.contains("mtllib model.mtl"));
+        assert!(bundle.obj.contains("usemtl Steel_S355"));
+        assert!(bundle.mtl.contains("Kd 0.200000 0.300000 0.400000"));
+        assert!(bundle.mtl.contains("d 0.750000"));
+    }
+
+    #[test]
+    fn glb_embeds_material_and_stable_identity() {
+        let mesh=sample();let models=[model(&mesh)];
+        let meta=[MeshExportMetadata{name:None,stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel".into()),base_color:[0.1,0.2,0.3,1.0],visible:true}];
+        let glb=export_glb_with_metadata(&models,&meta).unwrap();
+        let json_len=u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc:Value=serde_json::from_slice(&glb[20..20+json_len]).unwrap();
+        assert_eq!(doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][0],0.1);
+        assert_eq!(doc["nodes"][0]["extras"]["stableId"],"cad-ir:beam-1");
+    }
+}
