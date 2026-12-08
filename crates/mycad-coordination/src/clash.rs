@@ -153,7 +153,7 @@ mod tests{
    0,1,5,0,5,4, 1,2,6,1,6,5,
    2,3,7,2,7,6, 3,0,4,3,4,7,
   ];
-  Mesh{vertices,indices}
+  Mesh{vertices,normals:Vec::new(),indices,face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()}
  }
  #[test]fn selection_sets_limit_pairs_to_cross_selection(){
   let a=tri(0.);let b=tri(0.2);let c=tri(0.4);
