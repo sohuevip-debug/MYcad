@@ -1,97 +1,62 @@
-# cad-IR consumer migration audit
+# cad-IR unified consumption chain
 
-Audit snapshot: `Navifuse/main` at `2ec8af75a925ca8952e9dbd059ce71c21117cad8`.
+Audit snapshot: Navifuse `main` after the RVM, RVT, VUE and NWD/NWC adapter migrations.
 
-## Current implementation (verified)
-
-The desktop application has not yet switched to the common IR:
-
-1. `src/main.rs` selects `mycad_import_nwd`, `mycad_import_vue`,
-   `mycad_import_rvm`, or `mycad_import_rvt` from the file extension.
-2. Those loaders return `Vec<mycad_import_types::ImportedModel>`.
-3. `ImportedModel` already contains a Cadrum `Mesh`, display hierarchy
-   strings/keys and bounds. The per-format loaders therefore perform parsing,
-   hierarchy projection, tessellation and display-mesh construction before
-   the common application path sees the data.
-4. The application converts those values directly into its `ModelItem`,
-   mesh and GPU-vertex caches. There is no `cad_ir::Document` in this
-   hand-off.
-5. The root `Cargo.toml` declares a workspace `cad-ir` dependency pinned
-   to `721792cc17db66117da3aba2f673655ddc066ca2`, but the current application
-   and workspace members do not consume that dependency.
-
-The current `mycad-import-nwd`, `mycad-import-rvm`, `mycad-import-vue`
-and `mycad-import-rvt` crates depend on Cadrum and return the transitional
-render DTO. Their parser revisions are also behind the latest parser-side
-adapter work. The separate parser repositories now contain or expose
-Parser-to-IR adapters, but Navifuse has not wired those adapters into its
-loading path.
-
-This is an integration gap, not a reason to add more format-specific
-MYcad consumer bridges.
-
-## Required target architecture
+## Target architecture
 
 ```text
-NWD/NWC parser ── NWD Parser-to-IR adapter ──┐
-RVT parser ────── RVT Parser-to-IR adapter ──┤
-VUE parser ────── VUE Parser-to-IR adapter ──┼──> cad_ir::Document
-RVM parser ────── RVM Parser-to-IR adapter ──┤
-Inventor: excluded; no parser adapter or consumer route
-                                             |
-                                             v
-                               one Navifuse IR Consumer
-                                             |
-                         +-------------------+-------------------+
-                         v                                       v
-                 Cadrum display meshes                    OCCT exact geometry
-                         |                                       |
-                         +-------------------+-------------------+
-                                             v
-                                    Navifuse scene/UI
+RVM / RVT / VUE / NWD / NWC / GLB
+        |
+        v
+format-specific parser adapters
+        |
+        v
+cad_ir::Document
+        |
+        v
+one root-level cad-ir-consumer
+        |
+        v
+Navifuse scene / coordination / viewport
 ```
 
-- Parser-to-IR adapters remain format-specific and live with their parser
-  integrations. They must not depend on Navifuse or Cadrum.
-- Navifuse owns exactly one generic IR Consumer. It consumes only
-  `cad_ir::Document`, not NWD/RVT/VUE/RVM parser types.
-- The consumer derives render caches from IR geometry, hierarchy,
-  occurrence transforms and effective material assignments. It must not
-  mutate or replace the source `Document`.
-- Navifuse retains the `Document` as the semantic source of truth; meshes,
-  bounds and GPU vertices are disposable projections.
-- Mesh, B-Rep and Hybrid representations remain distinct. The display path
-  may use a mesh projection; exact B-Rep consumption belongs in the
-  Navifuse/OCCT frontend chain and must not be faked by relabelling a mesh.
-- Repeated placements may create separate render instances, but must continue
-  to reference shared IR geometry rather than duplicate the source geometry.
-- File-extension dispatch chooses only the parser/adapter entry point. It
-  must converge to the same generic consumer call.
+- Parser adapters are format-specific and only translate source data into `cad_ir::Document`.
+- `cad-ir-consumer/` is the only format-neutral consumer. It has no dependency on source parser crates.
+- Main-program file dispatch selects an adapter only; every migrated document converges on `consume_ir_document(&document)`.
+- `mycad-coordination` remains a business/analysis layer, not another import bridge or IR consumer.
+- Inventor remains explicitly paused and excluded from the workspace.
 
-## Migration order
+## Current migration status
 
-1. Pin the Navifuse workspace to the current `cad-IR/main` revision and add
-   one `cad-ir-consumer` crate.
-2. Define the consumer contract for hierarchy traversal, transform
-   composition, shared geometry/instances, mesh material resolution,
-   diagnostics and unsupported B-Rep-only geometry.
-3. Switch NWD/NWC to the existing NWD Parser-to-IR adapter and pass its
-   `Document` to the generic consumer.
-4. Switch RVM and VUE to their existing Parser-to-IR adapters.
-5. Switch RVT to the `rvt-rs/bridges/cad-ir` adapter.
-6. Remove the transitional direct-to-Cadrum conversion from each format
-   loader only after its IR path is verified. Keep Inventor paused.
+| Area | Status | Notes |
+|---|---|---|
+| Single consumer | Complete at source level | One crate at repository root: `cad-ir-consumer/`; old nested path removed. |
+| NWD/NWC | Direct Document path | Uses `nwdc-rs::ir_bridge::read_into_ir`; removed old `ImportedModel` path and its Cadrum dependency. |
+| VUE | Direct Document path | Uses `vue-rs::ir_bridge::read_file_into_ir`; removed old visitor/mesh-flattening path and its Cadrum dependency. |
+| RVM | Direct Document path | Parses into `rvm_rs::Store`, attaches ATT/TXT sidecars, then uses `rvm_rs::ir_adapter::import_store`; no intermediate `ImportedModel`. |
+| RVT | Direct Document path | Converts the current rvt-rs GLB display export into IR while preserving glTF node hierarchy, local transforms, shared mesh references and PBR materials. The exporter path is a recovered display snapshot, not source-exact Revit B-Rep. |
+| Coordination | Legacy DTO decoupled | Removed the unused `ModelGeometry::from_imported` compatibility constructor; coordination consumes borrowed mesh views and IR metadata APIs. |
+| Legacy `mycad-import-types` | Retained only for excluded adapter | The excluded cadmpeg adapter still references this package. Do not delete it until cadmpeg is migrated or removed from that dependency. |
+| STEP | Not yet unified | `open_step` remains on the separate OCCT path. |
+| OCCT B-Rep consumption | Not complete | The current viewport consumer can display IR mesh representations; B-Rep-only geometry still needs the Navifuse/OCCT frontend path. |
 
-## Acceptance criteria
+## Important fidelity boundaries
 
-- No format loader returns a Cadrum `Mesh` or `ImportedModel`.
-- The application stores the imported `cad_ir::Document` and uses one
-  consumer entry point for every migrated format.
-- Geometry definitions remain shared; placement transforms are composed once.
-- Effective materials respect triangle/subentity, occurrence and geometry
-  assignment precedence.
-- Semantic relationships and source identities remain available to the UI,
-  clash workflow, selection and coordination tools.
-- Unsupported representations and parser diagnostics are reported rather than
-  silently discarded.
-- Real-file checks and compilation are run only when explicitly authorized.
+- RVM units are supplied by the parser adapter as metres; Navifuse does not infer a different unit.
+- RVT currently passes through rvt-rs's GLB export. The GLB contract converts Revit feet to metres and +Z-up to glTF +Y-up. This path preserves the recovered display scene, but it does not reconstruct native Revit database semantics or exact B-Rep.
+- Standalone GLB has no dedicated `SourceFormat` variant in the current IR schema, so its source format remains `Unknown`; glTF length units are metres.
+- Mesh source-face identity is left unspecified where the parser/exporter does not provide stable source-face IDs. No face identity is fabricated.
+- Shared glTF mesh primitives are cached by source mesh/primitive and referenced from multiple IR nodes rather than duplicated.
+- Unknown units or unsupported representations must remain explicit; do not guess millimetres or label a mesh approximation as exact B-Rep.
+
+## Remaining work, in order
+
+1. Review the RVT GLB-to-IR mapping against representative RVT/GLB fixtures, especially transform composition, repeated mesh instances, material assignment and unit orientation.
+2. Complete STEP-to-IR integration without creating a second consumer; keep OCCT as the source parser/kernel adapter.
+3. Complete the single consumer's B-Rep/Hybrid hand-off to the Navifuse OCCT frontend. Do not tessellate or relabel exact geometry inside a format-specific adapter merely to make it display.
+4. Migrate or remove the excluded cadmpeg adapter's dependency on `mycad-import-types`; only then remove the legacy package.
+5. Perform real-file validation and compile only after explicit user authorization.
+
+## Verification boundary
+
+The repository changes above were made by static source inspection and GitHub file updates. No `cargo build`, `cargo check`, tests, or GitHub Actions workflow was run. Compilation and real-file behavior remain unverified until explicitly authorized.
