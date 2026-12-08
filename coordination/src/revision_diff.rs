@@ -14,8 +14,8 @@ pub struct RevisionElementMetadata {
 }
 #[derive(Clone,Debug,Default,PartialEq,Eq)]
 pub struct PropertyChange { pub name:String,pub old_value:Option<String>,pub new_value:Option<String>,pub kind:PropertyChangeKind }
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum PropertyChangeKind { Added,Removed,Modified }
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub enum PropertyChangeKind { Added,Removed,#[default] Modified }
 #[derive(Clone,Debug,PartialEq)]
 pub struct RevisionDiffOptions { pub geometric_tolerance:f64,pub transform_tolerance:f64,pub compare_properties:bool,pub compare_transforms:bool,pub name_filter:Option<String> }
 impl Default for RevisionDiffOptions { fn default()->Self{Self{geometric_tolerance:0.005,transform_tolerance:1e-6,compare_properties:true,compare_transforms:true,name_filter:None}} }
