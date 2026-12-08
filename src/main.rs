@@ -2611,34 +2611,166 @@ impl MyCadApp {
                 Color32::from_rgb(125, 137, 154),
             );
         }
-        // Compact ViewCube-style orientation control at the viewport's lower-right.
-        // This egui/wgpu viewport drives camera presets; it is not an OCCT V3d_View overlay.
+        // Full interactive CAD ViewCube: six faces, twelve edges and eight corners.
+        // The cube is projected using the current camera basis so its orientation
+        // always reflects the model view.
         egui::Area::new(egui::Id::new("mycad_view_cube"))
-            .fixed_pos(rect.right_bottom() + Vec2::new(-112.0, -118.0))
+            .fixed_pos(rect.right_bottom() + Vec2::new(-132.0, -164.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
-                ui.set_min_width(104.0);
-                ui.vertical_centered(|ui| {
-                    let (cube_rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 82.0), Sense::hover());
-                    let painter = ui.painter();
-                    let cx = cube_rect.center().x;
-                    let top = cube_rect.top() + 5.0;
-                    let p = |x: f32, y: f32| Pos2::new(cx + x, top + y);
-                    let top_face = vec![p(0.0, 4.0), p(29.0, 20.0), p(0.0, 36.0), p(-29.0, 20.0)];
-                    let left_face = vec![p(-29.0, 20.0), p(0.0, 36.0), p(0.0, 69.0), p(-29.0, 53.0)];
-                    let right_face = vec![p(0.0, 36.0), p(29.0, 20.0), p(29.0, 53.0), p(0.0, 69.0)];
-                    let stroke = egui::Stroke::new(1.2, Color32::from_rgb(177, 194, 214));
-                    painter.add(egui::Shape::convex_polygon(top_face, Color32::from_rgb(91, 119, 151), stroke));
-                    painter.add(egui::Shape::convex_polygon(left_face, Color32::from_rgb(54, 76, 101), stroke));
-                    painter.add(egui::Shape::convex_polygon(right_face, Color32::from_rgb(70, 94, 121), stroke));
-                    painter.text(p(0.0, 20.0), egui::Align2::CENTER_CENTER, "上", egui::FontId::proportional(11.0), Color32::WHITE);
-                    painter.text(p(-15.0, 45.0), egui::Align2::CENTER_CENTER, "左", egui::FontId::proportional(11.0), Color32::WHITE);
-                    painter.text(p(15.0, 45.0), egui::Align2::CENTER_CENTER, "前", egui::FontId::proportional(11.0), Color32::WHITE);
-                    if ui.interact(Rect::from_min_max(p(-30.0, 3.0), p(30.0, 35.0)), egui::Id::new("cube_top"), Sense::click()).clicked() { self.set_standard_view("Top"); }
-                    if ui.interact(Rect::from_min_max(p(-30.0, 36.0), p(-1.0, 70.0)), egui::Id::new("cube_left"), Sense::click()).clicked() { self.set_standard_view("Left"); }
-                    if ui.interact(Rect::from_min_max(p(1.0, 36.0), p(30.0, 70.0)), egui::Id::new("cube_front"), Sense::click()).clicked() { self.set_standard_view("Front"); }
-                    if ui.add_sized([82.0, 23.0], egui::Button::new("⌂  Home")).clicked() { self.fit_all(); }
-                });
+                let cube_size = Vec2::new(116.0, 142.0);
+                let (cube_rect, response) = ui.allocate_exact_size(cube_size, Sense::click_and_drag());
+                let painter = ui.painter_at(cube_rect);
+                let center = Pos2::new(cube_rect.center().x, cube_rect.top() + 58.0);
+                let yaw = self.camera.yaw;
+                let pitch = self.camera.pitch;
+                let camera_dir = DVec3::new(pitch.cos() * yaw.cos(), pitch.cos() * yaw.sin(), pitch.sin()).normalize();
+                let right = DVec3::new(-yaw.sin(), yaw.cos(), 0.0).normalize();
+                let camera_up = right.cross(-camera_dir).normalize();
+                let vertices = [
+                    DVec3::new(-1.0,-1.0,-1.0), DVec3::new(1.0,-1.0,-1.0),
+                    DVec3::new(1.0,1.0,-1.0), DVec3::new(-1.0,1.0,-1.0),
+                    DVec3::new(-1.0,-1.0,1.0), DVec3::new(1.0,-1.0,1.0),
+                    DVec3::new(1.0,1.0,1.0), DVec3::new(-1.0,1.0,1.0),
+                ];
+                let faces: [([usize; 4], DVec3, &str); 6] = [
+                    ([1,2,6,5], DVec3::X, "+X"),
+                    ([0,4,7,3], DVec3::NEG_X, "-X"),
+                    ([3,7,6,2], DVec3::Y, "+Y"),
+                    ([0,1,5,4], DVec3::NEG_Y, "-Y"),
+                    ([4,5,6,7], DVec3::Z, "+Z"),
+                    ([0,3,2,1], DVec3::NEG_Z, "-Z"),
+                ];
+                let project = |v: DVec3| -> Pos2 {
+                    let scale = 31.0;
+                    Pos2::new(
+                        center.x + (v.dot(right) * scale) as f32,
+                        center.y - (v.dot(camera_up) * scale) as f32,
+                    )
+                };
+                let screen_vertices: Vec<Pos2> = vertices.iter().copied().map(project).collect();
+                let mut visible_faces: Vec<(f64, usize, Vec<Pos2>)> = faces.iter().enumerate()
+                    .filter_map(|(index, (ids, normal, _))| {
+                        let facing = normal.dot(camera_dir);
+                        (facing > 0.015).then(|| {
+                            let depth = ids.iter().map(|i| vertices[*i].dot(camera_dir)).sum::<f64>() / 4.0;
+                            (depth, index, ids.iter().map(|i| screen_vertices[*i]).collect())
+                        })
+                    }).collect();
+                visible_faces.sort_by(|a,b| a.0.total_cmp(&b.0));
+                for (_, face_index, polygon) in &visible_faces {
+                    let (_, _, label) = faces[*face_index];
+                    let fill = match *label {
+                        "+Z" => Color32::from_rgb(105, 139, 177),
+                        "-Z" => Color32::from_rgb(62, 78, 96),
+                        "+X" | "-X" => Color32::from_rgb(69, 105, 143),
+                        _ => Color32::from_rgb(82, 119, 155),
+                    };
+                    painter.add(egui::Shape::convex_polygon(
+                        polygon.clone(), fill,
+                        egui::Stroke::new(1.4, Color32::from_rgb(205, 220, 235)),
+                    ));
+                    let label_center = polygon.iter().fold(Vec2::ZERO, |sum,p| sum + p.to_vec2()) / 4.0;
+                    painter.text(
+                        Pos2::new(label_center.x, label_center.y), egui::Align2::CENTER_CENTER,
+                        *label, egui::FontId::proportional(10.0), Color32::WHITE,
+                    );
+                }
+                let edges: [(usize,usize);12] = [
+                    (0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),
+                    (0,4),(1,5),(2,6),(3,7),
+                ];
+                for (a,b) in edges {
+                    let midpoint = (vertices[a] + vertices[b]) * 0.5;
+                    let edge_axis = (vertices[b] - vertices[a]).normalize();
+                    let adjacent_visible = faces.iter().any(|(ids, normal, _)| {
+                        ids.contains(&a) && ids.contains(&b) && normal.dot(camera_dir) > 0.015
+                    });
+                    if adjacent_visible {
+                        painter.line_segment(
+                            [screen_vertices[a], screen_vertices[b]],
+                            egui::Stroke::new(2.0, Color32::from_rgb(224, 233, 243)),
+                        );
+                    } else {
+                        painter.line_segment(
+                            [screen_vertices[a], screen_vertices[b]],
+                            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(140,155,172,90)),
+                        );
+                    }
+                    let _ = (midpoint, edge_axis);
+                }
+                for (index, point) in screen_vertices.iter().enumerate() {
+                    painter.circle_filled(*point, 3.0, Color32::from_rgb(224, 234, 245));
+                    let _ = index;
+                }
+
+                // Home remains a separate icon button beneath the cube.
+                let home_rect = Rect::from_min_size(
+                    Pos2::new(cube_rect.center().x - 15.0, cube_rect.bottom() - 27.0),
+                    Vec2::new(30.0, 25.0),
+                );
+                painter.rect_filled(home_rect, 5.0, Color32::from_rgb(38, 48, 62));
+                painter.rect_stroke(home_rect, 5.0, egui::Stroke::new(1.0, Color32::from_rgb(111,135,161)), egui::StrokeKind::Inside);
+                painter.text(home_rect.center(), egui::Align2::CENTER_CENTER, "⌂", egui::FontId::proportional(19.0), Color32::WHITE);
+                let home_response = ui.interact(home_rect, egui::Id::new("view_cube_home"), Sense::click());
+                if home_response.clicked() { self.fit_all(); }
+
+                if response.dragged() {
+                    let delta = response.drag_delta();
+                    self.camera.yaw = (self.camera.yaw - delta.x as f64 * 0.012).rem_euclid(2.0 * PI);
+                    self.camera.pitch = (self.camera.pitch + delta.y as f64 * 0.012).clamp(-FRAC_PI_2 + 0.015, FRAC_PI_2 - 0.015);
+                    self.render_dirty = true;
+                } else if response.clicked() {
+                    if let Some(pointer) = response.interact_pointer_pos() {
+                        let distance = |a: Pos2, b: Pos2| (a - b).length();
+                        let mut picked_direction: Option<DVec3> = None;
+                        // Corner hit has priority over edge, then face.
+                        if let Some((index, _)) = screen_vertices.iter().enumerate()
+                            .map(|(i,p)| (i, distance(*p, pointer)))
+                            .filter(|(_,d)| *d < 9.0)
+                            .min_by(|a,b| a.1.total_cmp(&b.1)) {
+                            picked_direction = Some(vertices[index].normalize());
+                        }
+                        if picked_direction.is_none() {
+                            let mut nearest: Option<(f32,DVec3)> = None;
+                            for (a,b) in edges {
+                                let pa = screen_vertices[a];
+                                let pb = screen_vertices[b];
+                                let segment = pb - pa;
+                                let t = ((pointer-pa).dot(segment) / segment.length_sq().max(0.001)).clamp(0.0,1.0);
+                                let d = distance(pointer, pa + segment*t);
+                                if d < 7.0 && nearest.as_ref().is_none_or(|(best,_)| d < *best) {
+                                    let midpoint = (vertices[a] + vertices[b]) * 0.5;
+                                    nearest = Some((d, midpoint.normalize()));
+                                }
+                            }
+                            picked_direction = nearest.map(|(_,direction)| direction);
+                        }
+                        if picked_direction.is_none() {
+                            for (face_index, (_, normal, _)) in faces.iter().enumerate() {
+                                if let Some((_, _, polygon)) = visible_faces.iter().find(|(_,i,_)| *i == face_index) {
+                                    let mut inside = false;
+                                    let mut j = polygon.len()-1;
+                                    for i in 0..polygon.len() {
+                                        let pi = polygon[i];
+                                        let pj = polygon[j];
+                                        if ((pi.y > pointer.y) != (pj.y > pointer.y))
+                                            && pointer.x < (pj.x-pi.x)*(pointer.y-pi.y)/(pj.y-pi.y) + pi.x {
+                                            inside = !inside;
+                                        }
+                                        j = i;
+                                    }
+                                    if inside { picked_direction = Some(*normal); break; }
+                                }
+                            }
+                        }
+                        if let Some(direction) = picked_direction {
+                            self.camera.yaw = direction.y.atan2(direction.x);
+                            self.camera.pitch = direction.z.clamp(-1.0,1.0).asin();
+                            self.render_dirty = true;
+                        }
+                    }
+                }
             });
         if self.walk_mode {
             painter.rect_filled(
