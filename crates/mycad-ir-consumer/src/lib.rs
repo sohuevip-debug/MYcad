@@ -102,11 +102,15 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
             );
         }
     } else {
+        let definition_nodes: HashSet<NodeId> = document.nodes.values()
+            .filter_map(|node| node.instance_of)
+            .collect();
         for root in &document.roots {
             visit_node(
                 document,
                 *root,
                 &Transform::IDENTITY,
+                &definition_nodes,
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut HashSet::new(),
@@ -236,12 +240,18 @@ fn visit_node(
     document: &Document,
     node_id: NodeId,
     parent_transform: &Transform,
+    definition_nodes: &HashSet<NodeId>,
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
     active_definitions: &mut HashSet<NodeId>,
     instance_owner: Option<NodeId>,
     scene: &mut ConsumedScene,
 ) {
+    if instance_owner.is_none() && definition_nodes.contains(&node_id) {
+        // Definition nodes are not independent placed geometry. They are
+        // materialized only through the concrete instance that references them.
+        return;
+    }
     let Some(node) = document.nodes.get(&node_id) else {
         scene.diagnostics.push(format!("IR node {:?} disappeared after validation", node_id));
         return;
@@ -303,6 +313,7 @@ fn visit_node(
                 document,
                 definition_id,
                 &world_transform,
+                definition_nodes,
                 hierarchy,
                 hierarchy_keys,
                 active_definitions,
@@ -323,6 +334,7 @@ fn visit_node(
             document,
             *child,
             &world_transform,
+            definition_nodes,
             hierarchy,
             hierarchy_keys,
             active_definitions,
