@@ -3589,6 +3589,46 @@ impl eframe::App for MyCadApp {
                                 }
                                 if let Some(model_index) = exact.viewport_model_index {
                                     ui.label(format!("视口模型索引：{}", model_index));
+                                    if self.selected_model == Some(model_index) {
+                                        if let Some(selected_face_id) = self.selected_face {
+                                            let mut mapped_topology_faces = Vec::new();
+                                            if let Some(document) = self.ir_document.as_deref() {
+                                                if let Some(geometry) = document.geometries.get(&exact.geometry_id) {
+                                                    if let cad_ir::GeometryData::Hybrid {
+                                                        triangle_face_map, ..
+                                                    } = &geometry.data
+                                                    {
+                                                        if let Some(viewport_mesh) = self.meshes.get(model_index) {
+                                                            for (triangle_index, viewport_face_id) in viewport_mesh.face_ids.iter().enumerate() {
+                                                                if *viewport_face_id == selected_face_id {
+                                                                    if let Some(Some(topology_id)) = triangle_face_map.get(triangle_index) {
+                                                                        mapped_topology_faces.push(*topology_id);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            mapped_topology_faces.sort_unstable();
+                                            mapped_topology_faces.dedup();
+                                            if mapped_topology_faces.is_empty() {
+                                                ui.label(format!(
+                                                    "当前网格面 {}：没有可靠的 IR B-Rep 面映射",
+                                                    selected_face_id
+                                                ));
+                                            } else {
+                                                ui.label(format!(
+                                                    "当前网格面 {} → IR B-Rep 面：{}",
+                                                    selected_face_id,
+                                                    mapped_topology_faces.iter()
+                                                        .map(|id| id.0.to_string())
+                                                        .collect::<Vec<_>>()
+                                                        .join(", ")
+                                                ));
+                                            }
+                                        }
+                                    }
                                 }
                             } else if self.selected_model.is_some() && self.ir_document.is_some() {
                                 ui.label(egui::RichText::new(
