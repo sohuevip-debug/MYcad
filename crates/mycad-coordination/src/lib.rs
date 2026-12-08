@@ -244,7 +244,8 @@ pub fn detect_hard_clashes(models:&[ImportedModel],tolerance:f64)->Vec<ClashResu
                     let (Some(b0),Some(b1),Some(b2))=(vertex(mb,tri_b[0]),vertex(mb,tri_b[1]),vertex(mb,tri_b[2]))else{continue;};
                     if !tri_box.intersects(triangle_bounds(b0,b1,b2)){continue;}
                     if triangles_intersect([a0,a1,a2],[b0,b1,b2],tol){
-                        out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(a0+a1+a2+b0+b1+b2)/6.0});
+                        let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);
+                        out.push(ClashResult{model_a:ia,model_b:ib,triangle_a:ta,triangle_b:tb,point:(pa+pb)*0.5});
                     }
                 }
             }
@@ -307,7 +308,6 @@ fn closest_points_segments(p1:Vec3,q1:Vec3,p2:Vec3,q2:Vec3)->(Vec3,Vec3){
     (p1+d1*s,p2+d2*t)
 }
 fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
-    if triangles_intersect(a,b,1e-10){let p=(a[0]+a[1]+a[2]+b[0]+b[1]+b[2])/6.0;return(p,p);}
     let mut best=(a[0],b[0]);let mut d2=f64::INFINITY;
     for p in a{let q=closest_point_on_triangle(p,b[0],b[1],b[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(p,q);}}
     for p in b{let q=closest_point_on_triangle(p,a[0],a[1],a[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(q,p);}}
