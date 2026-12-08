@@ -1,248 +1,46 @@
-use std::{
-    collections::{HashMap, HashSet},
-    fs::File,
-    path::Path,
-};
+//! RVM parser adapter: converts the parser Store directly into cad_ir::Document.
+//!
+//! This crate owns only source-format parsing and source-specific sidecar handling.
+//! The format-neutral viewport projection lives in Navifuse's single IR consumer.
 
-use cadrum::{Color, DVec3, Mesh};
-use glam::Vec3;
-use memmap2::Mmap;
-use mycad_import_types::ImportedModel;
-use cad_ir::{
-    Diagnostic, DiagnosticSeverity, Document, EdgeKind, MeshEdge, MeshQuality,
-    Transform, UnitSystem,
-};
-use cad_ir::rvm::{
-    RvmAdapter, RvmGeometryRole, RvmMaterialRecord, RvmMeshRecord,
-    RvmNormalizedDocument, RvmObjectKind, RvmObjectRecord,
-};
+use std::{collections::HashSet, fs, path::Path};
+
+use cad_ir::Document;
 use rvm_rs::{
-    Store, Visitor, parse_rvm, traverse,
-    export::tessellator::{Tessellate, get_scale},
-    store::{Attribute, Geometry, GeometryKind, GeometryId, Node, NodeId, NodeKind},
+    Store, parse_rvm_auto,
+    ir_adapter,
+    store::{Attribute, NodeId, NodeKind},
 };
 
-struct ImportVisitor {
-    models: Vec<ImportedModel>,
-    names: Vec<String>,
-    keys: Vec<String>,
-    file_name: String,
-    next_face_id: u64,
-    error: Option<String>,
-}
-
-impl Default for ImportVisitor {
-    fn default() -> Self {
-        Self {
-            models: Vec::new(),
-            names: Vec::new(),
-            keys: Vec::new(),
-            file_name: "RVM 文档".to_string(),
-            next_face_id: 0,
-            error: None,
-        }
-    }
-}
-
-impl Visitor for ImportVisitor {
-    fn visit_node(&mut self, node_id: NodeId, node: &Node, store: &mut Store) {
-        // CNTB Group translations are retained as hierarchy metadata by RVM,
-        // but primitive placement is already encoded in each PRIM transform.
-        // Applying Group translations here double-translates nested geometry.
-        let name = match &node.kind {
-            // File.info is descriptive metadata, not a display name. It may
-            // contain a long header string; use the source filename instead.
-            NodeKind::File(_) => self.file_name.clone(),
-            NodeKind::Model(model) => store.get_string(model.name).to_owned(),
-            NodeKind::Group(group) => store.get_string(group.name).to_owned(),
-        };
-
-        self.names.push(name);
-        self.keys.push(format!("rvm-node:{node_id:?}"));
-    }
-
-    fn visit_geometry(
-        &mut self,
-        _geometry_id: GeometryId,
-        geometry: &Geometry,
-        _store: &mut Store,
-    ) {
-        if self.error.is_some() {
-            return;
-        }
-
-        let triangulation = match &geometry.kind {
-            GeometryKind::Pyramid(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::Box(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::RectangularTorus(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::CircularTorus(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::EllipticalDish(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::SphericalDish(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::Snout(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::Cylinder(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::Sphere(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::Line(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-            GeometryKind::FacetGroup(value) => value.tessellate(0.1, get_scale(&geometry.transform.matrix3)),
-        };
-
-        if triangulation.vertices.len() % 3 != 0
-            || triangulation.indices.len() < 3
-            || triangulation.indices.len() % 3 != 0
-        {
-            self.error = Some("RVM 几何细分结果格式无效".to_string());
-            return;
-        }
-
-        // PRIM transform contains the geometry's placement and scale.
-        // Do not compose CNTB Group translations into it.
-        let world = geometry.transform;
-        let positions: Vec<Vec3> = triangulation
-            .vertices
-            .chunks_exact(3)
-            .map(|v| world.transform_point3(Vec3::new(v[0], v[1], v[2])))
-            .collect();
-
-        if triangulation.indices.iter().any(|&index| index as usize >= positions.len()) {
-            self.error = Some("RVM 几何索引超出顶点范围".to_string());
-            return;
-        }
-
-        let mut local_normals: Vec<Vec3> = if triangulation.normals.len() == triangulation.vertices.len() {
-            triangulation.normals
-                .chunks_exact(3)
-                .map(|n| Vec3::new(n[0], n[1], n[2]))
-                .collect()
-        } else {
-            vec![Vec3::ZERO; positions.len()]
-        };
-
-        if triangulation.normals.len() != triangulation.vertices.len() {
-            for triangle in triangulation.indices.chunks_exact(3) {
-                let (a, b, c) = (
-                    triangle[0] as usize,
-                    triangle[1] as usize,
-                    triangle[2] as usize,
-                );
-                let va = Vec3::new(
-                    triangulation.vertices[a * 3],
-                    triangulation.vertices[a * 3 + 1],
-                    triangulation.vertices[a * 3 + 2],
-                );
-                let vb = Vec3::new(
-                    triangulation.vertices[b * 3],
-                    triangulation.vertices[b * 3 + 1],
-                    triangulation.vertices[b * 3 + 2],
-                );
-                let vc = Vec3::new(
-                    triangulation.vertices[c * 3],
-                    triangulation.vertices[c * 3 + 1],
-                    triangulation.vertices[c * 3 + 2],
-                );
-                let normal = (vb - va).cross(vc - va).normalize_or_zero();
-                local_normals[a] += normal;
-                local_normals[b] += normal;
-                local_normals[c] += normal;
-            }
-        }
-
-        // Normals are covectors: non-uniformly scaled or sheared RVM transforms
-        // must use the inverse-transpose matrix, not the position transform.
-        let normal_matrix = world.matrix3.inverse().transpose();
-        let normals: Vec<DVec3> = local_normals
-            .into_iter()
-            .map(|normal| {
-                let transformed = (normal_matrix * normal).normalize_or_zero();
-                DVec3::new(transformed.x as f64, transformed.y as f64, transformed.z as f64)
-            })
-            .collect();
-
-        let vertices: Vec<DVec3> = positions
-            .iter()
-            .map(|point| DVec3::new(point.x as f64, point.y as f64, point.z as f64))
-            .collect();
-
-        if vertices.is_empty() || vertices.iter().any(|point| !point.is_finite()) {
-            self.error = Some("RVM 几何包含空顶点或非有限坐标".to_string());
-            return;
-        }
-
-        let mut min = DVec3::splat(f64::INFINITY);
-        let mut max = DVec3::splat(f64::NEG_INFINITY);
-        for point in &vertices {
-            min = min.min(*point);
-            max = max.max(*point);
-        }
-
-        let face_id = self.next_face_id;
-        self.next_face_id = self.next_face_id.saturating_add(1);
-        let color = geometry.color_rgb;
-        let mesh = Mesh {
-            vertices,
-            normals,
-            indices: triangulation.indices.iter().map(|&index| index as usize).collect(),
-            face_ids: vec![face_id; triangulation.indices.len() / 3],
-            colormap: std::collections::HashMap::from([(
-                face_id,
-                Color {
-                    r: ((color >> 16) & 0xff) as f32 / 255.0,
-                    g: ((color >> 8) & 0xff) as f32 / 255.0,
-                    b: (color & 0xff) as f32 / 255.0,
-                },
-            )]),
-            edges: Vec::new(),
-        };
-
-        let (hierarchy, hierarchy_keys): (Vec<_>, Vec<_>) = self.names.iter().zip(&self.keys)
-            .filter(|(name, _)| !name.is_empty())
-            .map(|(name, key)| (name.clone(), key.clone()))
-            .unzip();
-        let name = format!("Geometry {}", face_id + 1);
-
-        self.models.push(ImportedModel {
-            hierarchy,
-            hierarchy_keys,
-            name,
-            bounds: [min, max],
-            mesh,
-        });
-    }
-
-    fn leave_node(&mut self, _node_id: NodeId, _node: &Node, _store: &mut Store) {
-        self.names.pop();
-        self.keys.pop();
-    }
-}
-
-pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
-    let file = File::open(path)
-        .map_err(|error| format!("打开 RVM 文件失败：{error}"))?;
-    let mmap = unsafe { Mmap::map(&file) }
-        .map_err(|error| format!("映射 RVM 文件失败：{error}"))?;
-
+/// Parse RVM (binary or text dialect), attach adjacent ATT/TXT attributes, and
+/// convert the parser Store directly into the canonical cad-IR Document.
+pub fn import_document(path: &Path) -> Result<Document, String> {
+    let bytes = fs::read(path)
+        .map_err(|error| format!("读取 RVM 文件失败：{error}"))?;
     let mut store = Store::new();
-    parse_rvm(&mmap, &mut store)
+    parse_rvm_auto(&bytes, &mut store)
         .map_err(|error| format!("RVM Rust 解析失败：{error}"))?;
 
     apply_attribute_sidecars(path, &mut store)?;
 
-    let mut visitor = ImportVisitor {
-        file_name: path.file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty())
-            .unwrap_or("RVM 文档")
-            .to_string(),
-        ..ImportVisitor::default()
-    };
-    traverse(&mut store, &mut visitor);
+    let file_name = path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("RVM 文档")
+        .to_string();
+    let source_path = Some(path.to_string_lossy().into_owned());
 
-    if let Some(error) = visitor.error {
-        return Err(error);
-    }
-    if visitor.models.is_empty() {
-        return Err("RVM 文件已解析，但没有生成可显示的三角网格".to_string());
-    }
+    let report = ir_adapter::import_store(
+        &store,
+        file_name,
+        source_path,
+        0.1,
+        1.0,
+    ).map_err(|error| format!("RVM Parser-to-IR 适配失败：{error}"))?;
 
-    Ok(visitor.models)
+    report.document.validate()
+        .map_err(|errors| format!("RVM 生成的 cad-IR Document 无效：{errors:#?}"))?;
+    Ok(report.document)
 }
 
 fn apply_attribute_sidecars(path: &Path, store: &mut Store) -> Result<(), String> {
