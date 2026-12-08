@@ -75,11 +75,6 @@ fn node_group_and_layer(doc:&Document,node_id:NodeId)->(Option<String>,Option<St
     }
     (group,layer)
 }
-fn node_ifc_guid(node:&mycad_ir::Node)->Option<String>{
-    find_property(&node.properties,&["IfcGuid","IFC GUID","GlobalId","Ifc GlobalId"])
-        .filter(|v|v.len()==22&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'$'))
-        .or_else(||source_ifc_guid(node.source_id.as_ref()))
-}
 fn node_world_transform(doc:&Document,node_id:NodeId)->Option<Transform>{
     let mut chain=Vec::new();
     let mut visited=std::collections::BTreeSet::new();
