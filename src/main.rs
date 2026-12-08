@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::document_from_imported_models;
-use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, GeometryId, NodeId, PropertyValue, SourceDocument, SourceFormat};
+use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, GeometryId, NodeId, PropertyValue, SourceDocument, SourceFormat, UnitSystem};
 use mycad_ir_consumer::{consume as consume_ir_document, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
@@ -948,6 +948,20 @@ impl MyCadApp {
         }
     }
 
+    /// Unit-calibrated coordination tools must not silently treat unknown
+    /// source coordinates as millimeters.
+    fn require_known_ir_units(&mut self, operation: &str) -> bool {
+        if self.ir_document.as_ref().is_some_and(|document| document.units == UnitSystem::Unknown) {
+            self.status = format!(
+                "{operation}已暂停：当前 cad-IR Document 的单位为 Unknown。请先由格式 Adapter 提供真实单位；Navifuse 不会自动假设毫米。"
+            );
+            self.log(self.status.clone());
+            false
+        } else {
+            true
+        }
+    }
+
     fn add_demo_model(&mut self) {
         startup_log("Creating demo OCCT solid.");
         let solid = Solid::cube(
@@ -1460,6 +1474,7 @@ impl MyCadApp {
     }
 
     fn export_coordination(&mut self, format: &str) {
+        if format == "IFC" && !self.require_known_ir_units("IFC 导出") { return; }
         if self.pending_load.is_some() {
             self.status = "模型仍在加载，请等待加载完成后再导出".into();
             return;
@@ -1526,6 +1541,7 @@ impl MyCadApp {
     /// Run a bounded, on-demand clash pass against the currently loaded meshes.
     /// Results are summarized in the log; the analysis does not mutate model geometry.
     fn analyze_hard_clashes(&mut self) {
+        if !self.require_known_ir_units("碰撞检测") { return; }
         if self.pending_load.is_some() {
             self.status = "模型仍在加载，请等待加载完成后再进行碰撞分析".into();
             return;
@@ -1590,6 +1606,7 @@ impl MyCadApp {
     /// Export the currently selected clash pair as a focused BCF viewpoint.
     /// Component GUIDs are intentionally omitted until importers provide stable identities.
     fn export_selected_clash_bcf(&mut self) {
+        if !self.require_known_ir_units("BCF 问题导出") { return; }
         let Some(pair_index) = self.selected_clash_pair else {
             self.status = "请先选择一条碰撞结果".into();
             return;
@@ -1699,6 +1716,7 @@ impl MyCadApp {
     }
 
     fn analyze_clash_matrix(&mut self) {
+        if !self.require_known_ir_units("碰撞矩阵") { return; }
         if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
             self.status = "碰撞矩阵需要至少两个已加载的网格构件".into();
             return;
@@ -1730,6 +1748,7 @@ impl MyCadApp {
     }
 
     fn group_clash_matrix_results(&mut self) {
+        if !self.require_known_ir_units("碰撞邻近分组") { return; }
         let Some(matrix) = self.clash_matrix.as_ref() else {
             self.status = "请先执行碰撞矩阵".into();
             return;
@@ -1778,6 +1797,7 @@ impl MyCadApp {
     }
 
     fn export_clash_matrix_report(&mut self, format: &str) {
+        if format == "BCF 2.1" && !self.require_known_ir_units("BCF 碰撞报告导出") { return; }
         let Some(matrix) = self.clash_matrix.as_ref() else {
             self.status = "请先执行碰撞矩阵，再导出报告".into();
             return;
@@ -1822,6 +1842,7 @@ impl MyCadApp {
     }
 
     fn analyze_section(&mut self) {
+        if !self.require_known_ir_units("剖切分析") { return; }
         if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
             self.status = "请先完成模型加载，再执行剖切分析".into();
             return;
@@ -1872,6 +1893,7 @@ impl MyCadApp {
     }
 
     fn measure_selected_model(&mut self) {
+        if !self.require_known_ir_units("尺寸/面积/体积测量") { return; }
         if self.pending_load.is_some() || self.meshes.is_empty() || self.meshes.len() != self.models.len() {
             self.status = "请先完成模型加载，再执行测量".into();
             return;
@@ -2034,6 +2056,7 @@ impl MyCadApp {
     }
 
     fn set_walk_mode(&mut self, enabled: bool) {
+        if enabled && !self.require_known_ir_units("模型漫游速度控制") { return; }
         if enabled == self.walk_mode { return; }
         if enabled {
             let direction = self.camera.direction();
