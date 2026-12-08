@@ -240,8 +240,8 @@ fn material_association_for_node(document: &Document, node_id: NodeId) -> Option
                 endpoint.target == RelationshipTarget::Node(node_id)
             });
             if !has_node { return None; }
-            relationship.endpoints.iter().find_map(|endpoint| match endpoint.target {
-                RelationshipTarget::Material(material_id) => Some(material_id),
+            relationship.endpoints.iter().find_map(|endpoint| match &endpoint.target {
+                RelationshipTarget::Material(material_id) => Some(*material_id),
                 _ => None,
             })
         })
