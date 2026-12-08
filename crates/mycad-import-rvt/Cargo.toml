@@ -9,3 +9,4 @@ cadrum = { workspace = true }
 gltf = { version = "1.4.1", features = ["import"] }
 rvt = "0.28.0"
 mycad-import-types = { path = "../mycad-import-types" }
+mycad-ir = { workspace = true }
