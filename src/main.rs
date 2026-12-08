@@ -2716,7 +2716,9 @@ impl MyCadApp {
                 if home_response.clicked() { self.fit_all(); }
 
                 if response.dragged() {
-                    let delta = response.drag_delta();
+                    // egui's drag_motion is the per-frame delta; drag_delta is cumulative
+                    // and would accelerate the camera on every frame of a long drag.
+                    let delta = response.drag_motion();
                     self.camera.yaw = (self.camera.yaw - delta.x as f64 * 0.012).rem_euclid(2.0 * PI);
                     self.camera.pitch = (self.camera.pitch + delta.y as f64 * 0.012).clamp(-FRAC_PI_2 + 0.015, FRAC_PI_2 - 0.015);
                     self.render_dirty = true;
