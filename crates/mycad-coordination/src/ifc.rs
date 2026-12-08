@@ -35,16 +35,10 @@ fn guid(index: u128) -> String {
     const ALPHABET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
     let value = 0x4d594341440000000000000000000000u128.wrapping_add(index);
     let mut out = String::with_capacity(22);
-    for group in 0..22 {
-        let shift = 128usize.saturating_sub((group + 1) * 6);
-        let chunk = if shift == 0 {
-            (value & 0x3f) as usize
-        } else if shift < 128 {
-            ((value >> shift) & 0x3f) as usize
-        } else {
-            0
-        };
-        out.push(ALPHABET[chunk] as char);
+    out.push(ALPHABET[((value >> 126) & 0x03) as usize] as char);
+    for group in 0..21 {
+        let shift = 120 - group * 6;
+        out.push(ALPHABET[((value >> shift) & 0x3f) as usize] as char);
     }
     out
 }
