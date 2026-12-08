@@ -14,7 +14,8 @@ fn parse_date(s:&str)->Option<chrono::DateTime<chrono::Utc>>{
 }
 fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}
 fn duration_hours(start:&str,end:&str)->f64{match(parse_date(start),parse_date(end)){(Some(a),Some(b))=>(b-a).num_seconds().max(0) as f64/3600.0,_=>0.0}}
-fn from_xer_date(s:&str)->String{chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()}\nfn normalize_csv_date(s:&str)->String{if parse_date(s).is_some(){return s.to_string();}chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M:%S").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_else(|_|s.to_string())}
+fn from_xer_date(s:&str)->String{chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()}
+fn normalize_csv_date(s:&str)->String{if parse_date(s).is_some(){return s.to_string();}chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M:%S").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_else(|_|s.to_string())}
 
 /// Serialize a schedule to Microsoft Project XML. Nested tasks use OutlineLevel;
 /// MYcad task type, selection set and stable element keys are preserved in Notes.
@@ -145,8 +146,8 @@ pub fn read_timeliner_csv(csv:&str)->Result<TimeLinerSchedule,String>{
   let progress=get("progress").trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
   let progress=if get("progress").contains('%'){progress/100.0}else if progress>1.0{progress/100.0}else{progress};
   stack.push(TimeLinerTask{id,name:get("task name").to_string(),task_type:parse_type(get("task type")),
-   planned_start:get("planned start").to_string(),planned_end:get("planned end").to_string(),
-   actual_start:(!get("actual start").is_empty()).then(||get("actual start").to_string()),actual_end:(!get("actual end").is_empty()).then(||get("actual end").to_string()),
+   planned_start:normalize_csv_date(get("planned start")),planned_end:normalize_csv_date(get("planned end")),
+   actual_start:(!get("actual start").is_empty()).then(||normalize_csv_date(get("actual start"))),actual_end:(!get("actual end").is_empty()).then(||normalize_csv_date(get("actual end"))),
    planned_cost:parse_cost("planned cost"),actual_cost:parse_cost("actual cost"),progress:progress.clamp(0.0,1.0),
    selection_set:(!get("selection set").is_empty()).then(||get("selection set").to_string()),attached_node_ids:Vec::new(),
    attached_element_keys:get("element keys").split('|').filter(|x|!x.is_empty()).map(str::to_string).collect(),children:Vec::new()});
