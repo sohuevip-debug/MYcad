@@ -122,9 +122,9 @@ pub fn read_primavera_xer(xer:&str)->Result<TimeLinerSchedule,String>{
 /// Serialize a TimeLiner schedule to CSV with explicit hierarchy and MYcad element keys.
 pub fn write_timeliner_csv(s:&TimeLinerSchedule)->String{
  fn quote(v:&str)->String{let v=v.replace('\n'," ").replace('\r'," ");if v.contains(',')||v.contains('"'){format!("\"{}\"",v.replace('"',"\"\""))}else{v}}
- let mut out=String::from("Task ID,Task Name,Task Type,Planned Start,Planned End,Actual Start,Actual End,Planned Cost,Actual Cost,Selection Set,Progress,Outline Level,Element Keys\n");
+ let mut out=String::from("Task ID,Task Name,Task Type,Planned Start,Planned End,Actual Start,Actual End,Planned Cost,ActualCost,Attached Set,Progress,Outline Level,Element Keys\n");
  fn emit(ts:&[TimeLinerTask],level:usize,out:&mut String){
-  for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),csv_date(&t.planned_start),csv_date(&t.planned_end),t.actual_start.as_deref().map(csv_date).unwrap_or_default(),t.actual_end.as_deref().map(csv_date).unwrap_or_default(),t.planned_cost.map(|v|v.to_string()).unwrap_or_default(),t.actual_cost.map(|v|v.to_string()).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),t.progress.clamp(0.0,1.0).to_string(),level.to_string(),t.attached_element_keys.join("|")];
+  for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),csv_date(&t.planned_start),csv_date(&t.planned_end),t.actual_start.as_deref().map(csv_date).unwrap_or_default(),t.actual_end.as_deref().map(csv_date).unwrap_or_default(),t.planned_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),t.actual_cost.map(|v|format!("{v:.2}")).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),format!("{:.0}%",t.progress.clamp(0.0,1.0)*100.0),level.to_string(),t.attached_element_keys.join("|")];
    out.push_str(&values.iter().map(|v|quote(v)).collect::<Vec<_>>().join(","));out.push('\n');emit(&t.children,level+1,out);
   }
  }
