@@ -1,5 +1,5 @@
 //! Multi-discipline clash matrix, result grouping and portable reports.
-use crate::{bcf::{export_bcf21, BcfCamera, BcfTopic}, clash::{detect_clashes, ClashElementMetadata, ClashOptions, ClashPairResult, ClashTestType}, ModelGeometry, Vec3};
+use crate::{bcf::{export_bcf21, BcfCamera, BcfComponent, BcfTopic}, clash::{detect_clashes, ClashElementMetadata, ClashOptions, ClashPairResult, ClashTestType}, ModelGeometry, Vec3};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,10 +47,19 @@ impl ClashMatrix{
   serde_json::json!({"name":self.name,"totalClashes":self.total_clashes(),"disciplines":self.disciplines.iter().map(|d|&d.name).collect::<Vec<_>>(),"cells":cells}).to_string()
  }
  pub fn export_bcf21(&self,models:&[ModelGeometry<'_>])->Result<Vec<u8>,String>{
+  self.export_bcf21_with_metadata(models,&[])
+ }
+ /// Export clash topics with selected components using importer-supplied IFC GUIDs.
+ /// Elements without a valid source GUID are deliberately omitted from BCF selection.
+ pub fn export_bcf21_with_metadata(&self,models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadata])->Result<Vec<u8>,String>{
   let mut topics=Vec::new();for cell in self.cells.iter().filter(|c|c.enabled){for(i,r)in cell.results.iter().enumerate(){
    let a=models.get(r.model_a).map(|m|m.name).unwrap_or("Model A");let b=models.get(r.model_b).map(|m|m.name).unwrap_or("Model B");
    let mut topic=BcfTopic::issue(format!("{} / {} clash {}",cell.discipline_a,cell.discipline_b,i+1),format!("{:?} test between '{}' and '{}'. Distance: {:.6}. Contact: ({:.6}, {:.6}, {:.6}).",r.test_type,a,b,r.distance,r.point.x,r.point.y,r.point.z));
-   topic.camera=BcfCamera{viewpoint:[r.point.x+5.,r.point.y+5.,r.point.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778};topics.push(topic);
+   topic.camera=BcfCamera{viewpoint:[r.point.x+5.,r.point.y+5.,r.point.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778};
+   for index in [r.model_a,r.model_b]{if let Some(guid)=metadata.get(index).and_then(|m|m.ifc_guid.as_ref()).filter(|g|!g.trim().is_empty()){
+    topic.components.push(BcfComponent{ifc_guid:guid.clone(),originating_system:Some("MYcad".into()),authoring_tool_id:metadata.get(index).and_then(|m|m.group_key.clone())});
+   }}
+   topics.push(topic);
   }}export_bcf21(&topics,&self.name)
  }
 }
