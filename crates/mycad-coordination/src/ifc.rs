@@ -63,9 +63,25 @@ fn validate(model: &ModelGeometry<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// IFC length unit used for the exported coordinate values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IfcLengthUnit {
+    Millimetre,
+    Metre,
+}
+
 /// Export meshes as IFC4 tessellated building element proxies.
-/// Coordinates are assumed to be metres, matching MYcad's shared geometry units.
+/// MYcad's normal modelling convention is millimetres.
 pub fn export_ifc4(models: &[ModelGeometry<'_>], project_name: &str) -> Result<String, String> {
+    export_ifc4_with_unit(models, project_name, IfcLengthUnit::Millimetre)
+}
+
+/// Export meshes with an explicit IFC project length unit.
+pub fn export_ifc4_with_unit(
+    models: &[ModelGeometry<'_>],
+    project_name: &str,
+    unit: IfcLengthUnit,
+) -> Result<String, String> {
     let mut out = String::from(
         "ISO-10303-21;\nHEADER;\n\
          FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n\
@@ -78,7 +94,10 @@ pub fn export_ifc4(models: &[ModelGeometry<'_>], project_name: &str) -> Result<S
     let person_org = emit(&mut out, &mut id, &format!("IFCPERSONANDORGANIZATION(#{person},#{org},$)"));
     let app = emit(&mut out, &mut id, &format!("IFCAPPLICATION(#{org},'0.1','MYcad','MYCAD')"));
     let owner = emit(&mut out, &mut id, &format!("IFCOWNERHISTORY(#{person_org},#{app},$,.ADDED.,$,$,$,0)"));
-    let length_unit = emit(&mut out, &mut id, "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
+    let length_unit = match unit {
+        IfcLengthUnit::Millimetre => emit(&mut out, &mut id, "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)"),
+        IfcLengthUnit::Metre => emit(&mut out, &mut id, "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)"),
+    };
     let units = emit(&mut out, &mut id, &format!("IFCUNITASSIGNMENT((#{length_unit}))"));
     let origin = emit(&mut out, &mut id, "IFCCARTESIANPOINT((0.,0.,0.))");
     let axis = emit(&mut out, &mut id, &format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
