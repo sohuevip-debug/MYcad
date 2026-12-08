@@ -68,7 +68,10 @@ fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,test_type:ClashTestType,meta:&[
         ClashRule::IgnoreMinPenetration{threshold}=>test_type!=ClashTestType::Hard&&d.abs()<threshold.max(0.0),
         ClashRule::IgnorePropertyEquals{name,value}=>{
             let get=|m:Option<&ClashElementMetadata>|m.and_then(|x|x.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v));
-            get(ma).zip(get(mb)).is_some_and(|(x,y)|x==y&&value.as_ref().is_none_or(|v|x==v))
+            match value {
+                Some(expected)=>get(ma).is_some_and(|v|v.eq_ignore_ascii_case(expected))&&get(mb).is_some_and(|v|v.eq_ignore_ascii_case(expected)),
+                None=>get(ma).is_some()&&get(mb).is_some(),
+            }
         }
     }
 }
@@ -96,7 +99,9 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
             let candidate=match options.test_type{
                 ClashTestType::Conservative=>if ba.intersects(bb){
                     let overlap=Vec3::new((ba.max.x.min(bb.max.x)-ba.min.x.max(bb.min.x)).max(0.0),(ba.max.y.min(bb.max.y)-ba.min.y.max(bb.min.y)).max(0.0),(ba.max.z.min(bb.max.z)-ba.min.z.max(bb.min.z)).max(0.0));
-                    Some(((ba.center()+bb.center())*0.5,-overlap.x.min(overlap.y).min(overlap.z),None,None))
+                    let min=Vec3::new(ba.min.x.max(bb.min.x),ba.min.y.max(bb.min.y),ba.min.z.max(bb.min.z));
+                    let max=Vec3::new(ba.max.x.min(bb.max.x),ba.max.y.min(bb.max.y),ba.max.z.min(bb.max.z));
+                    Some(((min+max)*0.5,-overlap.x.min(overlap.y).min(overlap.z),None,None))
                 }else{None},
                 ClashTestType::Clearance=>if gap>tol{None}else{measure_mesh_to_mesh(&models[a],&models[b]).filter(|m|m.distance<=tol).map(|m|((m.point_a+m.point_b)*0.5,m.distance,Some(m.triangle_a),Some(m.triangle_b)))},
                 ClashTestType::Duplicates=>if duplicate_geometry(&models[a],&models[b],tol){Some(((ba.center()+bb.center())*0.5,0.0,None,None))}else{None},
