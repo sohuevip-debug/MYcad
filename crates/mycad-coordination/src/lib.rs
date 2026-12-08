@@ -526,6 +526,14 @@ fn section_point_key(p:Vec3,tol:f64)->(i64,i64,i64){
 }
 /// Extracts section intersection curves from the original mesh. This is a
 /// surface contour operation; it does not generate solid caps or infer watertightness.
+/// Per-model output of a coordinated section operation. Model indices refer
+/// to the input slice, while contour and clipped-face IDs remain local to that model.
+#[derive(Clone,Debug,PartialEq)]
+pub struct ModelSectionResult {
+    pub model_index:usize,
+    pub clipped:ClippedGeometry,
+    pub contours:SectionContours,
+}
 pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tolerance:f64)->SectionContours{
     use std::collections::{BTreeMap,BTreeSet};
     let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-6};
@@ -595,6 +603,20 @@ pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tole
         diagnostics.total_length+=line.windows(2).map(|pair|(pair[1]-pair[0]).length()).sum::<f64>();
     }
     SectionContours{segment_count:edges.len(),polylines,diagnostics}
+}
+
+/// Applies one section plane consistently to an entire model set. Disabled
+/// planes are treated as a no-op for clipping, but contour extraction still
+/// requires an enabled plane and therefore returns empty diagnostics when disabled.
+pub fn section_models(models:&[ModelGeometry<'_>],plane:SectionPlane,tolerance:f64)->Vec<ModelSectionResult>{
+    models.iter().enumerate().map(|(model_index,model)|{
+        let (clipped,contours)=if plane.enabled {
+            (clip_model(model,&[plane]),extract_section_contours(model,plane,tolerance))
+        } else {
+            (clip_model(model,&[]),SectionContours{polylines:Vec::new(),segment_count:0,diagnostics:SectionContourDiagnostics::default()})
+        };
+        ModelSectionResult{model_index,clipped,contours}
+    }).collect()
 }
 
 /// Triangulated cap generated from a single simple closed section loop.
