@@ -572,6 +572,8 @@ pub enum SectionCapError {
     Degenerate,
     SelfIntersecting,
     HoleUnsupported,
+    NonPlanarContour,
+    IntersectingContours,
 }
 fn orient2(a:(f64,f64),b:(f64,f64),c:(f64,f64))->f64{
     (b.0-a.0)*(c.1-a.1)-(b.1-a.1)*(c.0-a.0)
@@ -580,9 +582,17 @@ fn point_in_triangle_2d(p:(f64,f64),a:(f64,f64),b:(f64,f64),c:(f64,f64),eps:f64)
     let x=orient2(a,b,p);let y=orient2(b,c,p);let z=orient2(c,a,p);
     (x>=-eps&&y>=-eps&&z>=-eps)||(x<=eps&&y<=eps&&z<=eps)
 }
+fn point_on_segment_2d(p:(f64,f64),a:(f64,f64),b:(f64,f64),eps:f64)->bool{
+    orient2(a,b,p).abs()<=eps
+        && p.0>=a.0.min(b.0)-eps.sqrt() && p.0<=a.0.max(b.0)+eps.sqrt()
+        && p.1>=a.1.min(b.1)-eps.sqrt() && p.1<=a.1.max(b.1)+eps.sqrt()
+}
 fn segments_intersect_2d(a:(f64,f64),b:(f64,f64),c:(f64,f64),d:(f64,f64),eps:f64)->bool{
     let o1=orient2(a,b,c);let o2=orient2(a,b,d);let o3=orient2(c,d,a);let o4=orient2(c,d,b);
-    o1*o2 < -eps*eps && o3*o4 < -eps*eps
+    if ((o1>eps&&o2< -eps)||(o1< -eps&&o2>eps))
+        && ((o3>eps&&o4< -eps)||(o3< -eps&&o4>eps)){return true;}
+    point_on_segment_2d(c,a,b,eps)||point_on_segment_2d(d,a,b,eps)
+        ||point_on_segment_2d(a,c,d,eps)||point_on_segment_2d(b,c,d,eps)
 }
 /// Ear-clips one simple closed contour. The caller should classify outer loops
 /// and holes before invoking this function; each supplied loop is capped independently.
@@ -602,6 +612,7 @@ pub fn triangulate_section_loop(line:&[Vec3],normal:Vec3,tolerance:f64)->Result<
     let axis=if n.x.abs()<=n.y.abs()&&n.x.abs()<=n.z.abs(){Vec3::new(1.0,0.0,0.0)}else if n.y.abs()<=n.z.abs(){Vec3::new(0.0,1.0,0.0)}else{Vec3::new(0.0,0.0,1.0)};
     let u=n.cross(axis).normalized();let v=n.cross(u).normalized();
     let origin=cleaned[0];
+    if cleaned.iter().any(|p|((*p-origin).dot(n)).abs()>tol){return Err(SectionCapError::NonPlanarContour);}
     let projected:Vec<(f64,f64)>=cleaned.iter().map(|p|{let d=*p-origin;(d.dot(u),d.dot(v))}).collect();
     let mut area=0.0;
     for i in 0..projected.len(){let a=projected[i];let b=projected[(i+1)%projected.len()];area+=a.0*b.1-b.0*a.1;}
@@ -640,7 +651,9 @@ pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:
     let axis=if n.x.abs()<=n.y.abs()&&n.x.abs()<=n.z.abs(){Vec3::new(1.0,0.0,0.0)}else if n.y.abs()<=n.z.abs(){Vec3::new(0.0,1.0,0.0)}else{Vec3::new(0.0,0.0,1.0)};
     let u=n.cross(axis).normalized();let v=n.cross(u).normalized();
     let closed:Vec<(usize,&Vec<Vec3>)>=contours.polylines.iter().enumerate().filter(|(_,line)|line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tol).collect();
-    let project=|p:Vec3| (p.dot(u),p.dot(v));
+    if n.length_squared()==0.0{return vec![Err(SectionCapError::Degenerate);contours.polylines.len()];}
+    let origin=closed.first().and_then(|(_,line)|line.first()).copied().unwrap_or(Vec3::ZERO);
+    let project=|p:Vec3| {let d=p-origin;(d.dot(u),d.dot(v))};
     let inside=|point:(f64,f64),poly:&[(f64,f64)]|{
         let mut result=false;
         for i in 0..poly.len(){
@@ -650,11 +663,28 @@ pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:
         result
     };
     let polygons:Vec<Vec<(f64,f64)>>=closed.iter().map(|(_,line)|line[..line.len()-1].iter().copied().map(project).collect()).collect();
-    closed.iter().enumerate().map(|(i,(source_index,line))|{
-        let sample=project(line[0]);
+    let mut results=vec![Ok(());closed.len()];
+    for i in 0..closed.len(){
+        let line=closed[i].1;
+        if line.iter().any(|p|((*p-origin).dot(n)).abs()>tol){results[i]=Err(SectionCapError::NonPlanarContour);continue;}
+        for j in 0..i {
+            let a=&polygons[i];let b=&polygons[j];
+            let mut crossing=false;
+            'edges: for ai in 0..a.len(){for bi in 0..b.len(){
+                if segments_intersect_2d(a[ai],a[(ai+1)%a.len()],b[bi],b[(bi+1)%b.len()],tol*tol){crossing=true;break 'edges;}
+            }}
+            if crossing {results[i]=Err(SectionCapError::IntersectingContours);results[j]=Err(SectionCapError::IntersectingContours);}
+        }
+    }
+    for i in 0..closed.len(){
+        if results[i].is_err(){continue;}
+        let sample=polygons[i][0];
         let nested=polygons.iter().enumerate().any(|(j,poly)|j!=i&&inside(sample,poly))
             || polygons.iter().enumerate().any(|(j,poly)|j!=i&&inside(poly[0],&polygons[i]));
-        if nested {return Err(SectionCapError::HoleUnsupported);}
+        if nested {results[i]=Err(SectionCapError::HoleUnsupported);}
+    }
+    closed.iter().enumerate().map(|(i,(source_index,line))|{
+        if let Err(error)=results[i]{return Err(error);}
         triangulate_section_loop(line,n,tol).map(|mut cap|{cap.source_loop_index=*source_index;cap})
     }).collect()
 }
