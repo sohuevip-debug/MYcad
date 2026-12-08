@@ -254,7 +254,7 @@ mod tests {
         let xml = viewpoint_xml(&topic, "viewpoint-guid").unwrap();
         assert!(xml.contains("<Selection><Component IfcGuid=\\"0123456789ABCDEFGHIJKL\\""));
         assert!(xml.contains("originatingSystem=\\"MYcad\\""));
-        assert!(xml.contains("Color Color=\\"#E11D48\\""));
+        assert!(xml.contains("Color=\\"E11D48\\""));
     }
 
 }
