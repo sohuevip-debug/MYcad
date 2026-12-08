@@ -3626,6 +3626,39 @@ impl eframe::App for MyCadApp {
                                                         .collect::<Vec<_>>()
                                                         .join(", ")
                                                 ));
+                                                if let Some(document) = self.ir_document.as_deref() {
+                                                    if let Some(geometry) = document.geometries.get(&exact.geometry_id) {
+                                                        let brep = match &geometry.data {
+                                                            cad_ir::GeometryData::BRep(brep)
+                                                            | cad_ir::GeometryData::Hybrid { brep, .. } => Some(brep),
+                                                            _ => None,
+                                                        };
+                                                        if let Some(brep) = brep {
+                                                            for topology_id in &mapped_topology_faces {
+                                                                if let Some(face) = brep.faces.iter().find(|face| face.id == *topology_id) {
+                                                                    let surface_name = match &face.surface {
+                                                                        cad_ir::topology::SurfaceGeometry::Plane { .. } => "平面",
+                                                                        cad_ir::topology::SurfaceGeometry::Cylinder { .. } => "圆柱面",
+                                                                        cad_ir::topology::SurfaceGeometry::Cone { .. } => "圆锥面",
+                                                                        cad_ir::topology::SurfaceGeometry::Sphere { .. } => "球面",
+                                                                        cad_ir::topology::SurfaceGeometry::Torus { .. } => "圆环面",
+                                                                        cad_ir::topology::SurfaceGeometry::BSpline(_) => "NURBS 曲面",
+                                                                        cad_ir::topology::SurfaceGeometry::Other { .. } => "其他曲面",
+                                                                    };
+                                                                    ui.label(format!(
+                                                                        "面 {}：{}；边界环 {}；面内曲线 {}；方向 {:?}；容差 {:.6}",
+                                                                        topology_id.0,
+                                                                        surface_name,
+                                                                        face.wires.len(),
+                                                                        face.edge_curves.len(),
+                                                                        face.orientation,
+                                                                        face.tolerance,
+                                                                    ));
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
