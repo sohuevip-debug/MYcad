@@ -28,7 +28,7 @@ pub fn write_ms_project_xml(s:&TimeLinerSchedule)->String{
    out.push_str(&format!("<Notes>{}</Notes></Task>\n",xml_escape(&notes)));emit(&t.children,level+1,&outline,uid,out);
   }
  }
- emit(&s.tasks,1,"",&mut 1,&mut out);
+ let mut uid=1usize; emit(&s.tasks,1,"",&mut uid,&mut out);
  out.push_str("</Tasks></Project>\n");out
 }
 
