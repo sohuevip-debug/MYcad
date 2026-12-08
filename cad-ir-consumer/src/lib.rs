@@ -614,10 +614,11 @@ fn reconstruct_parametric_solids(
                         return Err("RectangularTorus requires outer_radius > inner_radius".into());
                     }
                     // Exact rectangular radial section revolved around the axis.
+                    let radial = perpendicular_reference(axis, DVec3::X)?;
                     let z = depth * 0.5;
                     let points = [
-                        DVec3::new(inner, 0.0, -z), DVec3::new(outer, 0.0, -z),
-                        DVec3::new(outer, 0.0, z), DVec3::new(inner, 0.0, z),
+                        radial * inner - axis * z, radial * outer - axis * z,
+                        radial * outer + axis * z, radial * inner + axis * z,
                     ];
                     let edges = Edge::polygon(&points).map_err(|e| format!("RectangularTorus profile: {e}"))?;
                     Solid::revolve(&edges, DVec3::ZERO, axis, std::f64::consts::TAU)
@@ -631,8 +632,10 @@ fn reconstruct_parametric_solids(
                     let top_y = required_positive(parametric, "top_y")
                         .map_err(|_| "Pyramid with a zero-width apex is not supported by cadrum loft; use a non-zero top_y".to_string())?;
                     let height = required_positive(parametric, "height")?;
-                    let bottom = rectangle_profile(bottom_x, bottom_y, 0.0)?;
-                    let top = rectangle_profile(top_x, top_y, height)?;
+                    let radial = perpendicular_reference(axis, DVec3::X)?;
+                    let side = axis.cross(radial).normalize();
+                    let bottom = rectangle_profile(bottom_x, bottom_y, DVec3::ZERO, radial, side)?;
+                    let top = rectangle_profile(top_x, top_y, axis * height, radial, side)?;
                     Solid::loft([bottom.as_slice(), top.as_slice()], true)
                         .map_err(|e| format!("Pyramid loft: {e}"))?
                 }
@@ -651,8 +654,11 @@ fn reconstruct_parametric_solids(
                         sphere_radius * mid_angle.cos(), 0.0,
                         center_z + sphere_radius * mid_angle.sin(),
                     );
-                    let base = DVec3::new(radius, 0.0, 0.0);
-                    let apex = DVec3::new(0.0, 0.0, depth);
+                    let radial = perpendicular_reference(axis, DVec3::X)?;
+                    let base = radial * radius;
+                    let apex = axis * depth;
+                    let mid = radial * (sphere_radius * mid_angle.cos())
+                        + axis * (center_z + sphere_radius * mid_angle.sin());
                     let arc = Edge::arc_3pts(base, mid, apex)
                         .map_err(|e| format!("Dish spherical profile arc: {e}"))?;
                     let closing = Edge::line(apex, base)
@@ -664,7 +670,9 @@ fn reconstruct_parametric_solids(
                     let depth = required_positive_depth(parametric)?;
                     let profile = parametric.profile.as_ref()
                         .ok_or_else(|| "Extrusion profile is missing".to_string())?;
-                    let edges = profile_edges(profile, DVec3::ZERO, DVec3::X, DVec3::Y)?;
+                    let x_axis = perpendicular_reference(axis, DVec3::X)?;
+                    let y_axis = axis.cross(x_axis).normalize();
+                    let edges = profile_edges(profile, DVec3::ZERO, x_axis, y_axis)?;
                     Solid::extrude(&edges, axis * depth)
                         .map_err(|e| format!("Extrusion: {e}"))?
                 }
@@ -676,7 +684,8 @@ fn reconstruct_parametric_solids(
                     }
                     let profile = parametric.profile.as_ref()
                         .ok_or_else(|| "Revolution profile is missing".to_string())?;
-                    let edges = profile_edges(profile, DVec3::ZERO, DVec3::X, DVec3::Y)?;
+                    let radial = perpendicular_reference(axis, DVec3::X)?;
+                    let edges = profile_edges(profile, DVec3::ZERO, radial, axis)?;
                     Solid::revolve(&edges, DVec3::ZERO, axis, angle)
                         .map_err(|e| format!("Revolution: {e}"))?
                 }
@@ -724,9 +733,9 @@ fn required_positive(
     name: &str,
 ) -> Result<f64, String> {
     let value = *parametric.parameters.get(name)
-        .ok_or_else(|| format!("{} is missing {name}", parametric.kind_name()))?;
+        .ok_or_else(|| format!("{:?} is missing {name}", parametric.kind))?;
     if !value.is_finite() || value <= 0.0 {
-        return Err(format!("{} parameter {name} must be finite and positive", parametric.kind_name()));
+        return Err(format!("{:?} parameter {name} must be finite and positive", parametric.kind));
     }
     Ok(value)
 }
@@ -736,9 +745,9 @@ fn required_nonnegative(
     name: &str,
 ) -> Result<f64, String> {
     let value = *parametric.parameters.get(name)
-        .ok_or_else(|| format!("{} is missing {name}", parametric.kind_name()))?;
+        .ok_or_else(|| format!("{:?} is missing {name}", parametric.kind))?;
     if !value.is_finite() || value < 0.0 {
-        return Err(format!("{} parameter {name} must be finite and nonnegative", parametric.kind_name()));
+        return Err(format!("{:?} parameter {name} must be finite and nonnegative", parametric.kind));
     }
     Ok(value)
 }
@@ -747,22 +756,34 @@ fn required_positive_depth(
     parametric: &cad_ir::ParametricGeometry,
 ) -> Result<f64, String> {
     let depth = parametric.depth
-        .ok_or_else(|| format!("{} depth is missing", parametric.kind_name()))?;
+        .ok_or_else(|| format!("{:?} depth is missing", parametric.kind))?;
     if !depth.is_finite() || depth <= 0.0 {
-        return Err(format!("{} depth must be finite and positive", parametric.kind_name()));
+        return Err(format!("{:?} depth must be finite and positive", parametric.kind));
     }
     Ok(depth)
 }
 
-fn rectangle_profile(width: f64, height: f64, z: f64) -> Result<Vec<Edge>, String> {
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 || !z.is_finite() {
-        return Err("rectangle profile dimensions are invalid".into());
-    }
+fn perpendicular_reference(axis: DVec3, hint: DVec3) -> Result<DVec3, String> {
+    let axis = axis.try_normalize().ok_or_else(|| "axis is zero".to_string())?;
+    let projected = hint - axis * hint.dot(axis);
+    if let Some(reference) = projected.try_normalize() { return Ok(reference); }
+    let fallback = if axis.dot(DVec3::Y).abs() < 0.9 { DVec3::Y } else { DVec3::Z };
+    (fallback - axis * fallback.dot(axis)).try_normalize()
+        .ok_or_else(|| "cannot construct a stable perpendicular reference direction".to_string())
+}
+
+fn rectangle_profile(
+    width: f64, height: f64, center: DVec3, x_axis: DVec3, y_axis: DVec3,
+) -> Result<Vec<Edge>, String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0
+        || !center.is_finite() || !x_axis.is_finite() || !y_axis.is_finite()
+        || x_axis.cross(y_axis).length_squared() <= 1.0e-16
+    { return Err("rectangle profile dimensions or frame are invalid".into()); }
     let points = [
-        DVec3::new(-width * 0.5, -height * 0.5, z),
-        DVec3::new(width * 0.5, -height * 0.5, z),
-        DVec3::new(width * 0.5, height * 0.5, z),
-        DVec3::new(-width * 0.5, height * 0.5, z),
+        center - x_axis * (width * 0.5) - y_axis * (height * 0.5),
+        center + x_axis * (width * 0.5) - y_axis * (height * 0.5),
+        center + x_axis * (width * 0.5) + y_axis * (height * 0.5),
+        center - x_axis * (width * 0.5) + y_axis * (height * 0.5),
     ];
     Edge::polygon(&points).map_err(|e| format!("rectangle profile: {e}"))
 }
