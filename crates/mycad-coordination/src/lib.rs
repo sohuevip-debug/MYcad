@@ -1,5 +1,8 @@
 //! Geometry analysis primitives ported from the NwcIO Compatibility design.
 pub mod timeliner;
+pub mod export;
+pub mod ifc;
+pub mod bcf;
 //! This crate operates on MYcad's shared ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
 
