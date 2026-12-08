@@ -224,6 +224,10 @@ pub fn ir_occurrence_mesh_model(doc:&Document,occurrence_id:mycad_ir::products::
         let p=transform.transform_point([vertex.x,vertex.y,vertex.z])?;
         *vertex=cadrum::DVec3::new(p[0],p[1],p[2]);
     }
+    for normal in &mut model.mesh.normals{
+        let n=transform.transform_normal([normal.x,normal.y,normal.z])?;
+        *normal=cadrum::DVec3::new(n[0],n[1],n[2]);
+    }
     model.bounds=crate::Aabb::from_points(model.mesh.vertices.iter().map(|p|crate::Vec3::new(p.x,p.y,p.z)))?;
     if let Some(name)=&occurrence.name{model.name=name.clone();}
     Some(model)
