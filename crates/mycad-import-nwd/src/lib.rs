@@ -1,10 +1,50 @@
 use cadrum::{Color, DVec3, Mesh};
 use mycad_import_types::ImportedModel;
+use mycad_ir::{Diagnostic, DiagnosticSeverity, Document, SourceFormat};
 use nwdc_rs::{
     hierarchy::Node,
     model::{self, Model, ModelOptions, Placement},
 };
 use std::{collections::HashMap, fs, path::Path};
+
+
+/// Parse NWD/NWC through nwdc-rs's native Parser-to-IR adapter.
+///
+/// This is the first production format path that bypasses the legacy
+/// ImportedModel flattening stage. The returned Document retains parser-side
+/// hierarchy, shared geometry, placements, materials and source diagnostics.
+pub fn import_document(path: &Path) -> Result<Document, String> {
+    let bytes = fs::read(path).map_err(|error| format!("NWD/NWC 文件读取失败：{error}"))?;
+    let extension = path.extension().and_then(|value| value.to_str())
+        .unwrap_or("").to_ascii_lowercase();
+    let format = match extension.as_str() {
+        "nwd" => SourceFormat::Nwd,
+        "nwc" => SourceFormat::Nwc,
+        _ => return Err(format!("NWD 导入器不支持扩展名：.{extension}")),
+    };
+    let file_name = path.file_name().and_then(|value| value.to_str())
+        .unwrap_or("Navisworks 模型").to_string();
+    let mut report = nwdc_rs::ir_bridge::read_into_ir(
+        &bytes,
+        &ModelOptions::default(),
+        format,
+        file_name,
+    ).map_err(|error| format!("NWD/NWC Parser-to-IR 失败：{error}"))?;
+    report.document.source.source_path = Some(path.to_string_lossy().into_owned());
+    for (index, warning) in report.warnings.into_iter().enumerate() {
+        if !warning.trim().is_empty() {
+            report.document.diagnostics.push(Diagnostic {
+                severity: DiagnosticSeverity::Warning,
+                code: format!("nwd.parser_adapter.{index}"),
+                message: warning,
+                source_id: None,
+            });
+        }
+    }
+    report.document.validate()
+        .map_err(|errors| format!("NWD/NWC 生成的 cad-IR Document 无效：{errors:#?}"))?;
+    Ok(report.document)
+}
 
 pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
     import_with_diagnostics(path).map(|(models, _)| models)
