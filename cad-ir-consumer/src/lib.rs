@@ -721,9 +721,11 @@ fn reconstruct_parametric_solids(
                     let up = DVec3::from_array(parametric.reference_direction)
                         .try_normalize()
                         .ok_or_else(|| "Sweep reference direction is zero".to_string())?;
-                    let x_axis = (up - tangent * up.dot(tangent)).try_normalize()
+                    let y_axis = (up - tangent * up.dot(tangent)).try_normalize()
                         .ok_or_else(|| "Sweep reference direction is parallel to the initial path tangent".to_string())?;
-                    let y_axis = tangent.cross(x_axis).try_normalize()
+                    // Frame::Up keeps the supplied direction as the profile's
+                    // binormal/up axis; the profile X axis is therefore up × tangent.
+                    let x_axis = y_axis.cross(tangent).try_normalize()
                         .ok_or_else(|| "Sweep profile frame is degenerate".to_string())?;
                     let profile_origin = path[0];
                     let outer_edges = profile_loop_edges(
