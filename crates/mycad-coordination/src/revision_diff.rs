@@ -34,6 +34,9 @@ impl RevisionDiffReport {
  pub fn modified(&self)->usize{self.items.iter().filter(|x|x.kind==DiffKind::Modified).count()}
  pub fn unchanged(&self)->usize{self.items.iter().filter(|x|x.kind==DiffKind::Unchanged).count()}
  pub fn export_bcf21(&self,baseline:&[ModelGeometry<'_>],revision:&[ModelGeometry<'_>])->Result<Vec<u8>,String>{
+  self.export_bcf21_with_metadata(baseline,&[],revision,&[])
+ }
+ pub fn export_bcf21_with_metadata(&self,baseline:&[ModelGeometry<'_>],baseline_meta:&[RevisionElementMetadata],revision:&[ModelGeometry<'_>],revision_meta:&[RevisionElementMetadata])->Result<Vec<u8>,String>{
   let mut topics=Vec::new();
   for item in self.items.iter().filter(|x|x.kind!=DiffKind::Unchanged){
    let model=item.revision_index.and_then(|i|revision.get(i)).or_else(||item.baseline_index.and_then(|i|baseline.get(i)));
