@@ -465,15 +465,28 @@ pub fn clip_model(model:&ModelGeometry<'_>,planes:&[SectionPlane])->ClippedGeome
 
 /// Polylines formed by intersecting a triangle mesh with a section plane.
 /// Open chains are retained at mesh boundaries; closed loops repeat their first point.
+#[derive(Clone,Debug,Default,PartialEq)]
+pub struct SectionContourDiagnostics {
+    pub open_chain_count:usize,
+    pub closed_loop_count:usize,
+    pub branch_vertex_count:usize,
+    pub dangling_endpoint_count:usize,
+    pub duplicate_segment_count:usize,
+    pub total_length:f64,
+}
 #[derive(Clone,Debug,PartialEq)]
-pub struct SectionContours { pub polylines:Vec<Vec<Vec3>>, pub segment_count:usize }
+pub struct SectionContours {
+    pub polylines:Vec<Vec<Vec3>>,
+    pub segment_count:usize,
+    pub diagnostics:SectionContourDiagnostics,
+}
 fn section_point_key(p:Vec3,tol:f64)->(i64,i64,i64){
     ((p.x/tol).round() as i64,(p.y/tol).round() as i64,(p.z/tol).round() as i64)
 }
 /// Extracts section intersection curves from the original mesh. This is a
 /// surface contour operation; it does not generate solid caps or infer watertightness.
 pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tolerance:f64)->SectionContours{
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap,BTreeSet};
     let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-6};
     let mut segments:Vec<(Vec3,Vec3)>=Vec::new();
     for tri in model.indices.chunks_exact(3){
@@ -498,13 +511,19 @@ pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tole
     let mut nodes:BTreeMap<(i64,i64,i64),Vec3>=BTreeMap::new();
     let mut adjacency:BTreeMap<(i64,i64,i64),Vec<usize>>=BTreeMap::new();
     let mut edges=Vec::with_capacity(segments.len());
+    let mut unique_edges=BTreeSet::new();
+    let mut duplicate_segment_count=0usize;
     for (a,b) in &segments {
         let ka=section_point_key(*a,tol);let kb=section_point_key(*b,tol);
         if ka==kb {continue;}
+        let key=if ka<=kb{(ka,kb)}else{(kb,ka)};
+        if !unique_edges.insert(key){duplicate_segment_count+=1;continue;}
         nodes.entry(ka).or_insert(*a);nodes.entry(kb).or_insert(*b);
         let ei=edges.len();edges.push((ka,kb,false));
         adjacency.entry(ka).or_default().push(ei);adjacency.entry(kb).or_default().push(ei);
     }
+    let branch_vertex_count=adjacency.values().filter(|e|e.len()>2).count();
+    let dangling_endpoint_count=adjacency.values().filter(|e|e.len()==1).count();
     let mut polylines=Vec::new();
     let starts:Vec<_>=adjacency.iter().filter(|(_,e)|e.len()!=2).map(|(k,_)|*k).collect();
     for start in starts.into_iter().chain(adjacency.keys().copied()) {
@@ -522,7 +541,19 @@ pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tole
             if line.len()>=2 {polylines.push(line);}
         }
     }
-    SectionContours{segment_count:edges.len(),polylines}
+    let mut diagnostics=SectionContourDiagnostics{
+        branch_vertex_count,
+        dangling_endpoint_count,
+        duplicate_segment_count,
+        ..SectionContourDiagnostics::default()
+    };
+    for line in &polylines {
+        if line.len()<2 {continue;}
+        let closed=(line[0]-line[line.len()-1]).length_squared()<=tol*tol;
+        if closed {diagnostics.closed_loop_count+=1;} else {diagnostics.open_chain_count+=1;}
+        diagnostics.total_length+=line.windows(2).map(|pair|(pair[1]-pair[0]).length()).sum::<f64>();
+    }
+    SectionContours{segment_count:edges.len(),polylines,diagnostics}
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
