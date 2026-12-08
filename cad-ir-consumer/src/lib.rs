@@ -52,6 +52,8 @@ pub struct ConsumedModel {
 pub enum ExactGeometryKind {
     BRep,
     Hybrid,
+    /// Triangle-mesh display geometry with a retained opaque OCCT B-Rep payload.
+    OcctPayload,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -200,9 +202,33 @@ fn record_exact_geometry(
     scene: &mut ConsumedScene,
 ) {
     let Some(geometry) = document.geometries.get(&geometry_id) else { return; };
-    let (kind, brep, hybrid_mapping) = match &geometry.data {
-        GeometryData::TriangleMesh(_) => return,
-        GeometryData::BRep(brep) => (ExactGeometryKind::BRep, brep, None),
+    let (kind, topology, hybrid_mapping) = match &geometry.data {
+        GeometryData::TriangleMesh(_) => {
+            // A mesh-only representation can still carry an exact OCCT shape.
+            // Do not drop that payload merely because the canonical IR topology
+            // arena is absent for this geometry.
+            if !has_occt_brep_payload(document, geometry_id) {
+                return;
+            }
+            (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
+        }
+        GeometryData::BRep(brep) => (
+            ExactGeometryKind::BRep,
+            BRepTopologyStats {
+                vertices: brep.vertices.len(),
+                edges: brep.edges.len(),
+                wires: brep.wires.len(),
+                loops: brep.loops.len(),
+                coedges: brep.coedges.len(),
+                faces: brep.faces.len(),
+                shells: brep.shells.len(),
+                solids: brep.solids.len(),
+                regions: brep.regions.len(),
+                bodies: brep.bodies.len(),
+                compounds: brep.compounds.len(),
+            },
+            None,
+        ),
         GeometryData::Hybrid {
             brep,
             triangle_face_map,
@@ -233,7 +259,23 @@ fn record_exact_geometry(
                     .filter(|index| edge_topology_map.get(*index).copied().flatten().is_none())
                     .count(),
             };
-            (ExactGeometryKind::Hybrid, brep, Some(stats))
+            (
+                ExactGeometryKind::Hybrid,
+                BRepTopologyStats {
+                    vertices: brep.vertices.len(),
+                    edges: brep.edges.len(),
+                    wires: brep.wires.len(),
+                    loops: brep.loops.len(),
+                    coedges: brep.coedges.len(),
+                    faces: brep.faces.len(),
+                    shells: brep.shells.len(),
+                    solids: brep.solids.len(),
+                    regions: brep.regions.len(),
+                    bodies: brep.bodies.len(),
+                    compounds: brep.compounds.len(),
+                },
+                Some(stats),
+            )
         }
     };
 
@@ -244,22 +286,21 @@ fn record_exact_geometry(
         kind,
         world_transform: *world_transform,
         unit_scale_to_mm: document.units.convert_length(1.0, UnitSystem::Millimeter),
-        topology: BRepTopologyStats {
-            vertices: brep.vertices.len(),
-            edges: brep.edges.len(),
-            wires: brep.wires.len(),
-            loops: brep.loops.len(),
-            coedges: brep.coedges.len(),
-            faces: brep.faces.len(),
-            shells: brep.shells.len(),
-            solids: brep.solids.len(),
-            regions: brep.regions.len(),
-            bodies: brep.bodies.len(),
-            compounds: brep.compounds.len(),
-        },
+        topology,
         hybrid_mapping,
         occt_solids,
     });
+}
+
+fn has_occt_brep_payload(document: &Document, geometry_id: GeometryId) -> bool {
+    document.native_attributes.iter()
+        .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
+        .filter(|set| set.namespace == "occt.brep")
+        .flat_map(|set| set.attributes.iter())
+        .any(|attribute| {
+            attribute.name == "brep_bin"
+                && matches!(&attribute.value, NativeValue::Bytes(bytes) if !bytes.is_empty())
+        })
 }
 
 /// Restore an importer-provided OCCT B-Rep payload at the consumer boundary.
