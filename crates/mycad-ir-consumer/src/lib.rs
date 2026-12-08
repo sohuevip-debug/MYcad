@@ -246,8 +246,8 @@ fn material_association_for_target(
         .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
         .filter(|relationship| relationship.endpoints.iter().any(|endpoint| &endpoint.target == target))
         .find_map(|relationship| relationship.endpoints.iter().find_map(|endpoint| {
-            if let RelationshipTarget::Material(material_id) = endpoint.target {
-                Some(material_id)
+            if let RelationshipTarget::Material(material_id) = &endpoint.target {
+                Some(*material_id)
             } else {
                 None
             }
