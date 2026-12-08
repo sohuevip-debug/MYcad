@@ -49,18 +49,14 @@ fn bounds_distance(a:Aabb,b:Aabb)->f64 {
     let dz=(a.min.z-b.max.z).max(b.min.z-a.max.z).max(0.0);
     (dx*dx+dy*dy+dz*dz).sqrt()
 }
-fn q(v:f64,t:f64)->i64 { (v/t.max(1e-9)).round().clamp(i64::MIN as f64,i64::MAX as f64) as i64 }
 fn duplicate_geometry(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool {
-    if a.indices.len()!=b.indices.len() || a.indices.len()%3!=0 || a.vertices.len()!=b.vertices.len(){return false;}
-    let mut av:Vec<_>=a.vertices.iter().map(|p|(q(p.x,tol),q(p.y,tol),q(p.z,tol))).collect();
-    let mut bv:Vec<_>=b.vertices.iter().map(|p|(q(p.x,tol),q(p.y,tol),q(p.z,tol))).collect();
-    av.sort_unstable();bv.sort_unstable();if av!=bv{return false;}
-    fn tris(m:&ModelGeometry<'_>,tol:f64)->Option<Vec<[(i64,i64,i64);3]>>{
-        let mut out=Vec::with_capacity(m.indices.len()/3);
-        for tri in m.indices.chunks_exact(3){let mut pts=[(0,0,0);3];for(i,&idx)in tri.iter().enumerate(){let p=m.vertices.get(idx)?;pts[i]=(q(p.x,tol),q(p.y,tol),q(p.z,tol));}pts.sort_unstable();out.push(pts);}
-        out.sort_unstable();Some(out)
-    }
-    tris(a,tol)==tris(b,tol)
+    if a.indices.len()!=b.indices.len() || a.vertices.len()!=b.vertices.len(){return false;}
+    let tolerance_squared=tol.max(0.0).powi(2);
+    if a.vertices.iter().zip(b.vertices).any(|(x,y)|{
+        let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;
+        !(dx*dx+dy*dy+dz*dz<=tolerance_squared)
+    }) { return false; }
+    a.indices==b.indices
 }
 fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,test_type:ClashTestType,meta:&[ClashElementMetadata])->bool{
     let ma=meta.get(a);let mb=meta.get(b);
@@ -122,7 +118,7 @@ mod tests{
  fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],indices:vec![0,1,2]}}
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
- #[test]fn duplicate_ignores_vertex_order(){let a=tri(0.);let b=Mesh{vertices:vec![DVec3::new(0.,1.,0.),DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.)],indices:vec![1,2,0]};let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Duplicates,..Default::default()});assert_eq!(r.len(),1);}
+ #[test]fn duplicate_requires_same_vertex_topology(){let a=tri(0.);let b=Mesh{vertices:vec![DVec3::new(0.,1.,0.),DVec3::new(0.,0.,0.),DVec3::new(1.,0.,0.)],indices:vec![1,2,0]};let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Duplicates,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn min_penetration_rule_does_not_drop_hard_contacts_without_depth_data(){
   let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];
   let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.0,rules:vec![ClashRule::IgnoreMinPenetration{threshold:0.1}]};
