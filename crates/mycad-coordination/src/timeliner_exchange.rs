@@ -116,6 +116,45 @@ pub fn read_primavera_xer(xer:&str)->Result<TimeLinerSchedule,String>{
  schedule.tasks.extend(tasks.into_values());Ok(schedule)
 }
 
+
+/// Serialize a TimeLiner schedule to CSV with explicit hierarchy and MYcad element keys.
+pub fn write_timeliner_csv(s:&TimeLinerSchedule)->String{
+ fn quote(v:&str)->String{if v.contains([',','"','\n','\r']){format!("\"{}\"",v.replace('"',"\"\""))}else{v.to_string()}}
+ let mut out=String::from("Task ID,Task Name,Task Type,Planned Start,Planned End,Actual Start,Actual End,Planned Cost,Actual Cost,Selection Set,Progress,Outline Level,Element Keys\n");
+ fn emit(ts:&[TimeLinerTask],level:usize,out:&mut String){
+  for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),t.planned_start.clone(),t.planned_end.clone(),t.actual_start.clone().unwrap_or_default(),t.actual_end.clone().unwrap_or_default(),t.planned_cost.map(|v|v.to_string()).unwrap_or_default(),t.actual_cost.map(|v|v.to_string()).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),t.progress.clamp(0.0,1.0).to_string(),level.to_string(),t.attached_element_keys.join("|")];
+   out.push_str(&values.iter().map(|v|quote(v)).collect::<Vec<_>>().join(","));out.push('\n');emit(&t.children,level+1,out);
+  }
+ }
+ emit(&s.tasks,1,&mut out);out
+}
+
+/// Read MYcad TimeLiner CSV, accepting the standard NwcIO column order and
+/// the additional Outline Level / Element Keys columns emitted by this module.
+pub fn read_timeliner_csv(csv:&str)->Result<TimeLinerSchedule,String>{
+ fn parse(line:&str)->Vec<String>{let(mut out,mut cell,mut quoted)=(Vec::new(),String::new(),false);let mut chars=line.chars().peekable();while let Some(c)=chars.next(){match c{'"' if quoted&&chars.peek()==Some(&'"')=>{cell.push('"');chars.next();},'"'=>quoted=!quoted,',' if !quoted=>{out.push(std::mem::take(&mut cell));},_=>cell.push(c)}}out.push(cell);out}
+ let mut lines=csv.lines();let Some(header)=lines.next()else{return Ok(TimeLinerSchedule::default())};
+ let names=parse(header).iter().map(|x|x.trim().to_ascii_lowercase()).collect::<Vec<_>>();
+ let col=|name:&str|names.iter().position(|x|x==&name.to_ascii_lowercase());
+ let mut schedule=TimeLinerSchedule::default();let mut stack:Vec<TimeLinerTask>=Vec::new();
+ for (row,line) in lines.enumerate(){if line.trim().is_empty(){continue;}let fields=parse(line);let get=|name:&str|col(name).and_then(|i|fields.get(i)).map(String::as_str).unwrap_or("");
+  let id=if get("task id").is_empty(){format!("row-{}",row+2)}else{get("task id").to_string()};
+  let level=get("outline level").parse::<usize>().unwrap_or(1).max(1);
+  while stack.len()>=level{let t=stack.pop().unwrap();if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
+  let parse_cost=|name:&str|get(name).parse::<f64>().ok();
+  let progress=get("progress").trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
+  let progress=if get("progress").contains('%'){progress/100.0}else if progress>1.0{progress/100.0}else{progress};
+  stack.push(TimeLinerTask{id,name:get("task name").to_string(),task_type:parse_type(get("task type")),
+   planned_start:get("planned start").to_string(),planned_end:get("planned end").to_string(),
+   actual_start:(!get("actual start").is_empty()).then(||get("actual start").to_string()),actual_end:(!get("actual end").is_empty()).then(||get("actual end").to_string()),
+   planned_cost:parse_cost("planned cost"),actual_cost:parse_cost("actual cost"),progress:progress.clamp(0.0,1.0),
+   selection_set:(!get("selection set").is_empty()).then(||get("selection set").to_string()),attached_node_ids:Vec::new(),
+   attached_element_keys:get("element keys").split('|').filter(|x|!x.is_empty()).map(str::to_string).collect(),children:Vec::new()});
+ }
+ while let Some(t)=stack.pop(){if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
+ Ok(schedule)
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;
