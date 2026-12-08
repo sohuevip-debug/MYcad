@@ -25,6 +25,13 @@ impl Default for BcfCamera {
 }
 
 #[derive(Clone, Debug)]
+pub struct BcfComponent {
+    pub ifc_guid: String,
+    pub originating_system: Option<String>,
+    pub authoring_tool_id: Option<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct BcfTopic {
     pub title: String,
     pub description: String,
@@ -33,6 +40,7 @@ pub struct BcfTopic {
     pub author: String,
     pub comment: Option<String>,
     pub camera: BcfCamera,
+    pub components: Vec<BcfComponent>,
 }
 
 impl BcfTopic {
@@ -45,6 +53,7 @@ impl BcfTopic {
             author: "MYcad".to_string(),
             comment: None,
             camera: BcfCamera::default(),
+            components: Vec::new(),
         }
     }
 }
@@ -150,10 +159,16 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     }
     let direction = direction.expect("validated direction");
     let up = up.expect("validated up");
+    let selection = topic.components.iter().filter(|c| !c.ifc_guid.trim().is_empty()).map(|c| {
+        let mut attrs = format!(" IfcGuid=\"{}\"", xml_escape(&c.ifc_guid));
+        if let Some(system) = &c.originating_system { attrs.push_str(&format!(" originatingSystem=\"{}\"", xml_escape(system))); }
+        if let Some(tool) = &c.authoring_tool_id { attrs.push_str(&format!(" authoringToolId=\"{}\"", xml_escape(tool))); }
+        format!("<Component{attrs} />")
+    }).collect::<String>();
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo" Guid="{viewpoint_guid}">
-  <Components><Visibility DefaultVisibility="true" /></Components>
+  <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /></Components>
   <PerspectiveCamera>
     {viewpoint}
     {direction}
@@ -167,7 +182,8 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
         direction = vector_xml("CameraDirection", direction),
         up = vector_xml("CameraUpVector", up),
         fov = c.field_of_view,
-        aspect = c.aspect_ratio
+        aspect = c.aspect_ratio,
+        selection = selection
     ))
 }
 
