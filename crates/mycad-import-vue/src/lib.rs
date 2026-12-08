@@ -1,7 +1,7 @@
 use cadrum::{Color, DVec3, Mesh};
 use glam::Vec3;
 use mycad_import_types::ImportedModel;
-use mycad_ir::{Diagnostic, DiagnosticSeverity, Document};
+use cad_ir::{Diagnostic, DiagnosticSeverity, Document};
 use std::{collections::HashMap, path::Path};
 
 use vue_rs::{
