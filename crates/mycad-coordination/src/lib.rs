@@ -92,6 +92,101 @@ struct Entry { model_index:usize, bounds:Aabb, centroid:Vec3 }
 struct BvhNode { bounds:Aabb, left:Option<usize>, right:Option<usize>, start:usize, end:usize }
 impl BvhNode { fn leaf(&self)->bool { self.left.is_none()&&self.right.is_none() } }
 
+#[derive(Clone, Debug)]
+struct TriangleEntry { triangle_index: usize, bounds: Aabb, centroid: Vec3 }
+
+#[derive(Clone, Debug)]
+struct TriangleNode { bounds: Aabb, left: Option<usize>, right: Option<usize>, start: usize, end: usize }
+impl TriangleNode { fn leaf(&self) -> bool { self.left.is_none() && self.right.is_none() } }
+
+/// Per-mesh BVH over triangle bounds. Leaves contain at most eight triangles.
+#[derive(Clone, Debug, Default)]
+pub struct TriangleBvh {
+    entries: Vec<TriangleEntry>,
+    order: Vec<usize>,
+    nodes: Vec<TriangleNode>,
+    root: Option<usize>,
+}
+impl TriangleBvh {
+    pub fn build(model: &ModelGeometry<'_>) -> Self {
+        let entries: Vec<TriangleEntry> = model.indices.chunks_exact(3).enumerate().filter_map(|(ti, tri)| {
+            let (a,b,c) = (vertex(model,tri[0])?, vertex(model,tri[1])?, vertex(model,tri[2])?);
+            let bounds = triangle_bounds(a,b,c);
+            Some(TriangleEntry { triangle_index: ti, bounds, centroid: bounds.center() })
+        }).collect();
+        let mut result = Self { order: (0..entries.len()).collect(), entries, nodes: Vec::new(), root: None };
+        if !result.order.is_empty() {
+            let root = result.build_node(0,result.order.len());
+            result.root = Some(root);
+        }
+        result
+    }
+    fn build_node(&mut self,start:usize,end:usize)->usize {
+        let mut bounds=self.entries[self.order[start]].bounds;
+        let mut cmin=self.entries[self.order[start]].centroid;
+        let mut cmax=cmin;
+        for i in start+1..end {
+            let e=&self.entries[self.order[i]];
+            bounds=bounds.union(e.bounds);
+            cmin=cmin.min(e.centroid);
+            cmax=cmax.max(e.centroid);
+        }
+        let id=self.nodes.len();
+        self.nodes.push(TriangleNode{bounds,left:None,right:None,start,end});
+        if end-start>8 {
+            let extent=cmax-cmin;
+            let axis=if extent.x>=extent.y&&extent.x>=extent.z {0} else if extent.y>=extent.z {1} else {2};
+            self.order[start..end].sort_by(|a,b|
+                self.entries[*a].centroid.component(axis)
+                    .partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+            let mid=start+(end-start)/2;
+            let left=self.build_node(start,mid);
+            let right=self.build_node(mid,end);
+            self.nodes[id].left=Some(left);
+            self.nodes[id].right=Some(right);
+        }
+        id
+    }
+    pub fn triangle_count(&self)->usize { self.entries.len() }
+    pub fn query_aabb(&self,query:Aabb)->Vec<usize> {
+        let mut out=Vec::new();
+        let Some(root)=self.root else { return out; };
+        let mut stack=vec![root];
+        while let Some(id)=stack.pop() {
+            let node=&self.nodes[id];
+            if !node.bounds.intersects(query) { continue; }
+            if node.leaf() {
+                for k in node.start..node.end {
+                    let entry=&self.entries[self.order[k]];
+                    if entry.bounds.intersects(query) { out.push(entry.triangle_index); }
+                }
+            } else {
+                if let Some(left)=node.left { stack.push(left); }
+                if let Some(right)=node.right { stack.push(right); }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+    fn ray_candidates(&self,ray:Ray,max_distance:f64)->Vec<usize> {
+        let mut out=Vec::new();
+        let Some(root)=self.root else { return out; };
+        let mut stack=vec![root];
+        while let Some(id)=stack.pop() {
+            let node=&self.nodes[id];
+            if node.bounds.ray_entry(ray.origin,ray.direction,max_distance).is_none() { continue; }
+            if node.leaf() {
+                for k in node.start..node.end { out.push(self.entries[self.order[k]].triangle_index); }
+            } else {
+                if let Some(left)=node.left { stack.push(left); }
+                if let Some(right)=node.right { stack.push(right); }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+}
+
 /// SAH-inspired median BVH; leaves contain at most four model meshes.
 pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize> }
 impl<'a> SpatialIndex<'a> {
