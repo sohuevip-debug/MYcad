@@ -29,6 +29,7 @@ pub struct BcfComponent {
     pub ifc_guid: String,
     pub originating_system: Option<String>,
     pub authoring_tool_id: Option<String>,
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -168,7 +169,7 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo" Guid="{viewpoint_guid}">
-  <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /></Components>
+  <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /><Coloring>{coloring}</Coloring></Components>
   <PerspectiveCamera>
     {viewpoint}
     {direction}
@@ -183,7 +184,8 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
         up = vector_xml("CameraUpVector", up),
         fov = c.field_of_view,
         aspect = c.aspect_ratio,
-        selection = selection
+        selection = selection,
+        coloring = coloring
     ))
 }
 
@@ -242,6 +244,7 @@ mod tests {
             ifc_guid: "0123456789ABCDEFGHIJKL".into(),
             originating_system: Some("MYcad".into()),
             authoring_tool_id: Some("element-42".into()),
+            color: Some([225,29,72]),
         });
         let xml = viewpoint_xml(&topic, "viewpoint-guid").unwrap();
         assert!(xml.contains("<Selection><Component IfcGuid=\\"0123456789ABCDEFGHIJKL\\""));
