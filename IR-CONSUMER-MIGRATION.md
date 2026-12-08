@@ -16,7 +16,7 @@ The desktop application has not yet switched to the common IR:
 4. The application converts those values directly into its `ModelItem`,
    mesh and GPU-vertex caches. There is no `cad_ir::Document` in this
    hand-off.
-5. The root `Cargo.toml` declares a workspace `mycad-ir` dependency pinned
+5. The root `Cargo.toml` declares a workspace `cad-ir` dependency pinned
    to `721792cc17db66117da3aba2f673655ddc066ca2`, but the current application
    and workspace members do not consume that dependency.
 
@@ -37,7 +37,7 @@ NWD/NWC parser ── NWD Parser-to-IR adapter ──┐
 RVT parser ────── RVT Parser-to-IR adapter ──┤
 VUE parser ────── VUE Parser-to-IR adapter ──┼──> cad_ir::Document
 RVM parser ────── RVM Parser-to-IR adapter ──┤
-Inventor parser ─ Inventor Parser-to-IR adapter (paused)
+Inventor: excluded; no parser adapter or consumer route
                                              |
                                              v
                                one Navifuse IR Consumer
@@ -71,14 +71,14 @@ Inventor parser ─ Inventor Parser-to-IR adapter (paused)
 ## Migration order
 
 1. Pin the Navifuse workspace to the current `cad-IR/main` revision and add
-   one `mycad-ir-consumer` crate.
+   one `cad-ir-consumer` crate.
 2. Define the consumer contract for hierarchy traversal, transform
    composition, shared geometry/instances, mesh material resolution,
    diagnostics and unsupported B-Rep-only geometry.
 3. Switch NWD/NWC to the existing NWD Parser-to-IR adapter and pass its
    `Document` to the generic consumer.
 4. Switch RVM and VUE to their existing Parser-to-IR adapters.
-5. Switch RVT to the `rvt-rs/bridges/mycad-ir` adapter.
+5. Switch RVT to the `rvt-rs/bridges/cad-ir` adapter.
 6. Remove the transitional direct-to-Cadrum conversion from each format
    loader only after its IR path is verified. Keep Inventor paused.
 
