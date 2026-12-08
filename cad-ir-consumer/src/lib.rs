@@ -234,7 +234,10 @@ fn record_exact_geometry(
 ) -> Option<usize> {
     let Some(geometry) = document.geometries.get(&geometry_id) else { return None; };
     let (kind, topology, hybrid_mapping) = match &geometry.data {
-        GeometryData::TriangleMesh(_) | GeometryData::MorphTargetMesh { .. } => {
+        GeometryData::TriangleMesh(_)
+        | GeometryData::FacetedMesh { .. }
+        | GeometryData::MorphTargetMesh { .. }
+        | GeometryData::FacetedSurface(_) => {
             // A mesh-only representation can still carry an exact OCCT shape.
             // Do not drop that payload merely because the canonical IR topology
             // arena is absent for this geometry.

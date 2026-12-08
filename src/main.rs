@@ -1420,6 +1420,33 @@ impl MyCadApp {
                             .map(|item| item.occt_solids.len())
                             .sum::<usize>();
                         self.ir_exact_geometries = exact_geometries;
+
+                        // Bind restored OCCT solids to their placed viewport models.
+                        // A shared GeometryId stores its local-space solids only once
+                        // in the consumer output; resolve that canonical set for every
+                        // placed occurrence without duplicating ownership in the IR.
+                        let mut solids_by_geometry = std::collections::HashMap::new();
+                        for exact in &self.ir_exact_geometries {
+                            if !exact.occt_solids.is_empty() {
+                                solids_by_geometry
+                                    .entry(exact.geometry_id)
+                                    .or_insert_with(|| exact.occt_solids.clone());
+                            }
+                        }
+                        self.face_details_by_model = vec![Vec::new(); self.models.len()];
+                        for exact in &self.ir_exact_geometries {
+                            let Some(model_index) = exact.viewport_model_index else { continue };
+                            let Some(solids) = solids_by_geometry.get(&exact.geometry_id) else { continue };
+                            let Some(primary_solid) = solids.first() else { continue };
+                            let Some(model) = self.models.get_mut(model_index) else { continue };
+                            model.solid = Some(primary_solid.clone());
+                            self.face_details_by_model[model_index] = solids.iter()
+                                .flat_map(|solid| solid.iter_face().map(|face| (face.id(), FaceInfo {
+                                    area: face.area(),
+                                    center: face.center(),
+                                })))
+                                .collect();
+                        }
                         let exact_topology_faces = self.ir_exact_geometries.iter()
                             .map(|item| item.topology.faces).sum::<usize>();
                         let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
