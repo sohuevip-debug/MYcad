@@ -11,6 +11,8 @@ pub struct ClashElementMetadata {
     pub ifc_guid: Option<String>,
     pub layer: Option<String>,
     pub group_key: Option<String>,
+    /// Stable source element identity shared by mesh fragments of one element.
+    pub element_key: Option<String>,
     pub properties: BTreeMap<String, String>,
 }
 
@@ -118,6 +120,10 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
         }}
     }
     out.into_iter().filter(|c| {
+        let same_element = metadata.get(c.model_a).and_then(|m| m.element_key.as_ref())
+            .zip(metadata.get(c.model_b).and_then(|m| m.element_key.as_ref()))
+            .is_some_and(|(a,b)| !a.is_empty() && a == b);
+        if same_element { return false; }
         let in_a = options.selection_a.as_ref().is_none_or(|set| set.contains(&c.model_a));
         let in_b = options.selection_b.as_ref().is_none_or(|set| set.contains(&c.model_b));
         let reverse_a = options.selection_a.as_ref().is_none_or(|set| set.contains(&c.model_b));
@@ -180,6 +186,14 @@ mod tests{
   let a=box_mesh(0.,1.);let b=box_mesh(1.,2.);let ms=[make("a",&a),make("b",&b)];
   let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.5,..Default::default()};
   assert!(!detect_clashes(&ms,&[],&opts).is_empty());
+ }
+ #[test]fn fragments_of_the_same_source_element_are_not_reported_as_a_clash(){
+  let a=box_mesh(0.,1.);let b=box_mesh(0.5,1.5);let ms=[make("fragment-a",&a),make("fragment-b",&b)];
+  let meta=[
+   ClashElementMetadata{element_key:Some("element-42".into()),..Default::default()},
+   ClashElementMetadata{element_key:Some("element-42".into()),..Default::default()},
+  ];
+  assert!(detect_clashes(&ms,&meta,&ClashOptions::default()).is_empty());
  }
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
