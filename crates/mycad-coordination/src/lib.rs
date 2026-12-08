@@ -4,6 +4,7 @@ pub mod timeliner_exchange;
 pub mod export;
 pub mod ifc;
 pub mod bcf;
+pub mod clash;
 //! This crate operates on MYcad's shared ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
 
