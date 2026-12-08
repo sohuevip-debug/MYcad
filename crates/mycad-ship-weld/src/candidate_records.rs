@@ -231,6 +231,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_same_member_as_both_sides_of_a_weld() {
+        let a = member("plate");
+        let candidate = candidate(vec![[0.0,0.0,0.0],[100.0,0.0,0.0]]);
+        assert_eq!(
+            records_from_classified_candidates(&a, &a, &[candidate]),
+            Err(CandidateConversionError::SameMemberPair)
+        );
+    }
+
+    #[test]
+    fn rejects_empty_persistent_member_ids() {
+        let a = member("");
+        let b = member("web");
+        let candidate = candidate(vec![[0.0,0.0,0.0],[100.0,0.0,0.0]]);
+        assert_eq!(
+            records_from_classified_candidates(&a, &b, &[candidate]),
+            Err(CandidateConversionError::InvalidMemberIdentity)
+        );
+    }
+
+    #[test]
     fn rejects_degenerate_candidate_paths() {
         let a = member("plate");
         let b = member("web");
