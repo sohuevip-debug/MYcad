@@ -26,6 +26,48 @@ pub fn serialize_clash_matrix_xml(matrix:&ClashMatrix,models:&[ModelGeometry<'_>
     out
 }
 
+fn guid(index:u64)->String{format!("00000000-0000-4000-8000-{index:012x}")}
+fn test_type_name(value:crate::clash::ClashTestType)->&'static str{match value{crate::clash::ClashTestType::Hard=>"hard",crate::clash::ClashTestType::Clearance=>"clearance",crate::clash::ClashTestType::Duplicates=>"duplicates",crate::clash::ClashTestType::Conservative=>"conservative"}}
+fn write_clash_object(out:&mut String,model:&ModelGeometry<'_>,metadata:Option<&crate::clash::ClashElementMetadata>,triangle:Option<usize>){
+    out.push_str("<clashobject>");
+    if let Some(id)=triangle{out.push_str(&format!("<objectattribute><name>Element ID</name><value>{id}</value></objectattribute>"));}
+    if let Some(layer)=metadata.and_then(|m|m.layer.as_deref()){out.push_str(&format!("<layer>{}</layer>",escape(layer)));}
+    out.push_str("<pathlink>");
+    if model.hierarchy_keys.is_empty(){out.push_str(&format!("<node>{}</node>",escape(model.name)));}
+    else{for key in model.hierarchy_keys{out.push_str(&format!("<node>{}</node>",escape(key)));}out.push_str(&format!("<node>{}</node>",escape(model.name)));}
+    out.push_str("</pathlink>");
+    if let Some(guid)=metadata.and_then(|m|m.ifc_guid.as_deref()).filter(|v|!v.trim().is_empty()){out.push_str(&format!("<smartpath><guid>{}</guid></smartpath>",escape(guid)));}
+    out.push_str("</clashobject>");
+}
+/// Serialize to the Navisworks Clash Report XML exchange structure.
+/// MYcad emits one clash result per pair; source object paths and IFC GUIDs are retained when supplied.
+pub fn serialize_navisworks_clash_report_xml(matrix:&ClashMatrix,models:&[ModelGeometry<'_>],metadata:&[crate::clash::ClashElementMetadata])->String{
+    let mut out=String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<exchange xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://download.autodesk.com/us/navisworks/schemas/nw-clashreport-11.0.xsd\"><batchtest name=\"");
+    out.push_str(&escape(&matrix.name));out.push_str("\"><classtests>");
+    let mut id=1u64;
+    for cell in &matrix.cells{
+        let count=cell.results.len();
+        out.push_str(&format!("<classtest name=\"{} vs {}\" guid=\"{}\" testtype=\"{}\" status=\"active\" tolerance=\"{:.6}\">",
+            escape(&cell.discipline_a),escape(&cell.discipline_b),guid(id),test_type_name(cell.test_type),cell.tolerance));id+=1;
+        out.push_str("<linkage mode=\"none\"/>");
+        out.push_str(&format!("<selectiona name=\"{}\"/><selectionb name=\"{}\"/>",escape(&cell.discipline_a),escape(&cell.discipline_b)));
+        out.push_str(&format!("<summary total=\"{count}\" new=\"{count}\" active=\"{count}\" reviewed=\"0\" approved=\"0\" resolved=\"0\"/><clashresults>"));
+        for (index,result) in cell.results.iter().enumerate(){
+            let a=models.get(result.model_a);let b=models.get(result.model_b);
+            let name_a=a.map(|m|m.name).unwrap_or("Model A");let name_b=b.map(|m|m.name).unwrap_or("Model B");
+            out.push_str(&format!("<clashresult name=\"{} vs {} ({})\" guid=\"{}\" status=\"new\" distance=\"{:.6}\" resultstatus=\"new\">",
+                escape(name_a),escape(name_b),index+1,guid(id),result.distance));id+=1;
+            out.push_str("<resultstatus>new</resultstatus><clashpoint><pos3f");
+            out.push_str(&format!(" x=\"{:.6}\" y=\"{:.6}\" z=\"{:.6}\"/></clashpoint><clashobjects>",result.point.x,result.point.y,result.point.z));
+            if let Some(model)=a{write_clash_object(&mut out,model,metadata.get(result.model_a),result.triangle_a);}
+            if let Some(model)=b{write_clash_object(&mut out,model,metadata.get(result.model_b),result.triangle_b);}
+            out.push_str("</clashobjects></clashresult>");
+        }
+        out.push_str("</clashresults></classtest>");
+    }
+    out.push_str("</classtests></batchtest></exchange>");out
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
