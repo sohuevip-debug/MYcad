@@ -474,6 +474,105 @@ pub struct ClosedSectionGeometry {
     pub cap_source_loops:Vec<Option<usize>>,
 }
 
+/// Result of explicit tolerance-based vertex welding and degenerate-face cleanup.
+#[derive(Clone,Debug,PartialEq)]
+pub struct SectionGeometryWeldResult {
+    pub geometry:ClosedSectionGeometry,
+    pub merged_vertex_count:usize,
+    pub removed_triangle_count:usize,
+    pub invalid_triangle_count:usize,
+}
+/// Produces a new geometry with coincident seam vertices merged. Vertices are
+/// searched in the 27 neighboring spatial-hash cells and merged only when
+/// their Euclidean distance is within tolerance. Degenerate triangles created
+/// by welding are removed; source geometry remains untouched.
+pub fn weld_closed_section_geometry(
+    geometry:&ClosedSectionGeometry,
+    tolerance:f64,
+)->SectionGeometryWeldResult {
+    use std::collections::HashMap;
+    let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
+    let cell=|p:Vec3|->(i64,i64,i64){
+        ((p.x/tol).floor() as i64,(p.y/tol).floor() as i64,(p.z/tol).floor() as i64)
+    };
+    let mut buckets:HashMap<(i64,i64,i64),Vec<usize>>=HashMap::new();
+    let mut welded_vertices:Vec<Vec3>=Vec::new();
+    let mut remap=Vec::with_capacity(geometry.vertices.len());
+    let mut merged=0usize;
+    for &point in &geometry.vertices {
+        if !point.finite(){
+            let index=welded_vertices.len();
+            welded_vertices.push(point);
+            remap.push(index);
+            continue;
+        }
+        let base=cell(point);
+        let mut best:Option<(usize,f64)>=None;
+        for dx in -1i64..=1 {for dy in -1i64..=1 {for dz in -1i64..=1 {
+            let key=(base.0+dx,base.1+dy,base.2+dz);
+            if let Some(candidates)=buckets.get(&key){
+                for &candidate in candidates {
+                    let distance=(welded_vertices[candidate]-point).length_squared();
+                    if distance<=tol*tol&&best.map_or(true,|(_,best_distance)|distance<best_distance){
+                        best=Some((candidate,distance));
+                    }
+                }
+            }
+        }}}
+        if let Some((index,_))=best {
+            remap.push(index);
+            merged+=1;
+        } else {
+            let index=welded_vertices.len();
+            welded_vertices.push(point);
+            buckets.entry(base).or_default().push(index);
+            remap.push(index);
+        }
+    }
+    let face_count=geometry.indices.len()/3;
+    let mut indices=Vec::with_capacity(geometry.indices.len());
+    let mut source_triangles=Vec::with_capacity(face_count);
+    let mut cap_source_loops=Vec::with_capacity(face_count);
+    let mut removed=0usize;
+    let mut invalid=geometry.indices.len()%3;
+    for (face,tri) in geometry.indices.chunks_exact(3).enumerate(){
+        if tri.iter().any(|index|*index>=remap.len()) {
+            invalid+=1;removed+=1;continue;
+        }
+        let mapped=[remap[tri[0]],remap[tri[1]],remap[tri[2]]];
+        let p=[welded_vertices[mapped[0]],welded_vertices[mapped[1]],welded_vertices[mapped[2]]];
+        if mapped[0]==mapped[1]||mapped[1]==mapped[2]||mapped[2]==mapped[0]
+            ||p.iter().any(|v|!v.finite())
+            ||(p[1]-p[0]).cross(p[2]-p[0]).length_squared()<=tol.powi(4) {
+            removed+=1;continue;
+        }
+        indices.extend(mapped);
+        source_triangles.push(geometry.source_triangles.get(face).copied().flatten());
+        cap_source_loops.push(geometry.cap_source_loops.get(face).copied().flatten());
+    }
+    // Compact vertices so the output contains only vertices referenced by valid faces.
+    let mut compact_map=vec![usize::MAX;welded_vertices.len()];
+    let mut compact_vertices=Vec::new();
+    for index in &mut indices {
+        if compact_map[*index]==usize::MAX {
+            compact_map[*index]=compact_vertices.len();
+            compact_vertices.push(welded_vertices[*index]);
+        }
+        *index=compact_map[*index];
+    }
+    SectionGeometryWeldResult{
+        geometry:ClosedSectionGeometry{
+            vertices:compact_vertices,
+            indices,
+            source_triangles,
+            cap_source_loops,
+        },
+        merged_vertex_count:merged,
+        removed_triangle_count:removed,
+        invalid_triangle_count:invalid,
+    }
+}
+
 /// Topology diagnostics for a closed-section triangle soup. Coincident vertices
 /// are grouped by tolerance for edge-incidence analysis; the source geometry is
 /// never modified or silently welded.
