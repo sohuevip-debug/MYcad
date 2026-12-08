@@ -1,6 +1,7 @@
 use cadrum::{Color, DVec3, Mesh};
 use glam::Vec3;
 use mycad_import_types::ImportedModel;
+use mycad_ir::{Diagnostic, DiagnosticSeverity, Document};
 use std::{collections::HashMap, path::Path};
 
 use vue_rs::{
@@ -145,6 +146,29 @@ fn node_label(store: &Store, node: &Node) -> String {
         NodeKind::Aspect(aspect) => store.get_string(aspect.name).to_string(),
         NodeKind::SubGroup(group) => store.get_string(group.name).to_string(),
     }
+}
+
+
+/// Parse VUE and its supported ATT sidecar through vue-rs's native Parser-to-IR
+/// adapter. This bypasses the transitional ImportedModel/world-space flattening.
+pub fn import_document(path: &Path) -> Result<Document, String> {
+    let mut report = vue_rs::ir_bridge::read_file_into_ir(
+        path,
+        vue_rs::parser::VueParseOptions::default(),
+    ).map_err(|error| format!("VUE Parser-to-IR 失败：{error}"))?;
+    for (index, warning) in report.warnings.into_iter().enumerate() {
+        if !warning.trim().is_empty() {
+            report.document.diagnostics.push(Diagnostic {
+                severity: DiagnosticSeverity::Warning,
+                code: format!("vue.parser_adapter.{index}"),
+                message: warning,
+                source_id: None,
+            });
+        }
+    }
+    report.document.validate()
+        .map_err(|errors| format!("VUE 生成的 cad-IR Document 无效：{errors:#?}"))?;
+    Ok(report.document)
 }
 
 pub fn import(path: &Path) -> Result<Vec<ImportedModel>, String> {
