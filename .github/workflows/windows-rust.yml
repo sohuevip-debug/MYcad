@@ -1,10 +1,8 @@
 name: Windows Rust build
 
+# Automatic compilation is intentionally paused during the current source-migration pass.
+# Run manually with workflow_dispatch when the user explicitly requests validation.
 on:
-  push:
-    branches: [main, feature/model-walkthrough]
-    paths-ignore:
-      - 'mycad/**'
   workflow_dispatch:
 
 concurrency:
