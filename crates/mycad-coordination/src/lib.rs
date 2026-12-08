@@ -591,6 +591,7 @@ pub struct SectionMeshTopologyReport {
     pub boundary_edge_count:usize,
     pub manifold_edge_count:usize,
     pub non_manifold_edge_count:usize,
+    pub inconsistent_winding_edge_count:usize,
     pub degenerate_face_count:usize,
     pub invalid_index_face_count:usize,
     pub connected_component_count:usize,
@@ -615,7 +616,7 @@ pub fn analyze_closed_section_topology(
         unique_vertex_count:vertex_keys.len(),
         ..SectionMeshTopologyReport::default()
     };
-    let mut edges:BTreeMap<((i64,i64,i64),(i64,i64,i64)),Vec<usize>>=BTreeMap::new();
+    let mut edges:BTreeMap<((i64,i64,i64),(i64,i64,i64)),Vec<(usize,bool)>>=BTreeMap::new();
     let mut valid_faces=Vec::new();
     for (face,tri) in geometry.indices.chunks_exact(3).enumerate(){
         if tri.iter().any(|i|*i>=geometry.vertices.len()) {
@@ -635,8 +636,9 @@ pub fn analyze_closed_section_topology(
         }
         valid_faces.push(face);
         for (a,b) in [(k[0],k[1]),(k[1],k[2]),(k[2],k[0])] {
-            let edge=if a<=b{(a,b)}else{(b,a)};
-            edges.entry(edge).or_default().push(face);
+            let forward=a<=b;
+            let edge=if forward{(a,b)}else{(b,a)};
+            edges.entry(edge).or_default().push((face,forward));
         }
     }
     let mut parent:Vec<usize>=(0..triangles).collect();
@@ -647,14 +649,19 @@ pub fn analyze_closed_section_topology(
     for incident in edges.values(){
         match incident.len(){
             1=>report.boundary_edge_count+=1,
-            2=>report.manifold_edge_count+=1,
+            2=>{
+                report.manifold_edge_count+=1;
+                if incident[0].1==incident[1].1 {
+                    report.inconsistent_winding_edge_count+=1;
+                }
+            }
             n if n>2=>report.non_manifold_edge_count+=1,
             _=>{}
         }
         // Every face sharing an edge belongs to the same connected component,
         // including non-manifold junctions (which remain separately reported).
-        if let Some((&first,rest))=incident.split_first(){
-            for &other in rest {
+        if let Some((&(first,_),rest))=incident.split_first(){
+            for &(other,_) in rest {
                 let a=root(&mut parent,first);let b=root(&mut parent,other);
                 if a!=b{parent[b]=a;}
             }
