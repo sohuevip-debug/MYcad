@@ -645,8 +645,14 @@ fn reconstruct_parametric_solids(
                         radial * inner - axis * z, radial * outer - axis * z,
                         radial * outer + axis * z, radial * inner + axis * z,
                     ];
+                    let angle = parametric.angle_radians
+                        .or_else(|| parametric.parameters.get("angle").copied())
+                        .unwrap_or(std::f64::consts::TAU);
+                    if !angle.is_finite() || angle <= 0.0 || angle > std::f64::consts::TAU + 1.0e-8 {
+                        return Err("RectangularTorus angle must be in (0, 2π]".into());
+                    }
                     let edges = Edge::polygon(&points).map_err(|e| format!("RectangularTorus profile: {e}"))?;
-                    Solid::revolve(&edges, DVec3::ZERO, axis, std::f64::consts::TAU)
+                    Solid::revolve(&edges, DVec3::ZERO, axis, angle)
                         .map_err(|e| format!("RectangularTorus revolve: {e}"))?
                 }
                 Kind::Pyramid => {
