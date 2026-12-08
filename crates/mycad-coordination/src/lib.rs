@@ -305,9 +305,11 @@ pub fn closest_point_on_triangle(p:Vec3,a:Vec3,b:Vec3,c:Vec3)->Vec3{
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PointMeshMeasurement { pub closest_point:Vec3,pub distance:f64,pub triangle_index:usize,pub normal:Vec3 }
 pub fn measure_point_to_mesh(point:Vec3,model:&ModelGeometry<'_>)->Option<PointMeshMeasurement>{
-    if !point.finite(){return None;}
     let bvh=TriangleBvh::build(model);
-    if bvh.triangle_count()==0{return None;}
+    measure_point_to_mesh_with_index(point,model,&bvh)
+}
+pub fn measure_point_to_mesh_with_index(point:Vec3,model:&ModelGeometry<'_>,bvh:&TriangleBvh)->Option<PointMeshMeasurement>{
+    if !point.finite()||bvh.triangle_count()==0{return None;}
     let mut best=f64::INFINITY;let mut result=None;
     let query=|radius:f64| {
         if radius.is_finite(){
@@ -498,6 +500,9 @@ fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
 /// Returns None when either model contains no valid triangle.
 pub fn measure_mesh_to_mesh(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>)->Option<MeshClearance>{
     let bvh=TriangleBvh::build(b);
+    measure_mesh_to_mesh_with_index(a,b,&bvh)
+}
+pub fn measure_mesh_to_mesh_with_index(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,bvh:&TriangleBvh)->Option<MeshClearance>{
     if bvh.triangle_count()==0{return None;}
     let mut best=f64::INFINITY;let mut result=None;
     for (ia,ta) in a.indices.chunks_exact(3).enumerate(){
