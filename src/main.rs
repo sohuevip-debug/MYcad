@@ -1408,6 +1408,9 @@ impl MyCadApp {
                             .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::BRep)
                             .count();
                         let exact_hybrid_count = exact_geometries.len().saturating_sub(exact_brep_count);
+                        let restored_occt_solids = exact_geometries.iter()
+                            .map(|item| item.occt_solids.len())
+                            .sum::<usize>();
                         self.ir_exact_geometries = exact_geometries;
                         let exact_topology_faces = self.ir_exact_geometries.iter()
                             .map(|item| item.topology.faces).sum::<usize>();
@@ -1435,7 +1438,7 @@ impl MyCadApp {
                             self.models.len(), self.total_triangles
                         );
                         self.log(format!(
-                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个精确面、{} 个 Hybrid 已映射三角形，用时 {:.2}s | {}",
+                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个精确面、{} 个 Hybrid 已映射三角形、{} 个 OCCT B-Rep 实体已恢复，用时 {:.2}s | {}",
                             source_format,
                             units,
                             viewport_units,
@@ -1445,6 +1448,7 @@ impl MyCadApp {
                             exact_hybrid_count,
                             exact_topology_faces,
                             hybrid_mapped_triangles,
+                            restored_occt_solids,
                             elapsed.as_secs_f32(),
                             path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
                         ));
