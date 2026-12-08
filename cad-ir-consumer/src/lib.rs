@@ -98,9 +98,9 @@ pub struct ConsumedExactGeometry {
     pub hybrid_mapping: Option<HybridMappingStats>,
     /// Geometry-local OCCT solids restored by the sole IR consumer from an
     /// explicitly retained native B-Rep payload. Stored only on the first
-    /// placed reference for a GeometryId; apply this record's transform only
-    /// when this is that canonical reference. Other instances share geometry_id
-    /// and retain their own world_transform, without duplicating the B-Rep.
+    /// placed reference for a GeometryId. The solids are not pre-transformed:
+    /// apply the world_transform of whichever placed reference is being used.
+    /// Other instances share geometry_id without duplicating the B-Rep.
     /// Empty when only topology descriptors are available.
     pub occt_solids: Vec<Solid>,
 }
