@@ -7,14 +7,20 @@ use std::collections::HashMap;
 
 use cadrum::{Color, DVec3, Mesh};
 use mycad_ir::{
-    Document, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
-    Transform, UnitSystem, ValidationError,
+    Document, GeometryId, MaterialId, NodeId, Property, RelationshipKind,
+    RelationshipTarget, SourceFormat, SourceId, Transform, UnitSystem, ValidationError,
 };
 use mycad_ir::products::{OccurrenceId, ProductDefinitionId};
 
 #[derive(Clone, Copy)]
 pub enum ConsumedModelRef {
-    Node { node_id: NodeId, geometry_id: GeometryId },
+    Node {
+        /// Concrete node occurrence used for selection and visibility.
+        node_id: NodeId,
+        /// Definition node supplying geometry when this is an expanded instance.
+        definition_node_id: Option<NodeId>,
+        geometry_id: GeometryId,
+    },
     Occurrence {
         occurrence_id: OccurrenceId,
         definition_id: ProductDefinitionId,
@@ -101,6 +107,8 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
                 &Transform::IDENTITY,
                 &mut Vec::new(),
                 &mut Vec::new(),
+                &mut HashSet::new(),
+                None,
                 &mut scene,
             );
         }
@@ -222,12 +230,44 @@ fn materialize_mesh(
     ))
 }
 
+fn material_association_for_node(document: &Document, node_id: NodeId) -> Option<MaterialId> {
+    document.relationships.iter()
+        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
+        .find_map(|relationship| {
+            let has_node = relationship.endpoints.iter().any(|endpoint| {
+                endpoint.target == RelationshipTarget::Node(node_id)
+            });
+            if !has_node { return None; }
+            relationship.endpoints.iter().find_map(|endpoint| match endpoint.target {
+                RelationshipTarget::Material(material_id) => Some(material_id),
+                _ => None,
+            })
+        })
+}
+
+fn material_association_for_geometry(document: &Document, geometry_id: GeometryId) -> Option<MaterialId> {
+    document.relationships.iter()
+        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
+        .find_map(|relationship| {
+            let has_geometry = relationship.endpoints.iter().any(|endpoint| {
+                endpoint.target == RelationshipTarget::Geometry(geometry_id)
+            });
+            if !has_geometry { return None; }
+            relationship.endpoints.iter().find_map(|endpoint| match endpoint.target {
+                RelationshipTarget::Material(material_id) => Some(material_id),
+                _ => None,
+            })
+        })
+}
+
 fn visit_node(
     document: &Document,
     node_id: NodeId,
     parent_transform: &Transform,
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
+    active_definitions: &mut HashSet<NodeId>,
+    instance_owner: Option<NodeId>,
     scene: &mut ConsumedScene,
 ) {
     let Some(node) = document.nodes.get(&node_id) else {
@@ -241,30 +281,41 @@ fn visit_node(
         |source| format!("{}:{}", source.namespace, source.value),
     ));
 
+    let display_node_id = instance_owner.unwrap_or(node_id);
+    let display_node = document.nodes.get(&display_node_id).unwrap_or(node);
+
     for geometry_id in &node.geometries {
         let Some(geometry) = document.geometries.get(geometry_id) else { continue; };
-        let geometry_material = geometry.material;
         let Some((mesh, bounds)) = materialize_mesh(
             document,
             *geometry_id,
             &world_transform,
             scene,
-            |triangle| geometry.data.mesh()
-                .and_then(|data| data.triangle_materials.get(triangle).copied().flatten())
-                .or(geometry_material),
+            |triangle| {
+                let triangle_material = geometry.data.mesh()
+                    .and_then(|data| data.triangle_materials.get(triangle).copied().flatten());
+                triangle_material
+                    .or_else(|| material_association_for_node(document, display_node_id))
+                    .or_else(|| material_association_for_node(document, node_id))
+                    .or(geometry.material)
+                    .or_else(|| material_association_for_geometry(document, *geometry_id))
+            },
         ) else { continue; };
 
         scene.models.push(ConsumedModel {
             identity: ConsumedModelRef::Node {
-                node_id,
+                node_id: display_node_id,
+                definition_node_id: instance_owner.map(|_| node_id),
                 geometry_id: *geometry_id,
             },
             hierarchy: hierarchy.clone(),
             hierarchy_keys: hierarchy_keys.clone(),
             name: geometry.name.clone().unwrap_or_else(|| node.name.clone()),
             bounds,
-            source_id: geometry.source_id.clone().or_else(|| node.source_id.clone()),
-            node_properties: node.properties.clone(),
+            source_id: geometry.source_id.clone()
+                .or_else(|| node.source_id.clone())
+                .or_else(|| display_node.source_id.clone()),
+            node_properties: display_node.properties.clone(),
             occurrence_properties: Vec::new(),
             geometry_properties: geometry.properties.clone(),
             definition_part_number: None,
@@ -273,8 +324,41 @@ fn visit_node(
         });
     }
 
+    // Legacy node-level reusable definitions are still part of the common IR
+    // contract. Expand them at the concrete occurrence transform while keeping
+    // the occurrence node as the selectable identity.
+    if let Some(definition_id) = node.instance_of {
+        if active_definitions.insert(definition_id) {
+            visit_node(
+                document,
+                definition_id,
+                &world_transform,
+                hierarchy,
+                hierarchy_keys,
+                active_definitions,
+                Some(display_node_id),
+                scene,
+            );
+            active_definitions.remove(&definition_id);
+        } else {
+            scene.diagnostics.push(format!(
+                "Node instance cycle detected at {:?} -> {:?}; recursive expansion stopped.",
+                node_id, definition_id,
+            ));
+        }
+    }
+
     for child in &node.children {
-        visit_node(document, *child, &world_transform, hierarchy, hierarchy_keys, scene);
+        visit_node(
+            document,
+            *child,
+            &world_transform,
+            hierarchy,
+            hierarchy_keys,
+            active_definitions,
+            instance_owner,
+            scene,
+        );
     }
     hierarchy.pop();
     hierarchy_keys.pop();
