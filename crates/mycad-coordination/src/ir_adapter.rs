@@ -346,7 +346,7 @@ mod ir_occurrence_tests{
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
-        let mut doc=Document::new(SourceDocument{format:SourceFormat::InventorIam,file_name:"assembly.iam".into(),source_path:None,source_version:None});
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::Unknown,file_name:"assembly.iam".into(),source_path:None,source_version:None});
         doc.units=UnitSystem::Millimeter;
         doc.geometries.insert(GeometryId(7),Geometry{
             source_id:None,material:None,name:Some("Bracket".into()),
@@ -566,7 +566,7 @@ mod ir_occurrence_tests{
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
-        let mut doc=Document::new(SourceDocument{format:SourceFormat::InventorIam,file_name:"assembly.iam".into(),source_path:None,source_version:None});
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::Unknown,file_name:"assembly.iam".into(),source_path:None,source_version:None});
         doc.units=UnitSystem::Millimeter;
         doc.geometries.insert(GeometryId(7),Geometry{
             source_id:None,material:None,name:Some("Bracket".into()),
@@ -796,7 +796,7 @@ mod ir_occurrence_tests{
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
-        let mut doc=Document::new(SourceDocument{format:SourceFormat::InventorIam,file_name:"assembly.iam".into(),source_path:None,source_version:None});
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::Unknown,file_name:"assembly.iam".into(),source_path:None,source_version:None});
         doc.units=UnitSystem::Millimeter;
         doc.geometries.insert(GeometryId(7),Geometry{
             source_id:None,material:None,name:Some("Bracket".into()),
@@ -1016,7 +1016,7 @@ mod ir_occurrence_tests{
 
     #[test]
     fn occurrence_mesh_uses_document_world_transform(){
-        let mut doc=Document::new(SourceDocument{format:SourceFormat::InventorIam,file_name:"assembly.iam".into(),source_path:None,source_version:None});
+        let mut doc=Document::new(SourceDocument{format:SourceFormat::Unknown,file_name:"assembly.iam".into(),source_path:None,source_version:None});
         doc.units=UnitSystem::Millimeter;
         doc.geometries.insert(GeometryId(7),Geometry{
             source_id:None,material:None,name:Some("Bracket".into()),
