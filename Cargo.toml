@@ -42,7 +42,6 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 rfd = "0.18.0"
 cadrum = { workspace = true }
 mycad-ir = { workspace = true }
-mycad-import-types = { path = "crates/mycad-import-types" }
 mycad-ir-consumer = { path = "crates/mycad-ir-consumer" }
 mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
