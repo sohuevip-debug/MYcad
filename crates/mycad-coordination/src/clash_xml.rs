@@ -68,6 +68,63 @@ pub fn serialize_navisworks_clash_report_xml(matrix:&ClashMatrix,models:&[ModelG
     out.push_str("</classtests></batchtest></exchange>");out
 }
 
+
+fn child<'a,'input>(node:roxmltree::Node<'a,'input>,name:&str)->Option<roxmltree::Node<'a,'input>>{
+    node.children().find(|n|n.is_element()&&n.tag_name().name().eq_ignore_ascii_case(name))
+}
+fn parse_f64(value:Option<&str>)->Option<f64>{let v=value?.parse::<f64>().ok()?;v.is_finite().then_some(v)}
+fn object_model_index(object:roxmltree::Node<'_,'_>,models:&[ModelGeometry<'_>],metadata:&[crate::clash::ClashElementMetadata])->Option<usize>{
+    if let Some(guid)=child(object,"smartpath").and_then(|n|child(n,"guid")).and_then(|n|n.text()){
+        if let Some(i)=metadata.iter().position(|m|m.ifc_guid.as_deref()==Some(guid)){return Some(i);}
+    }
+    let path=child(object,"pathlink").map(|n|n.children().filter(|x|x.is_element()&&x.tag_name().name().eq_ignore_ascii_case("node")).filter_map(|x|x.text()).collect::<Vec<_>>()).unwrap_or_default();
+    let last=path.last().copied()?;
+    models.iter().enumerate().find(|(_,m)|m.name.eq_ignore_ascii_case(last))
+        .or_else(||models.iter().enumerate().find(|(_,m)|m.hierarchy_keys.iter().any(|k|k.eq_ignore_ascii_case(last))))
+        .map(|(i,_)|i)
+}
+fn object_triangle_index(object:roxmltree::Node<'_,'_>)->Option<usize>{
+    object.descendants().find(|n|n.is_element()&&n.tag_name().name().eq_ignore_ascii_case("objectattribute")
+        &&child(*n,"name").and_then(|x|x.text()).is_some_and(|v|v.eq_ignore_ascii_case("MYcad Triangle Index")))
+        .and_then(|n|child(n,"value")).and_then(|n|n.text()).and_then(|v|v.parse().ok())
+}
+/// Read Navisworks Clash Report XML. Source IFC GUIDs are preferred for object
+/// mapping; path-link node names provide a fallback when the source has no IFC identity.
+pub fn parse_navisworks_clash_report_xml(xml:&str,models:&[ModelGeometry<'_>],metadata:&[crate::clash::ClashElementMetadata])->Result<ClashMatrix,String>{
+    let doc=roxmltree::Document::parse(xml).map_err(|e|format!("Clash XML parse error: {e}"))?;
+    let root=doc.root_element();
+    let name=root.descendants().find(|n|n.is_element()&&n.tag_name().name().eq_ignore_ascii_case("batchtest"))
+        .and_then(|n|n.attribute("name")).unwrap_or("Navisworks Clash Report").to_string();
+    let mut matrix=ClashMatrix::new(name);
+    for test in root.descendants().filter(|n|n.is_element()&&n.tag_name().name().eq_ignore_ascii_case("classtest")){
+        let test_name=test.attribute("name").unwrap_or("Clash Test");
+        let split=test_name.split_once(" vs ");
+        let a=child(test,"selectiona").and_then(|n|n.attribute("name")).or_else(||split.map(|x|x.0)).unwrap_or("Selection A").to_string();
+        let b=child(test,"selectionb").and_then(|n|n.attribute("name")).or_else(||split.map(|x|x.1)).unwrap_or("Selection B").to_string();
+        let test_type=match test.attribute("testtype").unwrap_or("hard").to_ascii_lowercase().as_str(){
+            "clearance"=>crate::clash::ClashTestType::Clearance,"duplicates"|"duplicate"=>crate::clash::ClashTestType::Duplicates,
+            "conservative"=>crate::clash::ClashTestType::Conservative,_=>crate::clash::ClashTestType::Hard};
+        let tolerance=parse_f64(test.attribute("tolerance")).unwrap_or(0.001).max(0.0);
+        let mut cell=crate::clash_workflow::ClashMatrixCell::new(&a,&b,test_type,tolerance);
+        cell.enabled=!test.attribute("status").is_some_and(|v|v.eq_ignore_ascii_case("disabled"));
+        if let Some(results)=child(test,"clashresults"){
+            for result in results.descendants().filter(|n|n.is_element()&&n.tag_name().name().eq_ignore_ascii_case("clashresult")){
+                let objects=child(result,"clashobjects").map(|n|n.children().filter(|x|x.is_element()&&x.tag_name().name().eq_ignore_ascii_case("clashobject")).collect::<Vec<_>>()).unwrap_or_default();
+                if objects.len()<2{continue;}
+                let (Some(model_a),Some(model_b))=(object_model_index(objects[0],models,metadata),object_model_index(objects[1],models,metadata))else{continue;};
+                if model_a==model_b{continue;}
+                let point_node=child(result,"clashpoint").and_then(|n|child(n,"pos3f"));
+                let point=crate::Vec3::new(parse_f64(point_node.and_then(|n|n.attribute("x"))).unwrap_or(0.0),parse_f64(point_node.and_then(|n|n.attribute("y"))).unwrap_or(0.0),parse_f64(point_node.and_then(|n|n.attribute("z"))).unwrap_or(0.0));
+                let distance=parse_f64(result.attribute("distance")).unwrap_or(0.0);
+                cell.results.push(crate::clash::ClashPairResult{model_a,model_b,triangle_a:object_triangle_index(objects[0]),triangle_b:object_triangle_index(objects[1]),point,distance,test_type});
+            }
+        }
+        for discipline in [&a,&b]{if !matrix.disciplines.iter().any(|d|d.name==*discipline){matrix.add_discipline(crate::clash_workflow::ClashDiscipline{name:discipline.clone(),..Default::default()});}}
+        matrix.cells.push(cell);
+    }
+    Ok(matrix)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
