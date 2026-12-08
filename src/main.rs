@@ -4,12 +4,18 @@ use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
+use mycad_coordination::{
+    ModelGeometry,
+    bcf::{BcfTopic, export_bcf21},
+    export::{export_glb, export_html, export_obj},
+    ifc::export_ifc4,
+};
 
 
 fn startup_log(message: &str) {
@@ -1320,6 +1326,70 @@ impl MyCadApp {
         }
     }
 
+    fn export_coordination(&mut self, format: &str) {
+        if self.pending_load.is_some() {
+            self.status = "模型仍在加载，请等待加载完成后再导出".into();
+            return;
+        }
+        if self.models.is_empty() || self.meshes.is_empty() {
+            self.status = "没有可导出的三角网格".into();
+            return;
+        }
+        let (extension, filter, filename) = match format {
+            "OBJ" => ("obj", "Wavefront OBJ", "model.obj"),
+            "GLB" => ("glb", "glTF Binary", "model.glb"),
+            "HTML" => ("html", "HTML 模型查看器", "model.html"),
+            "IFC" => ("ifc", "IFC4 模型", "model.ifc"),
+            "BCF" => ("bcf", "BCF 2.1 问题包", "coordination.bcf"),
+            _ => {
+                self.status = format!("不支持的导出格式：{format}");
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter, &[extension])
+            .set_file_name(filename)
+            .save_file()
+        else {
+            return;
+        };
+
+        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
+            .map(|(item, mesh)| ModelGeometry::from_parts(
+                &item.name, &item.hierarchy_keys, item.bounds, mesh
+            ))
+            .collect();
+        let payload: Result<Vec<u8>, String> = match format {
+            "OBJ" => export_obj(&views).map(String::into_bytes),
+            "GLB" => export_glb(&views),
+            "HTML" => export_html(&views).map(String::into_bytes),
+            "IFC" => export_ifc4(&views, "MYcad").map(String::into_bytes),
+            "BCF" => {
+                let topic = BcfTopic::issue(
+                    "MYcad Coordination Review",
+                    "Exported from the current MYcad model. Component GUID mapping will be added when source importers expose stable IFC identities."
+                );
+                export_bcf21(&[topic], "MYcad")
+            }
+            _ => unreachable!(),
+        };
+        let result = payload.and_then(|bytes| {
+            let mut file = File::create(&path).map_err(|e| format!("无法创建导出文件：{e}"))?;
+            file.write_all(&bytes).map_err(|e| format!("写入导出文件失败：{e}"))?;
+            Ok(bytes.len())
+        });
+        match result {
+            Ok(size) => {
+                self.status = format!("{format} 导出完成：{} bytes", size);
+                self.log(format!("{format} 导出完成：{}（{} bytes）", path.display(), size));
+            }
+            Err(error) => {
+                self.status = format!("{format} 导出失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn save_step(&mut self) {
         if let Some(path) = self.current_file.clone() {
             self.write_step(path);
@@ -2174,6 +2244,13 @@ impl eframe::App for MyCadApp {
                                         }
                                         ui.label(egui::RichText::new("文件").size(10.0).color(Color32::from_rgb(145, 155, 170)));
                                     });
+                                    ui.separator();
+                                    for (label, format) in [("OBJ", "OBJ"), ("GLB", "GLB"), ("HTML", "HTML"), ("IFC", "IFC"), ("BCF", "BCF")] {
+                                        if ui.add_sized([55.0, 43.0], egui::Button::new(label))
+                                            .on_hover_text(format!("导出 {format} 协调模型")).clicked() {
+                                            self.export_coordination(format);
+                                        }
+                                    }
                                 }
                             }
                             1 => {
