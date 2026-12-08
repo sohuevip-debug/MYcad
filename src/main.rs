@@ -3662,9 +3662,10 @@ impl eframe::App for MyCadApp {
                                             }
                                         }
                                     }
-                                    if let Some(document) = self.ir_document.as_deref() {
-                                        if let Some(geometry) = document.geometries.get(&exact.geometry_id) {
-                                            match &geometry.data {
+                                }
+                                if let Some(document) = self.ir_document.as_deref() {
+                                    if let Some(geometry) = document.geometries.get(&exact.geometry_id) {
+                                        match &geometry.data {
                                                 cad_ir::GeometryData::BRep(brep)
                                                 | cad_ir::GeometryData::Hybrid { brep, .. } => {
                                                     egui::CollapsingHeader::new(format!("IR B-Rep 面明细（{}）", brep.faces.len()))
@@ -3745,7 +3746,6 @@ impl eframe::App for MyCadApp {
                                                         });
                                                 }
                                                 _ => {}
-                                            }
                                         }
                                     }
                                 }
