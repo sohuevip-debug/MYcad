@@ -2574,7 +2574,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "模型", "视图", "漫游", "协调"].iter().enumerate() {
+                        for (index, label) in ["文件", "模型", "视图", "漫游", "协同"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
                                 [58.0, 27.0],
