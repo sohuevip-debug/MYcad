@@ -1,4 +1,7 @@
 //! Geometry analysis primitives ported from the NwcIO Compatibility design.
+//! Analysis operates on borrowed mesh views; cad-IR metadata projections preserve
+//! source identity, occurrence properties and placement for compatibility workflows.
+
 pub mod timeliner;
 pub mod timeliner_exchange;
 pub mod export;
@@ -10,8 +13,6 @@ pub mod clash_xml;
 pub mod revision_diff;
 pub mod measure;
 pub mod ir_adapter;
-//! Analysis operates on borrowed mesh views; cad-IR metadata projections preserve
-//! source identity, occurrence properties and placement for compatibility workflows.
 
 pub use cad_ir;
 
