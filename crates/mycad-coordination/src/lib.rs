@@ -779,6 +779,49 @@ pub fn clash_contact_details(models:&[ModelGeometry<'_>],clashes:&[ClashResult])
     }).collect()
 }
 
+/// One renderable line belonging to a clash marker. Source IDs are retained so
+/// viewport picking can navigate back to the original model faces.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ClashMarkerLineKind { CrossAxis, NormalHint }
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct ClashMarkerLine {
+    pub start:Vec3,
+    pub end:Vec3,
+    pub model_a:usize,
+    pub model_b:usize,
+    pub triangle_a:usize,
+    pub triangle_b:usize,
+    pub kind:ClashMarkerLineKind,
+}
+/// Builds a compact viewport overlay from clash contacts. The three-axis cross
+/// is orientation independent; the optional normal hint is only a source-face
+/// orientation cue and must not be interpreted as penetration depth/direction.
+pub fn build_clash_marker_lines(details:&[ClashContactDetail],half_size:f64,include_normal_hint:bool)->Vec<ClashMarkerLine>{
+    let size=if half_size.is_finite()&&half_size>1e-9{half_size}else{0.01};
+    let mut lines=Vec::with_capacity(details.len()*(if include_normal_hint{4}else{3}));
+    for detail in details {
+        if !detail.point.finite(){continue;}
+        let axes=[Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0),Vec3::new(0.0,0.0,1.0)];
+        for axis in axes {
+            lines.push(ClashMarkerLine{
+                start:detail.point-axis*size,end:detail.point+axis*size,
+                model_a:detail.model_a,model_b:detail.model_b,
+                triangle_a:detail.triangle_a,triangle_b:detail.triangle_b,
+                kind:ClashMarkerLineKind::CrossAxis,
+            });
+        }
+        if include_normal_hint&&detail.bisector_normal.finite()&&detail.bisector_normal.length_squared()>1e-20 {
+            lines.push(ClashMarkerLine{
+                start:detail.point,end:detail.point+detail.bisector_normal.normalized()*size*1.5,
+                model_a:detail.model_a,model_b:detail.model_b,
+                triangle_a:detail.triangle_a,triangle_b:detail.triangle_b,
+                kind:ClashMarkerLineKind::NormalHint,
+            });
+        }
+    }
+    lines
+}
+
 /// Spatially grouped clash contacts for a model pair. The representative point
 /// is the arithmetic mean of contact points in the cluster; source triangle pairs
 /// remain available for highlighting and diagnostics.
