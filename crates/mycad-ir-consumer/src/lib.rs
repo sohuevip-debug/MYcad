@@ -34,6 +34,8 @@ pub struct ConsumedModel {
     pub hierarchy: Vec<String>,
     pub hierarchy_keys: Vec<String>,
     pub name: String,
+    pub visible: bool,
+    pub suppressed: bool,
     pub bounds: [DVec3; 2],
     pub source_id: Option<SourceId>,
     pub node_properties: Vec<Property>,
@@ -311,6 +313,8 @@ fn visit_node(
             hierarchy: hierarchy.clone(),
             hierarchy_keys: hierarchy_keys.clone(),
             name: geometry.name.clone().unwrap_or_else(|| node.name.clone()),
+            visible: true,
+            suppressed: false,
             bounds,
             source_id: geometry.source_id.clone()
                 .or_else(|| node.source_id.clone())
@@ -379,9 +383,7 @@ fn visit_occurrence(
         scene.diagnostics.push(format!("IR occurrence {:?} has no resolvable effective state", occurrence_id));
         return;
     };
-    if !state.is_displayable() {
-        return;
-    }
+    let effective_visible = state.visible && !state.suppressed;
     let Some(definition) = document.product_definitions.iter()
         .find(|item| item.id == occurrence.definition)
     else {
@@ -433,6 +435,8 @@ fn visit_occurrence(
                 .or_else(|| occurrence.name.clone())
                 .or_else(|| definition.name.clone())
                 .unwrap_or_else(|| format!("Geometry {}", geometry_id.0)),
+            visible: effective_visible,
+            suppressed: state.suppressed,
             bounds,
             source_id: occurrence.source_id.clone()
                 .or_else(|| definition.source_id.clone())
