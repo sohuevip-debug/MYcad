@@ -1493,7 +1493,7 @@ impl MyCadApp {
             direction: [forward.x, forward.y, forward.z],
             up: [camera_up.x, camera_up.y, camera_up.z],
             field_of_view: 45.0,
-            aspect_ratio: self.last_aspect.max(0.01) as f64,
+            aspect_ratio: if self.last_aspect.is_finite() && self.last_aspect > 0.01 { self.last_aspect as f64 } else { 16.0 / 9.0 },
         };
         let result = export_bcf21(&[topic], "MYcad").and_then(|bytes| {
             let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
@@ -2768,9 +2768,7 @@ impl eframe::App for MyCadApp {
                                         }
                                         if ui.small_button("A").on_hover_text("定位到构件 A").clicked() {
                                             self.selected_clash_pair = Some(index);
-                                            self.mark_all_models_dirty();
-                                            self.geometry_dirty = true;
-                                            self.render_dirty = true;
+                                            clash_selection_changed = true;
                                             focus_model = Some(pair.model_a);
                                         }
                                         if ui.small_button("B").on_hover_text("定位到构件 B").clicked() {
