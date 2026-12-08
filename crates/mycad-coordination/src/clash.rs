@@ -8,6 +8,7 @@ pub enum ClashTestType { #[default] Hard, Clearance, Duplicates, Conservative }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClashElementMetadata {
     pub model_name: Option<String>,
+    pub ifc_guid: Option<String>,
     pub layer: Option<String>,
     pub group_key: Option<String>,
     pub properties: BTreeMap<String, String>,
