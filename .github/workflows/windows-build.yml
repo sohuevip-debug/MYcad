@@ -1,6 +1,11 @@
 name: Navifuse Windows x64 Build
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.toml
   workflow_dispatch:
     inputs:
       build_reason:
