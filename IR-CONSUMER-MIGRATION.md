@@ -43,8 +43,8 @@ single OCCT / viewport hand-off
 | Legacy `mycad-import-types` | Removed | No active importer or coordination crate needs the legacy DTO; the abandoned cadmpeg importer and the package have both been removed. |
 | STEP | Not yet unified | `open_step` remains on the separate OCCT path; it must become a parser-to-IR adapter and converge on the same consumer. |
 | Mesh consumer | Implemented | The current consumer materializes Mesh data for the viewport. |
-| B-Rep consumer | Incomplete | IR carries kernel-neutral B-Rep topology, but the Navifuse consumer does not yet construct/pass an OCCT exact shape from it. |
-| Hybrid consumer | Incomplete | IR carries Mesh + B-Rep on one GeometryId and explicit correspondence maps; current consumer only materializes the mesh side and does not hand exact topology to OCCT. |
+| B-Rep consumer | Handoff inventory implemented; OCCT Shape construction incomplete | The single consumer now emits placed exact-geometry references keyed by GeometryId, preserving world transform, known unit scale and B-Rep topology counts. The frontend retains these references alongside the original Document. This is not yet an OCCT TopoDS_Shape. |
+| Hybrid consumer | Handoff inventory implemented; OCCT Shape construction incomplete | The single consumer emits Hybrid references and reports triangle/vertex/edge mapping coverage. The display mesh continues through the existing mesh path; exact topology remains in the retained Document. The consumer does not fabricate missing mappings or claim the exact side is already an OCCT shape. |
 
 ## Important fidelity boundaries
 
@@ -58,11 +58,12 @@ single OCCT / viewport hand-off
 
 ## Remaining work, in order
 
-1. Complete the single consumer's B-Rep and Hybrid OCCT hand-off, reusing the existing cad-IR topology schema and its mappings; do not add another bridge or consumer.
-2. Convert STEP assembly hierarchy, reusable definitions, placements, materials and exact geometry into `cad_ir::Document`; route it through the same consumer instead of the long-term separate STEP display path.
-3. Review the RVT GLB-to-IR mapping against representative RVT/GLB fixtures, especially transform composition, repeated mesh instances, material assignment and unit orientation.
-4. Audit the remaining active parser adapters against their declared IR capabilities and preserve unsupported source data as explicit diagnostics/native attributes rather than fabricating geometry.
-5. Perform real-file validation and compile only after explicit user authorization.
+1. Implement the actual OCCT shape-construction backend for B-Rep references emitted by the single consumer, reusing the existing cad-IR topology descriptors; do not add another bridge or consumer.
+2. Extend the same OCCT hand-off to Hybrid while preserving its explicit mesh-to-topology maps and current mesh display path.
+3. Convert STEP assembly hierarchy, reusable definitions, placements, materials and exact geometry into `cad_ir::Document`; route it through the same consumer instead of the long-term separate STEP display path.
+4. Review the RVT GLB-to-IR mapping against representative RVT/GLB fixtures, especially transform composition, repeated mesh instances, material assignment and unit orientation.
+5. Audit the remaining active parser adapters against their declared IR capabilities and preserve unsupported source data as explicit diagnostics/native attributes rather than fabricating geometry.
+6. Perform real-file validation and compile only after explicit user authorization.
 
 ## Verification boundary
 
