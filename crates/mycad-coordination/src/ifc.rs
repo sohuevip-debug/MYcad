@@ -1,0 +1,165 @@
+//! IFC4 tessellated coordination export.
+//! Each imported mesh becomes an IfcBuildingElementProxy with an
+//! IfcTriangulatedFaceSet representation in project metres.
+
+use crate::ModelGeometry;
+
+fn step_string(value: &str) -> String {
+    let mut out = String::from("'");
+    for ch in value.chars() {
+        match ch {
+            '\'' => out.push_str("''"),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn step_number(value: f64) -> String {
+    let mut text = format!("{value:.9}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text
+    } else if !text.contains('.') {
+        format!("{text}.")
+    } else {
+        text
+    }
+}
+
+fn guid(index: u128) -> String {
+    const ALPHABET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+    let value = 0x4d594341440000000000000000000000u128.wrapping_add(index);
+    let mut out = String::with_capacity(22);
+    for group in 0..22 {
+        let shift = 128usize.saturating_sub((group + 1) * 6);
+        let chunk = if shift == 0 {
+            (value & 0x3f) as usize
+        } else if shift < 128 {
+            ((value >> shift) & 0x3f) as usize
+        } else {
+            0
+        };
+        out.push(ALPHABET[chunk] as char);
+    }
+    out
+}
+
+fn emit(out: &mut String, id: &mut usize, entity: &str) -> usize {
+    let current = *id;
+    *id += 1;
+    out.push_str(&format!("#{current}={entity};\n"));
+    current
+}
+
+fn validate(model: &ModelGeometry<'_>) -> Result<(), String> {
+    if model.indices.len() % 3 != 0 {
+        return Err(format!("模型 '{}' 的索引数量不是三角形的整数倍", model.name));
+    }
+    if model.vertices.iter().any(|p| !p.is_finite()) {
+        return Err(format!("模型 '{}' 含非有限坐标", model.name));
+    }
+    if model.indices.iter().any(|&i| i >= model.vertices.len()) {
+        return Err(format!("模型 '{}' 含越界索引", model.name));
+    }
+    Ok(())
+}
+
+/// Export meshes as IFC4 tessellated building element proxies.
+/// Coordinates are assumed to be metres, matching MYcad's shared geometry units.
+pub fn export_ifc4(models: &[ModelGeometry<'_>], project_name: &str) -> Result<String, String> {
+    let mut out = String::from(
+        "ISO-10303-21;\nHEADER;\n\
+         FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\n\
+         FILE_NAME('MYcad.ifc','2026-12-08T00:00:00',('MYcad'),('MYcad'),'MYcad','MYcad','');\n\
+         FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
+    );
+    let mut id = 1usize;
+    let person = emit(&mut out, &mut id, "IFCPERSON($,$,'MYcad',$,$,$,$,$)");
+    let org = emit(&mut out, &mut id, "IFCORGANIZATION($,'MYcad',$,$,$)");
+    let person_org = emit(&mut out, &mut id, &format!("IFCPERSONANDORGANIZATION(#{person},#{org},$)"));
+    let app = emit(&mut out, &mut id, &format!("IFCAPPLICATION(#{org},'0.1','MYcad','MYCAD')"));
+    let owner = emit(&mut out, &mut id, &format!("IFCOWNERHISTORY(#{person_org},#{app},$,.ADDED.,$,$,$,0)"));
+    let length_unit = emit(&mut out, &mut id, "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
+    let units = emit(&mut out, &mut id, &format!("IFCUNITASSIGNMENT((#{length_unit}))"));
+    let origin = emit(&mut out, &mut id, "IFCCARTESIANPOINT((0.,0.,0.))");
+    let axis = emit(&mut out, &mut id, &format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
+    let context = emit(&mut out, &mut id, &format!("IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#{axis},$)"));
+    let project = emit(&mut out, &mut id, &format!(
+        "IFCPROJECT('{}',#{owner},{},$,$,$,$,(#{context}),#{units})",
+        guid(1), step_string(project_name)
+    ));
+    let placement = emit(&mut out, &mut id, &format!("IFCLOCALPLACEMENT($,#{axis})"));
+    let site = emit(&mut out, &mut id, &format!(
+        "IFCSITE('{}',#{owner},'MYcad Site',$,$,#{placement},$,$,.ELEMENT.,$,$,$,$,$)",
+        guid(2)
+    ));
+    emit(&mut out, &mut id, &format!(
+        "IFCRELAGGREGATES('{}',#{owner},$,$,#{project},(#{site}))", guid(3)
+    ));
+    let building = emit(&mut out, &mut id, &format!(
+        "IFCBUILDING('{}',#{owner},'MYcad Building',$,$,#{placement},$,$,.ELEMENT.,$,$,$)",
+        guid(4)
+    ));
+    emit(&mut out, &mut id, &format!(
+        "IFCRELAGGREGATES('{}',#{owner},$,$,#{site},(#{building}))", guid(5)
+    ));
+    let storey = emit(&mut out, &mut id, &format!(
+        "IFCBUILDINGSTOREY('{}',#{owner},'Default Storey',$,$,#{placement},$,$,.ELEMENT.,0.)",
+        guid(6)
+    ));
+    emit(&mut out, &mut id, &format!(
+        "IFCRELAGGREGATES('{}',#{owner},$,$,#{building},(#{storey}))", guid(7)
+    ));
+
+    let mut products = Vec::new();
+    for (index, model) in models.iter().enumerate() {
+        validate(model)?;
+        if model.indices.is_empty() || model.vertices.is_empty() {
+            continue;
+        }
+        let mut points = String::new();
+        for (i, p) in model.vertices.iter().enumerate() {
+            if i != 0 { points.push(','); }
+            points.push_str(&format!(
+                "({},{},{})",
+                step_number(p.x), step_number(p.y), step_number(p.z)
+            ));
+        }
+        let coordinates = emit(&mut out, &mut id, &format!("IFCCARTESIANPOINTLIST3D(({points}))"));
+        let mut faces = String::new();
+        for (i, tri) in model.indices.chunks_exact(3).enumerate() {
+            if i != 0 { faces.push(','); }
+            faces.push_str(&format!("({},{},{})", tri[0] + 1, tri[1] + 1, tri[2] + 1));
+        }
+        let face_set = emit(&mut out, &mut id, &format!(
+            "IFCTRIANGULATEDFACESET(#{coordinates},$,.T.,({faces}),$)"
+        ));
+        let shape = emit(&mut out, &mut id, &format!(
+            "IFCSHAPEREPRESENTATION(#{context},'Body','Tessellation',(#{face_set}))"
+        ));
+        let product_shape = emit(&mut out, &mut id, &format!(
+            "IFCPRODUCTDEFINITIONSHAPE($,$,(#{shape}))"
+        ));
+        let name = step_string(if model.name.trim().is_empty() { "Unnamed" } else { model.name });
+        let product = emit(&mut out, &mut id, &format!(
+            "IFCBUILDINGELEMENTPROXY('{}',#{owner},{name},$,$,#{placement},#{product_shape},$,.NOTDEFINED.)",
+            guid(100 + index as u128)
+        ));
+        products.push(product);
+    }
+
+    if !products.is_empty() {
+        let refs = products.iter().map(|p| format!("#{p}")).collect::<Vec<_>>().join(",");
+        emit(&mut out, &mut id, &format!(
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',#{owner},$,$,({refs}),#{storey})",
+            guid(8)
+        ));
+    }
+    out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    Ok(out)
+}
