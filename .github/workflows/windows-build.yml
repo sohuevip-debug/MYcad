@@ -1,0 +1,75 @@
+name: Navifuse Windows x64 Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_reason:
+        description: "Optional note for this manual build"
+        required: false
+        type: string
+        default: "Manual build"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: navifuse-windows-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-x64:
+    name: Build Navifuse (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain and cache
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Show build environment
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          rustup show
+
+      - name: Build release executable
+        run: cargo build --workspace --release --bin navifuse
+
+      - name: Prepare build output
+        shell: pwsh
+        env:
+          BUILD_REASON: ${{ inputs.build_reason }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target/release/navifuse.exe"
+          if (!(Test-Path $exe)) {
+            throw "Expected executable was not produced: $exe"
+          }
+
+          New-Item -ItemType Directory -Force -Path "navifuse" | Out-Null
+          Copy-Item $exe "navifuse/navifuse.exe" -Force
+
+          @(
+            "Product: Navifuse"
+            "Target: x86_64-pc-windows-msvc"
+            "Profile: release"
+            "Commit: ${{ github.sha }}"
+            "Branch: ${{ github.ref_name }}"
+            "Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            "Build reason: $env:BUILD_REASON"
+            "Built at (UTC): $([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+          ) | Set-Content -Path "navifuse/BUILD_INFO.txt" -Encoding utf8
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Navifuse-Windows-x86_64
+          path: |
+            navifuse/navifuse.exe
+            navifuse/BUILD_INFO.txt
+          if-no-files-found: error
+          retention-days: 14
