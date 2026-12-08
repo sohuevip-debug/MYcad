@@ -856,7 +856,7 @@ pub fn section_models_closed(
         let cap_results:Vec<Result<SectionCap,SectionCapError>>=
             cap_attempts.iter().map(|attempt|attempt.result.clone()).collect();
         let geometry=assemble_closed_section_geometry(
-            &section.clipped,&cap_results,-plane.normal,
+            &section.clipped,&cap_results,plane.normal * -1.0,
         );
         ModelClosedSectionResult{
             model_index:section.model_index,
