@@ -289,14 +289,11 @@ fn record_exact_geometry(
     };
 
     let payload_state = occt_brep_payload(document, geometry_id);
-    let has_native_payload = matches!(payload_state, Ok(Some(_)));
+    let has_native_payload = matches!(&payload_state, Ok(Some(_)));
     let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
-    if let Err(reason) = payload_state {
-        scene.diagnostics.push(format!(
-            "Geometry {:?} has an unusable occt.brep/brep_bin attribute: {}. Exact OCCT geometry was not restored.",
-            geometry_id, reason
-        ));
-    } else if !has_native_payload && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid) {
+    if matches!(&payload_state, Ok(None))
+        && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid)
+    {
         scene.diagnostics.push(format!(
             "Geometry {:?} contains kernel-neutral {:?} topology ({} faces, {} edges) but no occt.brep/brep_bin payload. The consumer retains the IR topology; it does not fabricate an OCCT Solid from incomplete or unverified kernel data.",
             geometry_id,
