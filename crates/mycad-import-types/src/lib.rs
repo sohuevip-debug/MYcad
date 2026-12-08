@@ -1,5 +1,5 @@
 use cadrum::{DVec3, Mesh};
-use mycad_ir::{
+use cad_ir::{
     Diagnostic, DiagnosticSeverity, Document, EdgeKind, Geometry, GeometryData,
     GeometryId, Material, MaterialId, MeshEdge, MeshQuality, Node, NodeId,
     NodeKind, SourceDocument, SourceId, TriangleMesh,
