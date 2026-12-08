@@ -20,9 +20,14 @@ pub struct TimeLinerTask {
 impl TimeLinerTask {
     pub fn state_at(&self,when:DateTime<Utc>)->SimulationState{
         let start=parse_date(&self.planned_start);let end=parse_date(&self.planned_end);
-        if start.is_some_and(|s|when<s){SimulationState::NotStarted}
-        else if end.is_some_and(|e|when>e){SimulationState::Completed}
-        else{SimulationState::InProgress}
+        match (start, end) {
+            (Some(start), Some(end)) if when < start => SimulationState::NotStarted,
+            (Some(_), Some(end)) if when >= end => SimulationState::Completed,
+            (Some(_), Some(_)) => SimulationState::InProgress,
+            (Some(start), None) => if when < start { SimulationState::NotStarted } else { SimulationState::InProgress },
+            (None, Some(end)) => if when >= end { SimulationState::Completed } else { SimulationState::NotStarted },
+            (None, None) => SimulationState::NotStarted,
+        }
     }
     pub fn flatten<'a>(&'a self,out:&mut Vec<&'a TimeLinerTask>){out.push(self);for child in &self.children{child.flatten(out);}}
 }
@@ -34,7 +39,9 @@ impl TimeLinerSchedule {
     pub fn progress_at(&self,when:DateTime<Utc>)->f64{
         let tasks=self.flatten();let starts=tasks.iter().filter_map(|t|parse_date(&t.planned_start)).collect::<Vec<_>>();let ends=tasks.iter().filter_map(|t|parse_date(&t.planned_end)).collect::<Vec<_>>();
         let (Some(start),Some(end))=(starts.into_iter().min(),ends.into_iter().max())else{return 0.0;};
-        let total=(end-start).num_milliseconds();if total<=0{return 0.0;}((when-start).num_milliseconds() as f64/total as f64).clamp(0.0,1.0)
+        let total=(end-start).num_milliseconds();
+        if total<=0{return if when>=end {1.0} else {0.0};}
+        ((when-start).num_milliseconds() as f64/total as f64).clamp(0.0,1.0)
     }
     pub fn write_navisworks_xml(&self)->String{
         let mut out=String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<exchange xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:noNamespaceSchemaLocation=\"http://download.autodesk.com/us/navisworks/schemas/nw-timeliner-12.0.xsd\"");
@@ -51,17 +58,26 @@ impl TimeLinerSchedule {
         }Ok(schedule)
     }
 }
-fn parse_date(s:&str)->Option<DateTime<Utc>>{DateTime::<FixedOffset>::parse_from_rfc3339(s).ok().map(|d|d.with_timezone(&Utc))}
+fn parse_date(s:&str)->Option<DateTime<Utc>>{
+    DateTime::<FixedOffset>::parse_from_rfc3339(s).ok().map(|d|d.with_timezone(&Utc))
+        .or_else(||chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%dT%H:%M:%S").ok()
+            .map(|d|DateTime::<Utc>::from_naive_utc_and_offset(d,Utc)))
+        .or_else(||chrono::NaiveDate::parse_from_str(s,"%Y-%m-%d").ok()
+            .and_then(|d|d.and_hms_opt(0,0,0))
+            .map(|d|DateTime::<Utc>::from_naive_utc_and_offset(d,Utc)))
+}
 fn child_text<'a,'input>(node:roxmltree::Node<'a,'input>,name:&str)->Option<&'input str>{node.children().find(|n|n.is_element()&&n.tag_name().name()==name).and_then(|n|n.text())}
 fn child_attr<'a,'input>(node:roxmltree::Node<'a,'input>,parent:&str,attribute:&str)->Option<&'input str>{node.children().find(|n|n.is_element()&&n.tag_name().name()==parent).and_then(|n|n.attribute(attribute))}
 fn read_task(node:roxmltree::Node<'_, '_>,ordinal:&mut usize,warnings:&mut Vec<String>)->Result<TimeLinerTask,String>{
     *ordinal+=1;let id=node.attribute("id").filter(|s|!s.trim().is_empty()).map(str::to_owned).unwrap_or_else(||{let id=format!("task-{}",*ordinal);warnings.push(format!("Task {} missing id; generated {id}",*ordinal));id});
     let name=node.attribute("name").unwrap_or("Unnamed Task").to_string();
     let task_type=match node.attribute("type").unwrap_or("Construct").to_ascii_lowercase().as_str(){"demolish"=>TaskType::Demolish,"temporary"=>TaskType::Temporary,_=>TaskType::Construct};
-    let planned_start=child_attr(node,"planned","start").unwrap_or("1970-01-01T00:00:00Z").to_string();
-    let planned_end=child_attr(node,"planned","end").unwrap_or(&planned_start).to_string();
-    if parse_date(&planned_start).is_none(){warnings.push(format!("Task '{id}' has invalid planned start '{}'",planned_start));}
-    if parse_date(&planned_end).is_none(){warnings.push(format!("Task '{id}' has invalid planned end '{}'",planned_end));}
+    let planned_start=child_attr(node,"planned","start").unwrap_or("").to_string();
+    let planned_end=child_attr(node,"planned","end").unwrap_or("").to_string();
+    if planned_start.is_empty(){warnings.push(format!("Task '{id}' is missing planned start"));}
+    else if parse_date(&planned_start).is_none(){warnings.push(format!("Task '{id}' has invalid planned start '{}'",planned_start));}
+    if planned_end.is_empty(){warnings.push(format!("Task '{id}' is missing planned end"));}
+    else if parse_date(&planned_end).is_none(){warnings.push(format!("Task '{id}' has invalid planned end '{}'",planned_end));}
     let actual_start=child_attr(node,"actual","start").map(str::to_owned);let actual_end=child_attr(node,"actual","end").map(str::to_owned);
     let planned_cost=child_attr(node,"planned","cost").and_then(|v|v.parse().ok());let actual_cost=child_attr(node,"actual","cost").and_then(|v|v.parse().ok());
     let progress=node.attribute("progress").and_then(|v|v.parse::<f64>().ok()).unwrap_or(0.0).clamp(0.0,1.0);
