@@ -1,5 +1,5 @@
 //! Navisworks-style clash test modes and rule filtering.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use crate::{detect_hard_clashes, measure_mesh_to_mesh, Aabb, ClashResult, ModelGeometry, Vec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,9 +28,13 @@ pub struct ClashOptions {
     pub test_type: ClashTestType,
     pub tolerance: f64,
     pub rules: Vec<ClashRule>,
+    /// Optional model-index selection for side A. `None` means all models.
+    pub selection_a: Option<BTreeSet<usize>>,
+    /// Optional model-index selection for side B. `None` means all models.
+    pub selection_b: Option<BTreeSet<usize>>,
 }
 impl Default for ClashOptions {
-    fn default() -> Self { Self { test_type: ClashTestType::Hard, tolerance: 0.001, rules: Vec::new() } }
+    fn default() -> Self { Self { test_type: ClashTestType::Hard, tolerance: 0.001, rules: Vec::new(), selection_a: None, selection_b: None } }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,7 +113,14 @@ pub fn detect_clashes(models:&[ModelGeometry<'_>],metadata:&[ClashElementMetadat
             if let Some((point,distance,ta,tb))=candidate{out.push(ClashPairResult{model_a:a,model_b:b,triangle_a:ta,triangle_b:tb,point,distance,test_type:options.test_type});}
         }}
     }
-    out.into_iter().filter(|c|!options.rules.iter().any(|r|ignored(r,c.model_a,c.model_b,c.distance,metadata))).collect()
+    out.into_iter().filter(|c| {
+        let in_a = options.selection_a.as_ref().is_none_or(|set| set.contains(&c.model_a));
+        let in_b = options.selection_b.as_ref().is_none_or(|set| set.contains(&c.model_b));
+        let reverse_a = options.selection_a.as_ref().is_none_or(|set| set.contains(&c.model_b));
+        let reverse_b = options.selection_b.as_ref().is_none_or(|set| set.contains(&c.model_a));
+        (in_a && in_b || reverse_a && reverse_b)
+            && !options.rules.iter().any(|r| ignored(r, c.model_a, c.model_b, c.distance, metadata))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -120,6 +131,23 @@ mod tests{
   ModelGeometry{name,hierarchy_keys:&[],bounds,vertices:&mesh.vertices,indices:&mesh.indices}
  }
  fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],indices:vec![0,1,2]}}
+ #[test]fn selection_sets_limit_pairs_to_cross_selection(){
+  let a=tri(0.);let b=tri(0.2);let c=tri(0.4);
+  let ms=[make("a",&a),make("b",&b),make("c",&c)];
+  let mut side_a=BTreeSet::new();side_a.insert(0);
+  let mut side_b=BTreeSet::new();side_b.insert(2);
+  let opts=ClashOptions{test_type:ClashTestType.Conservative,selection_a:Some(side_a),selection_b:Some(side_b),..Default::default()};
+  let results=detect_clashes(&ms,&[],&opts);
+  assert_eq!(results.len(),1);
+  assert_eq!((results[0].model_a,results[0].model_b),(0,2));
+ }
+ #[test]fn selection_sets_accept_reverse_model_order(){
+  let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];
+  let mut side_a=BTreeSet::new();side_a.insert(1);
+  let mut side_b=BTreeSet::new();side_b.insert(0);
+  let opts=ClashOptions{test_type:ClashTestType.Conservative,selection_a:Some(side_a),selection_b:Some(side_b),..Default::default()};
+  assert_eq!(detect_clashes(&ms,&[],&opts).len(),1);
+ }
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn duplicate_requires_same_vertex_topology(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Duplicates,..Default::default()});assert_eq!(r.len(),1);}
