@@ -32,6 +32,19 @@ impl RevisionDiffReport {
  pub fn removed(&self)->usize{self.items.iter().filter(|x|x.kind==DiffKind::Removed).count()}
  pub fn modified(&self)->usize{self.items.iter().filter(|x|x.kind==DiffKind::Modified).count()}
  pub fn unchanged(&self)->usize{self.items.iter().filter(|x|x.kind==DiffKind::Unchanged).count()}
+ pub fn export_bcf21(&self,baseline:&[ModelGeometry<'_>],revision:&[ModelGeometry<'_>])->Result<Vec<u8>,String>{
+  let mut topics=Vec::new();
+  for item in self.items.iter().filter(|x|x.kind!=DiffKind::Unchanged){
+   let model=item.revision_index.and_then(|i|revision.get(i)).or_else(||item.baseline_index.and_then(|i|baseline.get(i)));
+   let p=model.map(|m|m.bounds.center()).unwrap_or(Vec3::ZERO);
+   let details=item.property_changes.iter().map(|x|format!("{}: {:?} -> {:?}",x.name,x.old_value,x.new_value)).collect::<Vec<_>>().join("; ");
+   let description=format!("Revision change: {:?}. Element: {}. Geometry changed: {}. Transform changed: {}. Translation delta: ({:.6}, {:.6}, {:.6}). {}",item.kind,item.key,item.geometry_changed,item.transform_changed,item.translation_delta.x,item.translation_delta.y,item.translation_delta.z,details);
+   let mut topic=crate::bcf::BcfTopic::issue(format!("{:?}: {}",item.kind,item.name),description);
+   topic.camera=crate::bcf::BcfCamera{viewpoint:[p.x+5.,p.y+5.,p.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778};
+   topics.push(topic);
+  }
+  crate::bcf::export_bcf21(&topics,&format!("{} -> {}",self.baseline_name,self.revision_name))
+ }
  pub fn to_json(&self)->String{
   let items:Vec<_>=self.items.iter().map(|i|serde_json::json!({"key":i.key,"name":i.name,"className":i.class_name,"kind":format!("{:?}",i.kind),"baselineIndex":i.baseline_index,"revisionIndex":i.revision_index,"geometryChanged":i.geometry_changed,"transformChanged":i.transform_changed,"translationDelta":[i.translation_delta.x,i.translation_delta.y,i.translation_delta.z],"propertyChanges":i.property_changes.iter().map(|p|serde_json::json!({"name":p.name,"oldValue":p.old_value,"newValue":p.new_value,"kind":format!("{:?}",p.kind)})).collect::<Vec<_>>()})).collect();
   serde_json::json!({"baseline":self.baseline_name,"revision":self.revision_name,"summary":{"added":self.added(),"removed":self.removed(),"modified":self.modified(),"unchanged":self.unchanged()},"items":items}).to_string()
