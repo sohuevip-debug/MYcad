@@ -119,7 +119,7 @@ pub fn parse_navisworks_clash_report_xml(xml:&str,models:&[ModelGeometry<'_>],me
                 cell.results.push(crate::clash::ClashPairResult{model_a,model_b,triangle_a:object_triangle_index(objects[0]),triangle_b:object_triangle_index(objects[1]),point,distance,test_type});
             }
         }
-        for discipline in [&a,&b]{if !matrix.disciplines.iter().any(|d|d.name==*discipline){matrix.add_discipline(crate::clash_workflow::ClashDiscipline{name:discipline.clone(),..Default::default()});}}
+        for discipline in [&a,&b]{if !matrix.disciplines.iter().any(|d|d.name==*discipline){matrix.add_discipline(crate::clash_workflow::ClashDiscipline{name:(*discipline).clone(),..Default::default()});}}
         matrix.cells.push(cell);
     }
     Ok(matrix)
@@ -158,6 +158,11 @@ mod tests{
         assert!(xml.contains("<exchange"));assert!(xml.contains("<classtest"));assert!(xml.contains("<node>Deck</node>"));
         assert!(xml.contains("<smartpath><guid>0123456789ABCDEFGHIJKL</guid></smartpath>"));
         assert!(xml.contains("MYcad Triangle Index"));
+        let parsed=parse_navisworks_clash_report_xml(&xml,&models,&metadata).unwrap();
+        assert_eq!(parsed.total_clashes(),1);
+        assert_eq!(parsed.cells[0].results[0].model_a,0);
+        assert_eq!(parsed.cells[0].results[0].model_b,1);
+        assert_eq!(parsed.cells[0].results[0].triangle_a,Some(7));
     }
 
 }
