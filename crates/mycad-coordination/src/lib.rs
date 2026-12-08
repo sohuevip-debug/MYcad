@@ -10,7 +10,7 @@ pub mod clash_xml;
 pub mod revision_diff;
 pub mod measure;
 pub mod ir_adapter;
-//! This crate operates on MYcad's shared ImportedModel mesh representation,
+//! This crate currently operates on Navifuse's transitional ImportedModel mesh representation,
 //! so RVM, NWD/NWC, RVT and future importers can use the same analysis pipeline.
 
 pub use mycad_ir;
