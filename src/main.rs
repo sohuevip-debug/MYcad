@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
 use mycad_coordination::{
-    ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs, detect_hard_clashes,
+    ModelGeometry, ClashPairSummary, ClashResult, ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
     bcf::{BcfCamera, BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
@@ -798,6 +798,8 @@ struct MyCadApp {
     clash_pairs: Vec<ClashPairSummary>,
     clash_contacts: Vec<ClashResult>,
     selected_clash_pair: Option<usize>,
+    clash_tolerance_mm: f64,
+    clash_selected_only: bool,
     revision_baseline: Option<Vec<ModelSnapshot>>,
     timeliner_schedule: TimeLinerSchedule,
     edge_selection_mode: bool,
@@ -862,6 +864,8 @@ impl MyCadApp {
             clash_pairs: Vec::new(),
             clash_contacts: Vec::new(),
             selected_clash_pair: None,
+            clash_tolerance_mm: 0.1,
+            clash_selected_only: false,
             revision_baseline: None,
             timeliner_schedule: TimeLinerSchedule::default(),
             edge_selection_mode: false,
@@ -1434,8 +1438,42 @@ impl MyCadApp {
                 &item.name, &item.hierarchy_keys, item.bounds, mesh
             ))
             .collect();
-        let tolerance_mm = 0.1;
-        let clashes = detect_hard_clashes(&views, tolerance_mm);
+        let tolerance_mm = self.clash_tolerance_mm.max(0.0);
+        let selection_a = if self.clash_selected_only {
+            self.selected_model.map(|index| std::collections::BTreeSet::from([index]))
+        } else {
+            None
+        };
+        if self.clash_selected_only && selection_a.is_none() {
+            self.status = "请先在模型树或视口中选择一个构件，再执行所选构件碰撞检测".into();
+            return;
+        }
+        let options = ClashOptions {
+            test_type: ClashTestType::Hard,
+            tolerance: tolerance_mm,
+            selection_a,
+            ..Default::default()
+        };
+        let metadata: Vec<ClashElementMetadata> = self.models.iter().map(|item| {
+            ClashElementMetadata {
+                model_name: item.hierarchy.first().cloned(),
+                layer: item.hierarchy.get(item.hierarchy.len().saturating_sub(2)).cloned(),
+                group_key: if item.hierarchy_keys.len() > 1 {
+                    Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
+                } else { None },
+                ..Default::default()
+            }
+        }).collect();
+        let detected = detect_clashes(&views, &metadata, &options);
+        let clashes: Vec<ClashResult> = detected.into_iter().filter_map(|clash| {
+            Some(ClashResult {
+                model_a: clash.model_a,
+                model_b: clash.model_b,
+                triangle_a: clash.triangle_a?,
+                triangle_b: clash.triangle_b?,
+                point: clash.point,
+            })
+        }).collect();
         self.clash_pairs = summarize_clash_pairs(&clashes);
         self.clash_contacts = clashes;
         self.selected_clash_pair = None;
@@ -2686,6 +2724,11 @@ impl eframe::App for MyCadApp {
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
+                                        ui.add(egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
+                                        ui.checkbox(&mut self.clash_selected_only, "仅检测所选构件");
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
                                         if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
                                         ui.label(egui::RichText::new("导出").size(10.0).weak());
                                     });
@@ -2741,8 +2784,8 @@ impl eframe::App for MyCadApp {
                                     }
                                 });
                                 ui.label(egui::RichText::new(format!(
-                                    "碰撞容差 0.1 mm  |  TimeLiner 任务 {}  |  版本基线 {}",
-                                    self.timeliner_schedule.flatten().len(),
+                                    "硬碰撞最小穿透 {:.2} mm  |  TimeLiner 任务 {}  |  版本基线 {}",
+                                    self.clash_tolerance_mm, self.timeliner_schedule.flatten().len(),
                                     if self.revision_baseline.is_some() { "已保存" } else { "未设置" }
                                 )).size(10.0).weak());
                             }
