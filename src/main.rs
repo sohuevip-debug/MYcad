@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
 use mycad_coordination::{
-    ModelGeometry, ClashPairSummary, ClashResult, ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes, summarize_clash_pairs,
+    ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
     bcf::{BcfCamera, BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
@@ -20,6 +20,7 @@ use mycad_coordination::{
     timeliner::TimeLinerSchedule,
     timeliner_exchange::{write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
+use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes};
 
 
 fn startup_log(message: &str) {
