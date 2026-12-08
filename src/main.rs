@@ -3195,6 +3195,24 @@ impl eframe::App for MyCadApp {
                             }
                         }
                     });
+                    egui::CollapsingHeader::new("碰撞矩阵与分组").default_open(false).show(ui, |ui| {
+                        if let Some(matrix) = &self.clash_matrix {
+                            ui.label(format!("检测单元：{}；碰撞结果：{}", matrix.cells.len(), matrix.total_clashes()));
+                            for cell in &matrix.cells {
+                                ui.label(format!("{} ↔ {} | {:?} | {} 条",
+                                    cell.discipline_a, cell.discipline_b, cell.test_type, cell.results.len()));
+                            }
+                        } else {
+                            ui.label(egui::RichText::new("尚未执行碰撞矩阵").weak());
+                        }
+                        ui.separator();
+                        ui.label(format!("邻近分组：{}", self.clash_groups.len()));
+                        for (index, group) in self.clash_groups.iter().enumerate() {
+                            ui.label(format!("{}. {:?}：{} 条结果，中心 ({:.1}, {:.1}, {:.1})",
+                                index + 1, group.grouping, group.result_indices.len(),
+                                group.representative_point.x, group.representative_point.y, group.representative_point.z));
+                        }
+                    });
                     ui.separator();
                     egui::CollapsingHeader::new("视点").default_open(true).show(ui, |ui| {
                         ui.horizontal(|ui| {
