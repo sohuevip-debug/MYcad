@@ -787,6 +787,7 @@ struct MyCadApp {
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
     clash_pairs: Vec<ClashPairSummary>,
+    selected_clash_pair: Option<usize>,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -847,6 +848,7 @@ impl MyCadApp {
             selected_face: None,
             selected_edge: None,
             clash_pairs: Vec::new(),
+            selected_clash_pair: None,
             edge_selection_mode: false,
             current_file: None,
             log: vec!["MYcad Rust CAD application started.".into()],
@@ -1414,6 +1416,7 @@ impl MyCadApp {
         let tolerance_mm = 0.1;
         let clashes = detect_hard_clashes(&views, tolerance_mm);
         self.clash_pairs = summarize_clash_pairs(&clashes);
+        self.selected_clash_pair = None;
         self.status = format!(
             "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
             clashes.len(), self.clash_pairs.len(), tolerance_mm
@@ -1963,6 +1966,42 @@ impl MyCadApp {
                 display_mode: self.display_mode,
             },
         )));
+
+        // Overlay clash-pair centroids in screen space. These are review markers,
+        // not penetration vectors or exact contact-face outlines.
+        if !self.clash_pairs.is_empty() {
+            let direction = self.camera.direction();
+            let eye = self.camera.target + direction * self.camera.distance;
+            let up_axis = if direction.dot(DVec3::Z).abs() > 0.985 { DVec3::Y } else { DVec3::Z };
+            let forward = (self.camera.target - eye).normalize();
+            let right = forward.cross(up_axis).normalize();
+            let camera_up = right.cross(forward);
+            let aspect = rect.width() as f64 / rect.height().max(1.0) as f64;
+            let half_height = (self.camera.distance * 0.38).max(self.model_bounds().map_or(1.0, |(a,b)| (b-a).length() * 0.015)).max(0.001);
+            let tan_half_fov = (45.0_f64.to_radians() * 0.5).tan();
+            for (index, pair) in self.clash_pairs.iter().enumerate() {
+                let point = DVec3::new(pair.centroid.x, pair.centroid.y, pair.centroid.z);
+                let relative = point - eye;
+                let depth = relative.dot(forward);
+                if depth <= 0.0 { continue; }
+                let (nx, ny) = if self.camera.orthographic {
+                    (relative.dot(right) / (half_height * aspect), relative.dot(camera_up) / half_height)
+                } else {
+                    (relative.dot(right) / (depth * tan_half_fov * aspect), relative.dot(camera_up) / (depth * tan_half_fov))
+                };
+                if nx.abs() > 1.05 || ny.abs() > 1.05 { continue; }
+                let center = rect.center();
+                let screen = Pos2::new(center.x + (nx as f32) * rect.width() * 0.5,
+                    center.y - (ny as f32) * rect.height() * 0.5);
+                let selected = self.selected_clash_pair == Some(index);
+                let radius = if selected { 8.0 } else { 5.0 };
+                let color = if selected { Color32::YELLOW } else { Color32::from_rgb(255, 92, 72) };
+                painter.circle_filled(screen, radius, color);
+                painter.circle_stroke(screen, radius + 2.0, egui::Stroke::new(1.5, Color32::WHITE));
+                painter.text(screen + Vec2::new(9.0, -9.0), egui::Align2::LEFT_BOTTOM,
+                    pair.contact_count.to_string(), egui::FontId::proportional(11.0), Color32::WHITE);
+            }
+        }
 
         if response.hovered() && !self.walk_mode {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -2556,7 +2595,7 @@ impl eframe::App for MyCadApp {
                             ui.horizontal(|ui| {
                                 ui.label(format!("构件对：{}；接触点：{}", self.clash_pairs.len(),
                                     self.clash_pairs.iter().map(|pair| pair.contact_count).sum::<usize>()));
-                                if ui.small_button("清除").clicked() { self.clash_pairs.clear(); }
+                                if ui.small_button("清除").clicked() { self.clash_pairs.clear(); self.selected_clash_pair = None; }
                             });
                             let mut focus_model = None;
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -2565,7 +2604,8 @@ impl eframe::App for MyCadApp {
                                     let b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
                                     let label = format!("{}. {} ↔ {}\n{} 接触点 / {} 唯一面组",
                                         index + 1, a, b, pair.contact_count, pair.unique_triangle_pair_count);
-                                    if ui.selectable_label(false, label).on_hover_text("选择并定位到第一构件").clicked() {
+                                    if ui.selectable_label(self.selected_clash_pair == Some(index), label).on_hover_text("选择碰撞点并定位到第一构件").clicked() {
+                                        self.selected_clash_pair = Some(index);
                                         focus_model = Some(pair.model_a);
                                     }
                                 }
