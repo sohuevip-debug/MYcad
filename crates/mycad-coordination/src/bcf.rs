@@ -112,12 +112,28 @@ fn topic_xml(topic: &BcfTopic, topic_guid: &str, viewpoint_guid: &str, comment_g
 
 fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, String> {
     let c = &topic.camera;
-    if c.viewpoint.iter().chain(c.direction.iter()).chain(c.up.iter()).any(|v| !v.is_finite())
+    let normalize = |v: [f64; 3]| -> Option<[f64; 3]> {
+        if v.iter().any(|x| !x.is_finite()) { return None; }
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (length > 1.0e-12).then_some([v[0] / length, v[1] / length, v[2] / length])
+    };
+    let direction = normalize(c.direction);
+    let up = normalize(c.up);
+    let valid_frame = match (direction, up) {
+        (Some(d), Some(u)) => {
+            let cross = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+            (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt() > 1.0e-6
+        }
+        _ => false,
+    };
+    if c.viewpoint.iter().any(|v| !v.is_finite()) || !valid_frame
         || !c.field_of_view.is_finite() || !c.aspect_ratio.is_finite()
         || c.field_of_view <= 0.0 || c.field_of_view >= 180.0 || c.aspect_ratio <= 0.0
     {
         return Err(format!("BCF 视点 '{}' 的相机参数无效", topic.title));
     }
+    let direction = direction.expect("validated direction");
+    let up = up.expect("validated up");
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo" Guid="{viewpoint_guid}">
@@ -132,8 +148,8 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
 </VisualizationInfo>
 "#,
         viewpoint = vector_xml("CameraViewPoint", c.viewpoint),
-        direction = vector_xml("CameraDirection", c.direction),
-        up = vector_xml("CameraUpVector", c.up),
+        direction = vector_xml("CameraDirection", direction),
+        up = vector_xml("CameraUpVector", up),
         fov = c.field_of_view,
         aspect = c.aspect_ratio
     ))
