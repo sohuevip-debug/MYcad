@@ -28,7 +28,7 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v5
 
-      - name: Configure access to private Git dependencies
+      - name: Configure private GitHub authentication
         shell: pwsh
         env:
           PRIVATE_DEPS_TOKEN: ${{ secrets.PRIVATE_DEPS_TOKEN }}
@@ -38,19 +38,20 @@ jobs:
             throw "Missing PRIVATE_DEPS_TOKEN. Add a GitHub token with read access to the private cad-IR repository as a repository Actions secret."
           }
 
-          # Quote the URL subsection: Git config keys must quote URL subsections
-          # containing punctuation such as dots, colons, and slashes.
-          $url = "https://x-access-token:$env:PRIVATE_DEPS_TOKEN@github.com/"
-          $key = 'url."' + $url + '".insteadOf'
-          git config --global --replace-all $key "https://github.com/"
+          # Use Git's HTTP extraheader instead of URL rewriting. This avoids
+          # URL-subsection parsing differences on Windows PowerShell/Git.
+          $credential = "x-access-token:$env:PRIVATE_DEPS_TOKEN"
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($credential))
+          $header = "AUTHORIZATION: basic $encoded"
+          git config --global --replace-all http.https://github.com/.extraheader $header
           if ($LASTEXITCODE -ne 0) {
-            throw "Failed to configure authenticated GitHub URL rewriting."
+            throw "Failed to configure authenticated GitHub HTTP header."
           }
 
-          # Confirm the rewrite exists without printing the token-bearing config key.
-          $rewrite = git config --global --get-all $key
-          if ($LASTEXITCODE -ne 0 -or $rewrite -ne "https://github.com/") {
-            throw "Authenticated GitHub URL rewriting was not persisted."
+          # Verify only that the setting exists; never print its secret value.
+          git config --global --get-all http.https://github.com/.extraheader *> $null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Authenticated GitHub HTTP header was not persisted."
           }
 
       - name: Verify private cad-IR access
@@ -59,8 +60,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           git ls-remote https://github.com/sohuevip-debug/cad-IR.git HEAD | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            throw "Cannot authenticate to private cad-IR. Check that PRIVATE_DEPS_TOKEN is a repository Actions secret and has Contents: Read access to sohuevip-debug/cad-IR (and cadrum too if it is private)."
+            throw "Cannot authenticate to private cad-IR. Check that PRIVATE_DEPS_TOKEN is a repository Actions secret and has Contents: Read access to sohuevip-debug/cad-IR."
           }
+          Write-Host "Private cad-IR access verified."
 
       - name: Install Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1
