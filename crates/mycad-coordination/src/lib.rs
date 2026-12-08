@@ -463,6 +463,47 @@ pub fn clip_model(model:&ModelGeometry<'_>,planes:&[SectionPlane])->ClippedGeome
     }out
 }
 
+/// Combined clipped surface and section caps, ready for viewport display or
+/// downstream mesh export. Each triangle keeps either its source face ID or
+/// the section contour ID that generated the cap.
+#[derive(Clone,Debug,Default,PartialEq)]
+pub struct ClosedSectionGeometry {
+    pub vertices:Vec<Vec3>,
+    pub indices:Vec<usize>,
+    pub source_triangles:Vec<Option<usize>>,
+    pub cap_source_loops:Vec<Option<usize>>,
+}
+/// Joins clipped triangles and valid caps into one indexed triangle soup.
+/// Cap winding is aligned to the requested outward normal; for a retained
+/// positive half-space this is normally the negated section-plane normal.
+pub fn assemble_closed_section_geometry(
+    clipped:&ClippedGeometry,
+    caps:&[Result<SectionCap,SectionCapError>],
+    outward_normal:Vec3,
+)->ClosedSectionGeometry{
+    let mut out=ClosedSectionGeometry{
+        vertices:clipped.vertices.clone(),
+        indices:clipped.indices.clone(),
+        source_triangles:clipped.source_triangles.iter().copied().map(Some).collect(),
+        cap_source_loops:vec![None;clipped.indices.len()/3],
+    };
+    let desired=outward_normal.normalized();
+    for cap_result in caps {
+        let Ok(cap)=cap_result else{continue;};
+        if cap.indices.len()%3!=0||cap.indices.iter().any(|i|*i>=cap.vertices.len()){continue;}
+        let base=out.vertices.len();
+        out.vertices.extend(cap.vertices.iter().copied());
+        let reverse=desired.length_squared()>0.0&&cap.normal.dot(desired)<0.0;
+        for tri in cap.indices.chunks_exact(3){
+            if reverse {out.indices.extend([base+tri[0],base+tri[2],base+tri[1]]);}
+            else {out.indices.extend([base+tri[0],base+tri[1],base+tri[2]]);}
+            out.source_triangles.push(None);
+            out.cap_source_loops.push(Some(cap.source_loop_index));
+        }
+    }
+    out
+}
+
 /// Polylines formed by intersecting a triangle mesh with a section plane.
 /// Open chains are retained at mesh boundaries; closed loops repeat their first point.
 #[derive(Clone,Debug,Default,PartialEq)]
