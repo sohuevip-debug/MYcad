@@ -627,7 +627,8 @@ pub fn triangulate_section_loop(line:&[Vec3],normal:Vec3,tolerance:f64)->Result<
     }
     if remaining.len()!=3{return Err(SectionCapError::Degenerate);}
     indices.extend([remaining[0],remaining[1],remaining[2]]);
-    if !ccw{for tri in indices.chunks_exact_mut(3){tri.swap(1,2);}}
+    // Ear clipping is performed in CCW projected order, which maps to +normal
+    // because the local basis is constructed with u × v = normal.
     Ok(SectionCap{vertices:cleaned,indices,source_loop_index:0,normal:n})
 }
 /// Attempts to cap every closed contour independently. This intentionally does
