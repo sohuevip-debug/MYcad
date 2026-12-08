@@ -216,6 +216,8 @@ impl<'a> SpatialIndex<'a> {
         id
     }
     pub fn mesh_count(&self)->usize { self.entries.len() }
+    /// Returns the reusable per-mesh triangle index for a source model.
+    pub fn triangle_index(&self,model_index:usize)->Option<&TriangleBvh>{self.triangle_bvhs.get(model_index)}
     pub fn query_aabb(&self,query:Aabb)->Vec<usize>{
         let mut out=Vec::new();let Some(root)=self.root else{return out};let mut stack=vec![root];
         while let Some(id)=stack.pop(){let n=&self.nodes[id];if !n.bounds.intersects(query){continue;}
@@ -443,6 +445,22 @@ pub fn diff_models(baseline:&[ModelGeometry<'_>],revision:&[ModelGeometry<'_>],t
 #[cfg(test)]
 mod compatibility_tests {
     use super::*;
+    #[test] fn triangle_bvh_filters_aabb_candidates(){
+        let vertices=[
+            DVec3::new(0.0,0.0,0.0),DVec3::new(1.0,0.0,0.0),DVec3::new(0.0,1.0,0.0),
+            DVec3::new(100.0,100.0,0.0),DVec3::new(101.0,100.0,0.0),DVec3::new(100.0,101.0,0.0),
+        ];
+        let indices=[0usize,1,2,3,4,5];
+        let keys:Vec<String>=Vec::new();
+        let model=ModelGeometry{
+            name:"bvh-test",hierarchy_keys:&keys,
+            bounds:Aabb{min:Vec3::ZERO,max:Vec3::new(101.0,101.0,0.0)},
+            vertices:&vertices,indices:&indices,
+        };
+        let bvh=TriangleBvh::build(&model);
+        let query=Aabb{min:Vec3::new(-0.1,-0.1,-0.1),max:Vec3::new(1.1,1.1,0.1)};
+        assert_eq!(bvh.query_aabb(query),vec![0]);
+    }
     #[test] fn triangle_sat_detects_crossing_triangles(){
         let a=[Vec3::new(-1.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
         let b=[Vec3::new(0.0,0.25,-1.0),Vec3::new(0.0,0.25,1.0),Vec3::new(0.0,1.25,0.0)];
