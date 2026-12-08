@@ -1215,16 +1215,19 @@ impl MyCadApp {
                         return Err("当前版本未启用 Inventor（IPT/IAM）导入接口；该接口已从主工作区编译中独立，暂不支持打开此格式。".into());
                     }
 
-                    // Source-format dispatch ends at each parser crate's adapter.
-                    // The UI and coordination layers receive only cad_ir::Document.
+                    // Format parsing and all parser-to-IR mapping are centralized in cad-IR.
+                    // Navifuse receives only the canonical Document; one consumer hands it to OCCT.
                     let document = if extension == "nwd" || extension == "nwc" {
-                        mycad_import_nwd::import_document(&worker_path)?
+                        cad_ir::adapters::nwd::read_file_document(&worker_path)
+                            .map_err(|error| format!("NWD/NWC 导入失败：{error}"))?
                     } else if extension == "vue" {
-                        mycad_import_vue::import_document(&worker_path)?
+                        cad_ir::adapters::vue::read_path_document(&worker_path)
+                            .map_err(|error| format!("VUE 导入失败：{error}"))?
                     } else if extension == "rvm" {
-                        mycad_import_rvm::import_document(&worker_path)?
+                        cad_ir::adapters::rvm::import_file_document(&worker_path, 0.1, 1.0)
+                            .map_err(|error| format!("RVM 导入失败：{error}"))?
                     } else if extension == "rvt" {
-                        mycad_import_rvt::import_document(&worker_path)?
+                        cad_ir::adapters::rvt::import_file_document(&worker_path)?
                     } else {
                         let glb = std::fs::read(&worker_path)
                             .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
@@ -1232,7 +1235,7 @@ impl MyCadApp {
                             .and_then(|name| name.to_str())
                             .unwrap_or("未命名模型")
                             .to_string();
-                        mycad_import_rvt::import_gltf_document(
+                        cad_ir::adapters::gltf::import_gltf_document(
                             &glb,
                             file_name,
                             Some(worker_path.display().to_string()),

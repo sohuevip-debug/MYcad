@@ -1,9 +1,0 @@
-[package]
-name = "mycad-import-nwd"
-version = "0.1.0"
-edition = "2024"
-license = "PolyForm-Noncommercial-1.0.0"
-
-[dependencies]
-nwdc-rs = { git = "https://github.com/sohuevip-debug/nwdc-rs", rev = "3636340c1beb9c2540b724c8ef0b681652d00e9d", features = ["cad-ir-bridge"] }
-cad-ir = { workspace = true }

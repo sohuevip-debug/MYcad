@@ -1,9 +1,0 @@
-[package]
-name = "mycad-import-rvm"
-version = "0.1.0"
-edition = "2024"
-license = "PolyForm-Noncommercial-1.0.0"
-
-[dependencies]
-rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "5bf0ee97aeb6f0aa9733cb172783e12dacb400d7", features = ["cad-ir-adapter"] }
-cad-ir = { workspace = true }
