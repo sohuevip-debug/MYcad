@@ -1578,9 +1578,29 @@ impl MyCadApp {
     }
 
 
+    fn classify_clash_discipline(hierarchy: &[String], name: &str) -> String {
+        let labels = hierarchy.iter().map(String::as_str).chain(std::iter::once(name)).collect::<Vec<_>>();
+        let text = labels.join(" ").to_ascii_lowercase();
+        let categories: [(&str, &[&str]); 5] = [
+            ("建筑", &["architecture", "architectural", "wall", "door", "window", "room", "facade", "建筑", "墙", "门窗", "房间"]),
+            ("结构", &["structural", "structure", "steel", "beam", "column", "slab", "foundation", "frame", "结构", "钢结构", "梁", "柱", "基础"]),
+            ("机电", &["mep", "mechanical", "hvac", "duct", "pipe", "plumbing", "electrical", "cable", "tray", "fire protection", "暖通", "风管", "管道", "电气", "电缆", "消防"]),
+            ("土建", &["civil", "road", "terrain", "site", "earthwork", "infrastructure", "道路", "场地", "土方", "地形"]),
+            ("工艺设备", &["process", "equipment", "vessel", "pump", "compressor", "工艺", "设备", "泵", "容器"]),
+        ];
+        for (category, tokens) in categories {
+            if tokens.iter().any(|token| text.contains(&token.to_ascii_lowercase())) {
+                return category.to_string();
+            }
+        }
+        let root = hierarchy.first().map(String::as_str).filter(|value| !value.trim().is_empty());
+        root.map(|value| format!("模型：{value}")).unwrap_or_else(|| "未分类模型".to_string())
+    }
+
     fn current_clash_metadata(&self) -> Vec<ClashElementMetadata> {
         self.models.iter().map(|item| ClashElementMetadata {
             model_name: Some(item.hierarchy.first().cloned().unwrap_or_else(|| item.name.clone())),
+            discipline: Some(Self::classify_clash_discipline(&item.hierarchy, &item.name)),
             layer: item.hierarchy.get(item.hierarchy.len().saturating_sub(2)).cloned(),
             group_key: if item.hierarchy_keys.len() > 1 {
                 Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
@@ -1597,16 +1617,15 @@ impl MyCadApp {
         }
         let views = self.current_model_views();
         let metadata = self.current_clash_metadata();
-        let mut discipline_names = std::collections::BTreeSet::new();
-        for (index, item) in self.models.iter().enumerate() {
-            discipline_names.insert(metadata.get(index).and_then(|m| m.model_name.clone()).unwrap_or_else(|| item.name.clone()));
-        }
+        let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
+            .filter_map(|item| item.discipline.clone()).collect();
         let mut matrix = ClashMatrix::new("MYcad Clash Matrix");
         for name in discipline_names {
             matrix.add_discipline(ClashDiscipline {
-                model_name_contains: Some(name.clone()),
-                name,
+                name: name.clone(),
+                model_name_contains: None,
                 hierarchy_contains: None,
+                discipline_contains: Some(name),
             });
         }
         matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
