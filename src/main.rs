@@ -11,14 +11,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::ImportedModel;
 use mycad_coordination::{
-    ModelGeometry,
-    ClashPairSummary,
-    ClashResult,
-    summarize_clash_pairs,
-    detect_hard_clashes,
+    ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs, detect_hard_clashes,
+    Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
     bcf::{BcfCamera, BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
     ifc::export_ifc4,
+    measure::measure_mesh,
+    timeliner::TimeLinerSchedule,
+    timeliner_exchange::{write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
 
 
@@ -105,6 +105,14 @@ struct ModelItem {
     volume: f64,
     area: f64,
 }
+
+struct ModelSnapshot {
+    name: String,
+    hierarchy_keys: Vec<String>,
+    bounds: [DVec3; 2],
+    mesh: Mesh,
+}
+
 
 #[derive(Default)]
 struct ModelTreeNode {
@@ -790,6 +798,8 @@ struct MyCadApp {
     clash_pairs: Vec<ClashPairSummary>,
     clash_contacts: Vec<ClashResult>,
     selected_clash_pair: Option<usize>,
+    revision_baseline: Option<Vec<ModelSnapshot>>,
+    timeliner_schedule: TimeLinerSchedule,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -852,6 +862,8 @@ impl MyCadApp {
             clash_pairs: Vec::new(),
             clash_contacts: Vec::new(),
             selected_clash_pair: None,
+            revision_baseline: None,
+            timeliner_schedule: TimeLinerSchedule::default(),
             edge_selection_mode: false,
             current_file: None,
             log: vec!["MYcad Rust CAD application started.".into()],
@@ -1504,6 +1516,7 @@ impl MyCadApp {
             up: [camera_up.x, camera_up.y, camera_up.z],
             field_of_view: 45.0,
             aspect_ratio: if self.last_aspect.is_finite() && self.last_aspect > 0.01 { self.last_aspect as f64 } else { 16.0 / 9.0 },
+            metres_per_unit: 0.001,
         };
         let result = export_bcf21(&[topic], "MYcad").and_then(|bytes| {
             let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
@@ -1520,6 +1533,146 @@ impl MyCadApp {
                 self.log(self.status.clone());
             }
         }
+    }
+
+
+    fn current_model_views(&self) -> Vec<ModelGeometry<'_>> {
+        self.models.iter().zip(self.meshes.iter())
+            .map(|(item, mesh)| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, mesh))
+            .collect()
+    }
+
+    fn analyze_section(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再执行剖切分析".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let z = views.iter().map(|m| (m.bounds.min.z + m.bounds.max.z) * 0.5).sum::<f64>() / views.len() as f64;
+        let Some(plane) = SectionPlane::new(Vec3::new(0.0, 0.0, 1.0), z) else { return; };
+        let results = section_models(&views, plane, 0.01);
+        let contours: usize = results.iter().map(|r| r.contours.len()).sum();
+        let points: usize = results.iter().map(|r| r.contours.iter().map(|c| c.points.len()).sum::<usize>()).sum();
+        self.status = format!("剖切分析完成：{} 个构件，{} 条截面轮廓，{} 个轮廓点（Z={:.3} mm）", results.len(), contours, points, z);
+        self.log(self.status.clone());
+    }
+
+    fn analyze_spatial_index(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再建立空间索引".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let index = SpatialIndex::build(&views);
+        let hits = views.first().and_then(|model| Aabb::from_model(model)).map(|query| index.query_aabb(query).len()).unwrap_or(0);
+        self.status = format!("空间索引已建立：{} 个模型，首个构件包围盒查询命中 {} 个模型", index.mesh_count(), hits);
+        self.log(self.status.clone());
+    }
+
+    fn raycast_from_camera(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再执行射线拾取".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let direction = self.camera.direction();
+        let eye = self.camera.target + direction * self.camera.distance;
+        let ray = Ray {
+            origin: Vec3::new(eye.x, eye.y, eye.z),
+            direction: Vec3::new(-direction.x, -direction.y, -direction.z),
+        };
+        let index = SpatialIndex::build(&views);
+        match index.raycast(ray, 1.0e12) {
+            Some(hit) => {
+                self.selected_model = Some(hit.model_index);
+                self.status = format!("射线命中：{}，三角面 {}，距离 {:.3} mm", self.models.get(hit.model_index).map_or("未知构件", |m| m.name.as_str()), hit.triangle_index, hit.distance);
+            }
+            None => self.status = "当前视线未命中模型".into(),
+        }
+        self.log(self.status.clone());
+    }
+
+    fn measure_selected_model(&mut self) {
+        if self.pending_load.is_some() || self.meshes.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再执行测量".into();
+            return;
+        }
+        let index = self.selected_model.unwrap_or(0).min(self.meshes.len() - 1);
+        let views = self.current_model_views();
+        let metrics = measure_mesh(&views[index]);
+        self.status = format!("{}：表面积 {:.3} mm²，体积 {:.3} mm³，质心 ({:.3}, {:.3}, {:.3}) mm；有效三角面 {}", self.models[index].name, metrics.surface_area, metrics.volume, metrics.centroid.x, metrics.centroid.y, metrics.centroid.z, metrics.valid_triangle_count);
+        self.log(self.status.clone());
+    }
+
+    fn set_revision_baseline(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再建立版本基线".into();
+            return;
+        }
+        self.revision_baseline = Some(self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
+            name: item.name.clone(),
+            hierarchy_keys: item.hierarchy_keys.clone(),
+            bounds: item.bounds,
+            mesh: Mesh { vertices: mesh.vertices.clone(), indices: mesh.indices.clone() },
+        }).collect());
+        self.status = format!("已保存版本基线：{} 个构件。打开新版本后点击“版本比较”", self.models.len());
+        self.log(self.status.clone());
+    }
+
+    fn compare_revision(&mut self) {
+        let Some(baseline) = self.revision_baseline.as_ref() else {
+            self.status = "尚未建立版本基线，请先点击“设为基线”".into();
+            return;
+        };
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先加载待比较的新版本模型".into();
+            return;
+        }
+        let old: Vec<ModelGeometry<'_>> = baseline.iter().map(|m| ModelGeometry::from_parts(&m.name, &m.hierarchy_keys, m.bounds, &m.mesh)).collect();
+        let new = self.current_model_views();
+        let diff = diff_models(&old, &new, 0.01);
+        let added = diff.iter().filter(|d| d.kind == DiffKind::Added).count();
+        let removed = diff.iter().filter(|d| d.kind == DiffKind::Removed).count();
+        let modified = diff.iter().filter(|d| d.kind == DiffKind::Modified).count();
+        let unchanged = diff.iter().filter(|d| d.kind == DiffKind::Unchanged).count();
+        self.status = format!("版本比较完成：新增 {}，删除 {}，修改 {}，未变化 {}", added, removed, modified, unchanged);
+        self.log(self.status.clone());
+    }
+
+    fn import_timeliner(&mut self) {
+        let Some(path) = rfd::FileDialog::new().add_filter("TimeLiner / Project schedule", &["xml", "xer", "csv"]).pick_file() else { return; };
+        let result = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|data| {
+            match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                "xer" => mycad_coordination::timeliner_exchange::read_primavera_xer(&data),
+                "csv" => mycad_coordination::timeliner_exchange::read_timeliner_csv(&data),
+                _ => TimeLinerSchedule::read_navisworks_xml(&data),
+            }
+        });
+        match result {
+            Ok(schedule) => {
+                let count = schedule.flatten().len();
+                self.timeliner_schedule = schedule;
+                self.status = format!("TimeLiner 导入完成：{} 个任务", count);
+            }
+            Err(error) => self.status = format!("TimeLiner 导入失败：{error}"),
+        }
+        self.log(self.status.clone());
+    }
+
+    fn export_timeliner(&mut self, format: &str) {
+        let (extension, filter, content) = match format {
+            "MS Project XML" => ("xml", "MS Project XML", write_ms_project_xml(&self.timeliner_schedule)),
+            "Primavera XER" => ("xer", "Primavera XER", write_primavera_xer(&self.timeliner_schedule)),
+            "CSV" => ("csv", "TimeLiner CSV", write_timeliner_csv(&self.timeliner_schedule)),
+            _ => ("xml", "Navisworks TimeLiner XML", self.timeliner_schedule.write_navisworks_xml()),
+        };
+        let Some(path) = rfd::FileDialog::new().add_filter(filter, &[extension]).set_file_name(format!("timeliner.{extension}")).save_file() else { return; };
+        let result = std::fs::write(&path, content.as_bytes());
+        self.status = match result {
+            Ok(()) => format!("TimeLiner {} 导出完成：{}", format, path.display()),
+            Err(error) => format!("TimeLiner 导出失败：{error}"),
+        };
+        self.log(self.status.clone());
     }
 
     fn save_step(&mut self) {
