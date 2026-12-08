@@ -671,7 +671,9 @@ fn reconstruct_parametric_solids(
                         Solid::loft([bottom.as_slice(), top.as_slice()], true)
                             .map_err(|e| format!("Pyramid frustum loft: {e}"))?
                     } else {
-                        return Err("Pyramid top section may be a rectangle or a single apex; a zero-width line section is not supported".into());
+                        pyramid_ridge_solid(
+                            bottom_x, bottom_y, top_x, top_y, height, axis, radial, side,
+                        )?
                     }
                 }
                 Kind::Dish => {
@@ -822,6 +824,68 @@ fn required_positive_depth(
         return Err(format!("{:?} depth must be finite and positive", parametric.kind));
     }
     Ok(depth)
+}
+
+fn planar_polygon_face(points: &[DVec3], label: &str) -> Result<Face, String> {
+    if points.len() < 3 {
+        return Err(format!("{label} needs at least three vertices"));
+    }
+    let edges = Edge::polygon(points.iter())
+        .map_err(|e| format!("{label} edges: {e}"))?;
+    let normal = (points[1] - points[0]).cross(points[2] - points[0])
+        .try_normalize().ok_or_else(|| format!("{label} is degenerate"))?;
+    let x_axis = (points[1] - points[0]).try_normalize()
+        .ok_or_else(|| format!("{label} has a zero-length first edge"))?;
+    Face::face(
+        &Surface { origin: points[0], axis_z: normal, axis_x: x_axis, kind: SurfaceKind::Plane },
+        &edges,
+    ).map_err(|e| format!("{label}: {e}"))
+}
+
+fn pyramid_ridge_solid(
+    bottom_x: f64,
+    bottom_y: f64,
+    top_x: f64,
+    top_y: f64,
+    height: f64,
+    axis: DVec3,
+    x_axis: DVec3,
+    y_axis: DVec3,
+) -> Result<Solid, String> {
+    let bottom = [
+        -x_axis * (bottom_x * 0.5) - y_axis * (bottom_y * 0.5),
+        x_axis * (bottom_x * 0.5) - y_axis * (bottom_y * 0.5),
+        x_axis * (bottom_x * 0.5) + y_axis * (bottom_y * 0.5),
+        -x_axis * (bottom_x * 0.5) + y_axis * (bottom_y * 0.5),
+    ];
+    let top_center = axis * height;
+    let top = if top_x <= 1.0e-12 {
+        [top_center - y_axis * (top_y * 0.5), top_center + y_axis * (top_y * 0.5)]
+    } else {
+        [top_center - x_axis * (top_x * 0.5), top_center + x_axis * (top_x * 0.5)]
+    };
+    let polygons: Vec<Vec<DVec3>> = if top_x <= 1.0e-12 {
+        vec![
+            vec![bottom[0], bottom[3], bottom[2], bottom[1]],
+            vec![bottom[0], bottom[1], top[1]],
+            vec![bottom[2], bottom[3], top[0]],
+            vec![bottom[3], bottom[0], top[0], top[1]],
+            vec![bottom[1], bottom[2], top[1], top[0]],
+        ]
+    } else {
+        vec![
+            vec![bottom[0], bottom[3], bottom[2], bottom[1]],
+            vec![bottom[0], bottom[1], top[1], top[0]],
+            vec![bottom[2], bottom[3], top[0], top[1]],
+            vec![bottom[3], bottom[0], top[0]],
+            vec![bottom[1], bottom[2], top[1]],
+        ]
+    };
+    let faces: Vec<Face> = polygons.iter().enumerate()
+        .map(|(index, polygon)| planar_polygon_face(polygon, &format!("Pyramid ridge face {index}")))
+        .collect::<Result<_, _>>()?;
+    Solid::sew(&faces, Edge::precision_distance() * 10.0)
+        .map_err(|e| format!("Pyramid ridge sewing: {e}"))
 }
 
 fn pyramid_apex_solid(
