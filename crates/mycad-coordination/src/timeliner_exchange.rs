@@ -64,8 +64,8 @@ pub fn read_ms_project_xml(xml:&str)->Result<TimeLinerSchedule,String>{
 pub fn write_primavera_xer(s:&TimeLinerSchedule)->String{
  let all=s.flatten();let start=all.iter().filter_map(|t|parse_date(&t.planned_start)).min().map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
  let end=all.iter().filter_map(|t|parse_date(&t.planned_end)).max().map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
- let mut out=format!("ERMHDR\t21.12\t2026-12-08\tPROJECT\tEXPORT\tMYcad TimeLiner\n%T\tPROJECT\n%F\tproj_id\tproj_short_name\tplan_start_date\tplan_end_date\tstatus_code\n%R\t1\t{}\t{}\t{}\tActive\n%T\tPROJWBS\n%F\twbs_id\tproj_id\tparent_wbs_id\twbs_short_name\twbs_name\n%R\t100\t1\t\tROOT\t{}\n",
-  clean(&s.name),start,end,clean(&s.name));
+ let export_date=start.get(0..10).unwrap_or("1970-01-01");\n let mut out=format!("ERMHDR\t21.12\t{}\tPROJECT\tEXPORT\tMYcad TimeLiner\n%T\tPROJECT\n%F\tproj_id\tproj_short_name\tplan_start_date\tplan_end_date\tstatus_code\n%R\t1\t{}\t{}\t{}\tActive\n%T\tPROJWBS\n%F\twbs_id\tproj_id\tparent_wbs_id\twbs_short_name\twbs_name\n%R\t100\t1\t\tROOT\t{}\n",
+  export_date,clean(&s.name),start,end,clean(&s.name));
  let mut wr=String::new();let mut tr=String::new();let(mut wid,mut tid)=(101usize,1001usize);
  fn emit(ts:&[TimeLinerTask],parent:usize,wid:&mut usize,tid:&mut usize,wr:&mut String,tr:&mut String){
   for t in ts{let w=*wid;*wid+=1;let id=*tid;*tid+=1;
@@ -86,34 +86,34 @@ pub fn write_primavera_xer(s:&TimeLinerSchedule)->String{
 /// Read Primavera P6 XER, rebuilding task hierarchy from PROJWBS parent IDs.
 pub fn read_primavera_xer(xer:&str)->Result<TimeLinerSchedule,String>{
  let(mut table,mut fields)=(String::new(),Vec::<String>::new());let mut name="Primavera P6 Schedule".to_string();
- let mut parents:HashMap<String,Option<String>>=HashMap::new();let mut task_rows:Vec<HashMap<String,String>>=Vec::new();
+ let mut parents:HashMap<String,Option<String>>=HashMap::new();let mut wbs_order:Vec<String>=Vec::new();let mut task_rows:Vec<HashMap<String,String>>=Vec::new();
  for line in xer.lines(){let p:Vec<&str>=line.split('\t').collect();if p.is_empty(){continue;}match p[0]{
   "%T"=>{table=p.get(1).unwrap_or(&"").to_string();fields.clear()},
   "%F"=>{fields=p.iter().skip(1).map(|x|x.trim().to_ascii_lowercase()).collect()},
   "%R" if !fields.is_empty()=>{let mut m=HashMap::new();for(k,v)in fields.iter().zip(p.iter().skip(1)){m.insert(k.clone(),v.to_string());}
    if table=="PROJECT"{if let Some(v)=m.get("proj_short_name"){name=v.clone();}}
-   else if table=="PROJWBS"{let id=m.get("wbs_id").cloned().unwrap_or_default();let parent=m.get("parent_wbs_id").cloned().filter(|x|!x.is_empty());parents.insert(id,parent);}
+   else if table=="PROJWBS"{let id=m.get("wbs_id").cloned().unwrap_or_default();let parent=m.get("parent_wbs_id").cloned().filter(|x|!x.is_empty());if !id.is_empty(){wbs_order.push(id.clone());}parents.insert(id,parent);}
    else if table=="TASK"{task_rows.push(m);}
   },_=>{}}
  }
  let mut tasks:HashMap<String,TimeLinerTask>=HashMap::new();
  for(i,m)in task_rows.iter().enumerate(){let w=m.get("wbs_id").cloned().unwrap_or_default();let id=m.get("task_code").cloned().filter(|x|!x.is_empty()).unwrap_or_else(||format!("task-{}",i+1));
   let pct=m.get("phys_complete_pct").and_then(|x|x.parse::<f64>().ok()).unwrap_or(0.0);let keys=m.get("mycad_element_keys").map(|x|x.split('|').filter(|v|!v.is_empty()).map(str::to_string).collect()).unwrap_or_default();
-  tasks.insert(w,TimeLinerTask{id,name:m.get("task_name").cloned().unwrap_or_else(||id.clone()),task_type:parse_type(m.get("mycad_task_type").map(String::as_str).unwrap_or("Construct")),
+  tasks.insert(w,TimeLinerTask{id,name:m.get("task_name").cloned().unwrap_or_else(||id.clone()),task_type:parse_type(m.get("mycad_task_type").or_else(||m.get("nwcio_task_type")).map(String::as_str).unwrap_or("Construct")),
    planned_start:from_xer_date(m.get("target_start_date").map(String::as_str).unwrap_or("")),planned_end:from_xer_date(m.get("target_end_date").map(String::as_str).unwrap_or("")),
    actual_start:m.get("act_start_date").map(|x|from_xer_date(x)).filter(|x|!x.is_empty()),actual_end:m.get("act_end_date").map(|x|from_xer_date(x)).filter(|x|!x.is_empty()),
    planned_cost:m.get("target_cost").and_then(|x|x.parse().ok()),actual_cost:m.get("act_cost").and_then(|x|x.parse().ok()),progress:(pct/100.0).clamp(0.0,1.0),
    selection_set:m.get("mycad_selection_set").filter(|x|!x.is_empty()).cloned(),attached_node_ids:Vec::new(),attached_element_keys:keys,children:Vec::new()});
  }
- fn build(w:&str,tasks:&mut HashMap<String,TimeLinerTask>,parents:&HashMap<String,Option<String>>,seen:&mut Vec<String>)->Option<TimeLinerTask>{
+ fn build(w:&str,tasks:&mut HashMap<String,TimeLinerTask>,parents:&HashMap<String,Option<String>>,order:&[String],seen:&mut Vec<String>)->Option<TimeLinerTask>{
   if seen.iter().any(|x|x==w){return None;}seen.push(w.to_string());let mut task=tasks.remove(w)?;
-  let children:Vec<String>=parents.iter().filter(|(_,p)|p.as_deref()==Some(w)).map(|(id,_)|id.clone()).collect();
-  for child in children{if let Some(t)=build(&child,tasks,parents,seen){task.children.push(t);}}
+  let children:Vec<String>=order.iter().filter(|id|parents.get(*id).and_then(|p|p.as_deref())==Some(w)).cloned().collect();
+  for child in children{if let Some(t)=build(&child,tasks,parents,order,seen){task.children.push(t);}}
   seen.pop();Some(task)
  }
- let roots:Vec<String>=tasks.keys().filter(|w|parents.get(*w).and_then(|p|p.as_deref())==Some("100")||parents.get(*w).is_none()).cloned().collect();
+ let roots:Vec<String>=wbs_order.iter().filter(|w|parents.get(*w).and_then(|p|p.as_deref())==Some("100")||parents.get(*w).is_none()).cloned().collect();
  let mut schedule=TimeLinerSchedule{name,warnings:Vec::new(),tasks:Vec::new()};
- let mut seen=Vec::new();for id in roots{if let Some(t)=build(&id,&mut tasks,&parents,&mut seen){schedule.tasks.push(t);}}
+ let mut seen=Vec::new();for id in roots{if let Some(t)=build(&id,&mut tasks,&parents,&wbs_order,&mut seen){schedule.tasks.push(t);}}
  // If a producer omits PROJWBS, retain all TASK rows as root tasks.
  schedule.tasks.extend(tasks.into_values());Ok(schedule)
 }
