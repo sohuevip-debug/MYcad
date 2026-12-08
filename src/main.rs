@@ -3587,8 +3587,8 @@ impl eframe::App for MyCadApp {
                                         mapping.mapped_edges + mapping.unmapped_edges,
                                     ));
                                 }
-                                if exact.viewport_model_index.is_none() {
-                                    ui.label(egui::RichText::new("该精确几何尚未关联视口模型").weak());
+                                if let Some(model_index) = exact.viewport_model_index {
+                                    ui.label(format!("视口模型索引：{}", model_index));
                                 }
                             } else if self.selected_model.is_some() && self.ir_document.is_some() {
                                 ui.label(egui::RichText::new(
