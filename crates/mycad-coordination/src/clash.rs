@@ -142,7 +142,7 @@ mod tests{
   let bounds=Aabb::from_points(mesh.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))).unwrap_or(Aabb::empty());
   ModelGeometry{name,hierarchy_keys:&[],bounds,vertices:&mesh.vertices,indices:&mesh.indices}
  }
- fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],indices:vec![0,1,2]}}
+ fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],normals:Vec::new(),indices:vec![0,1,2],face_ids:Vec::new(),colormap:std::collections::HashMap::new(),edges:Vec::new()}}
  fn box_mesh(x0:f64,x1:f64)->Mesh{
   let vertices=vec![
    DVec3::new(x0,0.,0.),DVec3::new(x1,0.,0.),DVec3::new(x1,1.,0.),DVec3::new(x0,1.,0.),
