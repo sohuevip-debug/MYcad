@@ -265,8 +265,16 @@ fn ir_triangle_mesh(doc:&Document,id:GeometryId)->Option<&cad_ir::TriangleMesh>{
     let geometry=doc.geometries.get(&id)?;
     match &geometry.data{
         cad_ir::GeometryData::TriangleMesh(mesh)=>Some(mesh),
+        cad_ir::GeometryData::FacetedMesh{mesh,..}=>Some(mesh),
+        cad_ir::GeometryData::MorphTargetMesh{mesh,..}=>Some(mesh),
         cad_ir::GeometryData::Hybrid{mesh,..}=>Some(mesh),
-        cad_ir::GeometryData::BRep(_)=>None,
+        // These records do not contain a ready-to-consume triangle mesh.
+        // Keep their typed/exact representation in cad-IR rather than
+        // coercing them into degenerate triangles in this compatibility view.
+        cad_ir::GeometryData::Primitive(_)
+        |cad_ir::GeometryData::FacetedSurface(_)
+        |cad_ir::GeometryData::Parametric(_)
+        |cad_ir::GeometryData::BRep(_)=>None,
     }
 }
 
