@@ -15,7 +15,8 @@ fn parse_date(s:&str)->Option<chrono::DateTime<chrono::Utc>>{
 fn xer_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()}
 fn duration_hours(start:&str,end:&str)->f64{match(parse_date(start),parse_date(end)){(Some(a),Some(b))=>(b-a).num_seconds().max(0) as f64/3600.0,_=>0.0}}
 fn from_xer_date(s:&str)->String{chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()}
-fn normalize_csv_date(s:&str)->String{if parse_date(s).is_some(){return s.to_string();}chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M:%S").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_else(|_|s.to_string())}
+fn normalize_csv_date(s:&str)->String{if let Some(d)=parse_date(s){return d.to_rfc3339();}chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%d %H:%M:%S").map(|d|d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_else(|_|s.to_string())}
+fn csv_date(s:&str)->String{parse_date(s).map(|d|d.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()}
 
 /// Serialize a schedule to Microsoft Project XML. Nested tasks use OutlineLevel;
 /// MYcad task type, selection set and stable element keys are preserved in Notes.
@@ -123,7 +124,7 @@ pub fn write_timeliner_csv(s:&TimeLinerSchedule)->String{
  fn quote(v:&str)->String{let v=v.replace('\n'," ").replace('\r'," ");if v.contains(',')||v.contains('"'){format!("\"{}\"",v.replace('"',"\"\""))}else{v}}
  let mut out=String::from("Task ID,Task Name,Task Type,Planned Start,Planned End,Actual Start,Actual End,Planned Cost,Actual Cost,Selection Set,Progress,Outline Level,Element Keys\n");
  fn emit(ts:&[TimeLinerTask],level:usize,out:&mut String){
-  for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),t.planned_start.clone(),t.planned_end.clone(),t.actual_start.clone().unwrap_or_default(),t.actual_end.clone().unwrap_or_default(),t.planned_cost.map(|v|v.to_string()).unwrap_or_default(),t.actual_cost.map(|v|v.to_string()).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),t.progress.clamp(0.0,1.0).to_string(),level.to_string(),t.attached_element_keys.join("|")];
+  for t in ts{let values=vec![t.id.clone(),t.name.clone(),type_name(t.task_type).into(),csv_date(&t.planned_start),csv_date(&t.planned_end),t.actual_start.as_deref().map(csv_date).unwrap_or_default(),t.actual_end.as_deref().map(csv_date).unwrap_or_default(),t.planned_cost.map(|v|v.to_string()).unwrap_or_default(),t.actual_cost.map(|v|v.to_string()).unwrap_or_default(),t.selection_set.clone().unwrap_or_default(),t.progress.clamp(0.0,1.0).to_string(),level.to_string(),t.attached_element_keys.join("|")];
    out.push_str(&values.iter().map(|v|quote(v)).collect::<Vec<_>>().join(","));out.push('\n');emit(&t.children,level+1,out);
   }
  }
@@ -134,28 +135,32 @@ pub fn write_timeliner_csv(s:&TimeLinerSchedule)->String{
 /// the additional Outline Level / Element Keys columns emitted by this module.
 pub fn read_timeliner_csv(csv:&str)->Result<TimeLinerSchedule,String>{
  fn parse(line:&str)->Vec<String>{let(mut out,mut cell,mut quoted)=(Vec::new(),String::new(),false);let mut chars=line.chars().peekable();while let Some(c)=chars.next(){match c{'"' if quoted&&chars.peek()==Some(&'"')=>{cell.push('"');chars.next();},'"'=>quoted=!quoted,',' if !quoted=>{out.push(std::mem::take(&mut cell));},_=>cell.push(c)}}out.push(cell);out}
- let mut lines=csv.lines();let Some(header)=lines.next()else{return Ok(TimeLinerSchedule::default())};
+ let mut lines=csv.lines();let Some(header)=lines.next()else{return Ok(TimeLinerSchedule{name:"TimeLiner Schedule".into(),..Default::default()})};
  let names=parse(header).iter().map(|x|x.trim().to_ascii_lowercase()).collect::<Vec<_>>();
  let col=|name:&str|names.iter().position(|x|x==&name.to_ascii_lowercase());
- let mut schedule=TimeLinerSchedule::default();let mut stack:Vec<TimeLinerTask>=Vec::new();
- for (row,line) in lines.enumerate(){if line.trim().is_empty(){continue;}let fields=parse(line);let get=|name:&str|{let alias=match name{"actual cost"=>"actualcost","selection set"=>"attached set",_=>name};col(name).or_else(||col(alias)).and_then(|i|fields.get(i)).map(String::as_str).unwrap_or("")};
-  let id=if get("task id").is_empty(){format!("row-{}",row+2)}else{get("task id").to_string()};
+ let mut schedule=TimeLinerSchedule{name:"TimeLiner Schedule".into(),..Default::default()};let mut stack:Vec<TimeLinerTask>=Vec::new();
+ for(row,line)in lines.enumerate(){if line.trim().is_empty(){continue;}let fields=parse(line);
+  let get=|name:&str|{let alias=match name{"actual cost"=>"actualcost","selection set"=>"attached set",_=>name};col(name).or_else(||col(alias)).and_then(|i|fields.get(i)).map(String::as_str).unwrap_or("")};
+  let id=if get("task id").trim().is_empty(){let id=format!("row-{}",row+2);schedule.warnings.push(format!("Row {}: task ID missing; generated {}",row+2,id));id}else{get("task id").to_string()};
   let level=get("outline level").parse::<usize>().unwrap_or(1).max(1);
   while stack.len()>=level{let t=stack.pop().unwrap();if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
+  let raw_start=normalize_csv_date(get("planned start"));let raw_end=normalize_csv_date(get("planned end"));
+  let parsed_start=parse_date(&raw_start);let parsed_end=parse_date(&raw_end);
+  let start=match parsed_start{Some(_)=>raw_start,None=>{let d=parsed_end.map(|x|x-chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned start; fallback used",row+2,id));d.to_rfc3339()}};
+  let end=match parsed_end{Some(_)=>raw_end,None=>{let d=parsed_start.map(|x|x+chrono::Duration::days(7)).unwrap_or_else(||chrono::DateTime::from_timestamp(0,0).unwrap());schedule.warnings.push(format!("Row {} ('{}'): invalid/missing planned end; fallback used",row+2,id));d.to_rfc3339()}};
+  let actual_start=if get("actual start").trim().is_empty(){None}else{let v=normalize_csv_date(get("actual start"));if parse_date(&v).is_some(){Some(v)}else{schedule.warnings.push(format!("Row {} ('{}'): invalid actual start ignored",row+2,id));None}};
+  let actual_end=if get("actual end").trim().is_empty(){None}else{let v=normalize_csv_date(get("actual end"));if parse_date(&v).is_some(){Some(v)}else{schedule.warnings.push(format!("Row {} ('{}'): invalid actual end ignored",row+2,id));None}};
   let parse_cost=|name:&str|get(name).parse::<f64>().ok();
-  let progress=get("progress").trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
-  let progress=if get("progress").contains('%'){progress/100.0}else if progress>1.0{progress/100.0}else{progress};
-  stack.push(TimeLinerTask{id,name:get("task name").to_string(),task_type:parse_type(get("task type")),
-   planned_start:normalize_csv_date(get("planned start")),planned_end:normalize_csv_date(get("planned end")),
-   actual_start:(!get("actual start").is_empty()).then(||normalize_csv_date(get("actual start"))),actual_end:(!get("actual end").is_empty()).then(||normalize_csv_date(get("actual end"))),
+  let raw_progress=get("progress").trim().trim_end_matches('%').parse::<f64>().unwrap_or(0.0);
+  let progress=if get("progress").contains('%')||raw_progress>1.0{raw_progress/100.0}else{raw_progress};
+  let keys=get("element keys").split('|').filter(|x|!x.is_empty()).map(str::to_string).collect();
+  stack.push(TimeLinerTask{id,name:get("task name").to_string(),task_type:parse_type(get("task type")),planned_start:start,planned_end:end,actual_start,actual_end,
    planned_cost:parse_cost("planned cost"),actual_cost:parse_cost("actual cost"),progress:progress.clamp(0.0,1.0),
-   selection_set:(!get("selection set").is_empty()).then(||get("selection set").to_string()),attached_node_ids:Vec::new(),
-   attached_element_keys:get("element keys").split('|').filter(|x|!x.is_empty()).map(str::to_string).collect(),children:Vec::new()});
+   selection_set:(!get("selection set").is_empty()).then(||get("selection set").to_string()),attached_node_ids:Vec::new(),attached_element_keys:keys,children:Vec::new()});
  }
  while let Some(t)=stack.pop(){if let Some(p)=stack.last_mut(){p.children.push(t)}else{schedule.tasks.push(t)}}
  Ok(schedule)
 }
-
 #[cfg(test)]
 mod tests{
  use super::*;
