@@ -1,6 +1,6 @@
 use cadrum::{Color, DVec3, Mesh};
 use mycad_import_types::ImportedModel;
-use mycad_ir::{Diagnostic, DiagnosticSeverity, Document, SourceFormat};
+use cad_ir::{Diagnostic, DiagnosticSeverity, Document, SourceFormat};
 use nwdc_rs::{
     hierarchy::Node,
     model::{self, Model, ModelOptions, Placement},
