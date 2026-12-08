@@ -50,18 +50,23 @@ impl BcfTopic {
 }
 
 fn xml_escape(value: &str) -> String {
-    value.chars()
-        .filter(|ch| matches!(*ch, '\u{9}' | '\u{A}' | '\u{D}')
-            || matches!(*ch, '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'))
-        .map(|ch| match ch {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            '\'' => "&apos;",
-            _ => return ch.to_string(),
-        })
-        .collect()
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        let valid_xml_char = matches!(ch, '\u{9}' | '\u{A}' | '\u{D}')
+            || matches!(ch, '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}');
+        if !valid_xml_char {
+            continue;
+        }
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 fn guid(index: u128) -> String {
