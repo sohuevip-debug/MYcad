@@ -741,6 +741,13 @@ pub fn triangulate_section_loop(line:&[Vec3],normal:Vec3,tolerance:f64)->Result<
 }
 /// Attempts to cap every closed contour independently. This intentionally does
 /// not guess hole nesting: callers must omit inner loops until loop classification is available.
+/// A cap attempt tied to its original contour index, including open chains
+/// that cannot be triangulated.
+#[derive(Clone,Debug,PartialEq)]
+pub struct SectionCapAttempt {
+    pub source_loop_index:usize,
+    pub result:Result<SectionCap,SectionCapError>,
+}
 pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:f64)->Vec<Result<SectionCap,SectionCapError>>{
     let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
     let n=normal.normalized();
@@ -783,6 +790,32 @@ pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:
         if let Err(error)=results[i]{return Err(error);}
         triangulate_section_loop(line,n,tol).map(|mut cap|{cap.source_loop_index=*source_index;cap})
     }).collect()
+}
+
+/// Detailed variant that reports every extracted polyline. Open chains receive
+/// OpenContour, while closed-loop results preserve their source indices.
+pub fn triangulate_section_caps_detailed(
+    contours:&SectionContours,
+    normal:Vec3,
+    tolerance:f64,
+)->Vec<SectionCapAttempt>{
+    let closed_indices:Vec<usize>=contours.polylines.iter().enumerate()
+        .filter(|(_,line)|line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tolerance.max(1e-10))
+        .map(|(i,_)|i).collect();
+    let closed_results=triangulate_section_caps(contours,normal,tolerance);
+    let mut result=Vec::with_capacity(contours.polylines.len());
+    let mut closed_iter=closed_indices.into_iter().zip(closed_results);
+    for (source_loop_index,line) in contours.polylines.iter().enumerate(){
+        let is_closed=line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tolerance.max(1e-10);
+        if is_closed {
+            if let Some((_,cap_result))=closed_iter.next(){
+                result.push(SectionCapAttempt{source_loop_index,result:cap_result});
+            }
+        } else {
+            result.push(SectionCapAttempt{source_loop_index,result:Err(SectionCapError::OpenContour)});
+        }
+    }
+    result
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
