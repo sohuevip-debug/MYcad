@@ -6,12 +6,12 @@
 use std::collections::{HashMap, HashSet};
 
 use cadrum::{Color, DVec3, Mesh};
-use mycad_ir::{
+use cad_ir::{
     Document, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
     Transform, UnitSystem, ValidationError,
 };
-use mycad_ir::products::{OccurrenceId, ProductDefinitionId};
-use mycad_ir::relationships::{RelationshipKind, RelationshipTarget};
+use cad_ir::products::{OccurrenceId, ProductDefinitionId};
+use cad_ir::relationships::{RelationshipKind, RelationshipTarget};
 
 #[derive(Clone, Copy)]
 pub enum ConsumedModelRef {
