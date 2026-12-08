@@ -17,6 +17,7 @@ members = [
     "crates/mycad-import-rvm",
     "crates/mycad-import-vue",
     "crates/mycad-import-nwd",
+    "crates/mycad-coordination",
 ]
 resolver = "3"
 
@@ -37,6 +38,7 @@ mycad-import-rvt = { path = "crates/mycad-import-rvt" }
 mycad-import-rvm = { path = "crates/mycad-import-rvm" }
 mycad-import-vue = { path = "crates/mycad-import-vue" }
 mycad-import-nwd = { path = "crates/mycad-import-nwd" }
+mycad-coordination = { path = "crates/mycad-coordination" }
 
 [patch.crates-io]
 cadrum = { git = "https://github.com/sohuevip-debug/cadrum", rev = "a170bcf65dd9139089395f19096f1dd08965e5d5" }
