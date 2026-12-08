@@ -207,7 +207,7 @@ fn record_exact_geometry(
             // A mesh-only representation can still carry an exact OCCT shape.
             // Do not drop that payload merely because the canonical IR topology
             // arena is absent for this geometry.
-            if !has_occt_brep_payload(document, geometry_id) {
+            if !has_occt_brep_attribute(document, geometry_id) {
                 return;
             }
             (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
@@ -216,7 +216,7 @@ fn record_exact_geometry(
             // Point/line geometry is not a B-Rep display representation. It
             // only enters the exact-geometry hand-off if an explicit OCCT
             // payload exists alongside it.
-            if !has_occt_brep_payload(document, geometry_id) {
+            if !has_occt_brep_attribute(document, geometry_id) {
                 return;
             }
             (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
@@ -288,9 +288,15 @@ fn record_exact_geometry(
         }
     };
 
-    let has_native_payload = has_occt_brep_payload(document, geometry_id);
+    let payload_state = occt_brep_payload(document, geometry_id);
+    let has_native_payload = matches!(payload_state, Ok(Some(_)));
     let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
-    if !has_native_payload && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid) {
+    if let Err(reason) = payload_state {
+        scene.diagnostics.push(format!(
+            "Geometry {:?} has an unusable occt.brep/brep_bin attribute: {}. Exact OCCT geometry was not restored.",
+            geometry_id, reason
+        ));
+    } else if !has_native_payload && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid) {
         scene.diagnostics.push(format!(
             "Geometry {:?} contains kernel-neutral {:?} topology ({} faces, {} edges) but no occt.brep/brep_bin payload. The consumer retains the IR topology; it does not fabricate an OCCT Solid from incomplete or unverified kernel data.",
             geometry_id,
@@ -311,15 +317,38 @@ fn record_exact_geometry(
     });
 }
 
-fn has_occt_brep_payload(document: &Document, geometry_id: GeometryId) -> bool {
+fn has_occt_brep_attribute(document: &Document, geometry_id: GeometryId) -> bool {
     document.native_attributes.iter()
         .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
         .filter(|set| set.namespace == "occt.brep")
         .flat_map(|set| set.attributes.iter())
-        .any(|attribute| {
-            attribute.name == "brep_bin"
-                && matches!(&attribute.value, NativeValue::Bytes(bytes) if !bytes.is_empty())
-        })
+        .any(|attribute| attribute.name == "brep_bin")
+}
+
+/// A geometry must have exactly one non-empty byte payload. Ambiguous or
+/// malformed attributes are rejected rather than silently selecting one.
+fn occt_brep_payload(
+    document: &Document,
+    geometry_id: GeometryId,
+) -> Result<Option<&[u8]>, &'static str> {
+    let mut attributes = document.native_attributes.iter()
+        .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
+        .filter(|set| set.namespace == "occt.brep")
+        .flat_map(|set| set.attributes.iter())
+        .filter(|attribute| attribute.name == "brep_bin");
+
+    let Some(attribute) = attributes.next() else {
+        return Ok(None);
+    };
+    if attributes.next().is_some() {
+        return Err("multiple brep_bin attributes target the same geometry");
+    }
+
+    match &attribute.value {
+        NativeValue::Bytes(bytes) if !bytes.is_empty() => Ok(Some(bytes.as_slice())),
+        NativeValue::Bytes(_) => Err("the B-Rep byte payload is empty"),
+        _ => Err("the brep_bin attribute is not a byte array"),
+    }
 }
 
 /// Restore an importer-provided OCCT B-Rep payload at the consumer boundary.
@@ -329,16 +358,17 @@ fn restore_occt_brep_payload(
     geometry_id: GeometryId,
     scene: &mut ConsumedScene,
 ) -> Vec<Solid> {
-    let payload = document.native_attributes.iter()
-        .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
-        .filter(|set| set.namespace == "occt.brep")
-        .flat_map(|set| set.attributes.iter())
-        .find(|attribute| attribute.name == "brep_bin")
-        .and_then(|attribute| match &attribute.value {
-            NativeValue::Bytes(bytes) if !bytes.is_empty() => Some(bytes.as_slice()),
-            _ => None,
-        });
-    let Some(payload) = payload else { return Vec::new(); };
+    let payload = match occt_brep_payload(document, geometry_id) {
+        Ok(Some(payload)) => payload,
+        Ok(None) => return Vec::new(),
+        Err(reason) => {
+            scene.diagnostics.push(format!(
+                "Geometry {:?} OCCT B-Rep payload rejected: {}.",
+                geometry_id, reason
+            ));
+            return Vec::new();
+        }
+    };
 
     match Solid::read_brep(&mut Cursor::new(payload)) {
         Ok(solids) if !solids.is_empty() && solids.iter().all(Solid::is_valid) => solids,
