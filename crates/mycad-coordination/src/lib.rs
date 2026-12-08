@@ -296,3 +296,45 @@ mod compatibility_tests {
         assert!(clip_polygon_against_plane(&[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)],p,1e-7).is_empty());
     }
 }
+
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct MeshClearance { pub distance:f64,pub point_a:Vec3,pub point_b:Vec3,pub triangle_a:usize,pub triangle_b:usize }
+fn closest_points_segments(p1:Vec3,q1:Vec3,p2:Vec3,q2:Vec3)->(Vec3,Vec3){
+    let d1=q1-p1;let d2=q2-p2;let r=p1-p2;let a=d1.dot(d1);let e=d2.dot(d2);let f=d2.dot(r);let (mut s,mut t);
+    if a<=1e-20&&e<=1e-20{return(p1,p2);}
+    if a<=1e-20{s=0.0;t=(f/e).clamp(0.0,1.0);}
+    else{let c=d1.dot(r);if e<=1e-20{t=0.0;s=(-c/a).clamp(0.0,1.0);}else{let b=d1.dot(d2);let denom=a*e-b*b;s=if denom.abs()>1e-20{((b*f-c*e)/denom).clamp(0.0,1.0)}else{0.0};t=(b*s+f)/e;if t<0.0{t=0.0;s=(-c/a).clamp(0.0,1.0);}else if t>1.0{t=1.0;s=((b-c)/a).clamp(0.0,1.0);}}}
+    (p1+d1*s,p2+d2*t)
+}
+fn triangle_closest_pair(a:[Vec3;3],b:[Vec3;3])->(Vec3,Vec3){
+    if triangles_intersect(a,b,1e-10){let p=(a[0]+a[1]+a[2]+b[0]+b[1]+b[2])/6.0;return(p,p);}
+    let mut best=(a[0],b[0]);let mut d2=f64::INFINITY;
+    for p in a{let q=closest_point_on_triangle(p,b[0],b[1],b[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(p,q);}}
+    for p in b{let q=closest_point_on_triangle(p,a[0],a[1],a[2]);let d=(q-p).length_squared();if d<d2{d2=d;best=(q,p);}}
+    for i in 0..3{for j in 0..3{let (p,q)=closest_points_segments(a[i],a[(i+1)%3],b[j],b[(j+1)%3]);let d=(q-p).length_squared();if d<d2{d2=d;best=(p,q);}}}
+    best
+}
+/// Minimum triangle-surface distance between two imported triangle meshes.
+/// Returns None when either model contains no valid triangle.
+pub fn measure_mesh_to_mesh(a:&ImportedModel,b:&ImportedModel)->Option<MeshClearance>{
+    let mut best=f64::INFINITY;let mut result=None;
+    for (ia,ta) in a.mesh.indices.chunks_exact(3).enumerate(){
+        let (Some(a0),Some(a1),Some(a2))=(vertex(a,ta[0]),vertex(a,ta[1]),vertex(a,ta[2]))else{continue;};
+        let ba=triangle_bounds(a0,a1,a2);
+        for (ib,tb) in b.mesh.indices.chunks_exact(3).enumerate(){
+            let (Some(b0),Some(b1),Some(b2))=(vertex(b,tb[0]),vertex(b,tb[1]),vertex(b,tb[2]))else{continue;};
+            let bb=triangle_bounds(b0,b1,b2);
+            let dx=(ba.min.x-bb.max.x).max(bb.min.x-ba.max.x).max(0.0);
+            let dy=(ba.min.y-bb.max.y).max(bb.min.y-ba.max.y).max(0.0);
+            let dz=(ba.min.z-bb.max.z).max(bb.min.z-ba.max.z).max(0.0);
+            if dx*dx+dy*dy+dz*dz>best*best{continue;}
+            let (pa,pb)=triangle_closest_pair([a0,a1,a2],[b0,b1,b2]);let d=(pb-pa).length();
+            if d<best{best=d;result=Some(MeshClearance{distance:d,point_a:pa,point_b:pb,triangle_a:ia,triangle_b:ib});}
+            if best<=1e-12{return result;}
+        }
+    }result
+}
+pub fn measure_angle(a:Vec3,b:Vec3)->f64{
+    let la=a.length();let lb=b.length();if la<1e-12||lb<1e-12{return 0.0;}
+    (a.dot(b)/(la*lb)).clamp(-1.0,1.0).acos().to_degrees()
+}
