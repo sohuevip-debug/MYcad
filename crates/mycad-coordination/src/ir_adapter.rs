@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use mycad_ir::{
-    Document, GeometryId, Material, NodeId, NodeKind, Property, PropertyValue, SourceId,
+    Document, GeometryId, Material, NodeId, NodeKind, Property, PropertyValue, SourceId, Transform,
 };
 use crate::{
     clash::ClashElementMetadata,
@@ -65,6 +65,21 @@ fn node_ifc_guid(node:&mycad_ir::Node)->Option<String>{
         .filter(|v|v.len()==22&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'$'))
         .or_else(||source_ifc_guid(node.source_id.as_ref()))
 }
+fn node_world_transform(doc:&Document,node_id:NodeId)->Option<Transform>{
+    let mut chain=Vec::new();
+    let mut visited=std::collections::BTreeSet::new();
+    let mut cursor=Some(node_id);
+    while let Some(id)=cursor{
+        if !visited.insert(id){return None;}
+        let node=doc.nodes.get(&id)?;
+        if !node.transform.is_affine(){return None;}
+        chain.push(node.transform);
+        cursor=node.parent;
+    }
+    let mut world=Transform::IDENTITY;
+    for local in chain.iter().rev(){world=world.compose(local);}
+    Some(world)
+}
 fn geometry_material(doc:&Document,id:GeometryId)->Option<&Material>{
     let geometry=doc.geometries.get(&id)?;
     doc.materials.get(geometry.material.as_ref()?)
@@ -93,7 +108,7 @@ pub fn revision_metadata_for_nodes(doc:&Document,node_ids:&[NodeId])->Vec<Revisi
             element_key:source_key(node.source_id.as_ref()).unwrap_or_else(||format!("node:{}",id.0)),
             model_identity:Some(model_identity(doc)),
             class_name:Some(format!("{:?}",node.kind)),
-            transform:doc.node_world_transform(*id).map(|world|world.matrix).unwrap_or(node.transform.matrix),
+            transform:node_world_transform(doc,*id).map(|world|world.matrix).unwrap_or(node.transform.matrix),
             properties:properties(&node.properties),
         }
     }).collect()
