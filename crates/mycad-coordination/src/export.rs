@@ -2,7 +2,7 @@
 //! The GLB writer emits a standards-compliant glTF 2.0 binary container.
 //! The HTML export is a lightweight browser viewer and loads Three.js from a CDN.
 
-use crate::{ModelGeometry, Vec3};
+use crate::ModelGeometry;
 use serde_json::{json, Value};
 
 fn validate_model(model: &ModelGeometry<'_>) -> Result<(), String> {
@@ -166,7 +166,6 @@ pub fn export_glb(models: &[ModelGeometry<'_>]) -> Result<Vec<u8>, String> {
     });
     let mut json_chunk = serde_json::to_vec(&document)
         .map_err(|e| format!("glTF JSON 序列化失败: {e}"))?;
-    align4(&mut json_chunk);
     while json_chunk.len() % 4 != 0 {
         json_chunk.push(b' ');
     }
@@ -227,7 +226,7 @@ pub fn export_html(models: &[ModelGeometry<'_>]) -> Result<String, String> {
 html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#20242a;color:#eee;font:14px sans-serif}}
 #view{{width:100%;height:100%}}#panel{{position:absolute;top:12px;left:12px;padding:10px 14px;background:#111c;border-radius:6px;line-height:1.6}}
 </style></head><body><div id="view"></div><div id="panel"><b>{title}</b><br>{model_count} meshes · {triangle_count} triangles</div>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}}}</script>
 <script type="module">
 import * as THREE from 'three';
 import {{ OrbitControls }} from 'three/addons/controls/OrbitControls.js';
@@ -244,7 +243,3 @@ function animate(){{requestAnimationFrame(animate);controls.update();renderer.re
 </script></body></html>"#))
 }
 
-#[allow(dead_code)]
-fn _vec3_to_array(p: Vec3) -> [f64; 3] {
-    [p.x, p.y, p.z]
-}
