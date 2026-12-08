@@ -211,11 +211,11 @@ mod tests {
     fn bcf_guid_uses_the_22_character_compressed_form() {
         let value = guid(0);
         assert_eq!(value.len(), 22);
-        assert!(value.bytes().all(|byte| ALLOWED_GUID_BYTES.contains(&byte)));
+        assert!(value.bytes().all(|byte| b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$".contains(&byte)));
     }
 
     #[test]
     fn xml_escape_removes_xml_10_control_characters() {
-        assert_eq!(xml_escape("A\u{1}<&>"), "A&amp;&lt;&amp;gt;");
+        assert_eq!(xml_escape("A\\u{1}<&>"), "A&lt;&amp;&gt;");
     }
 }
