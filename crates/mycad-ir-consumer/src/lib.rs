@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadrum::{Color, DVec3, Mesh};
 use mycad_ir::{
-    Document, GeometryId, MaterialId, NodeId, Property, RelationshipKind,
-    RelationshipTarget, SourceFormat, SourceId, Transform, UnitSystem, ValidationError,
+    Document, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
+    Transform, UnitSystem, ValidationError,
 };
 use mycad_ir::products::{OccurrenceId, ProductDefinitionId};
 
@@ -232,36 +232,6 @@ fn materialize_mesh(
     ))
 }
 
-fn material_association_for_node(document: &Document, node_id: NodeId) -> Option<MaterialId> {
-    document.relationships.iter()
-        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
-        .find_map(|relationship| {
-            let has_node = relationship.endpoints.iter().any(|endpoint| {
-                endpoint.target == RelationshipTarget::Node(node_id)
-            });
-            if !has_node { return None; }
-            relationship.endpoints.iter().find_map(|endpoint| match &endpoint.target {
-                RelationshipTarget::Material(material_id) => Some(*material_id),
-                _ => None,
-            })
-        })
-}
-
-fn material_association_for_geometry(document: &Document, geometry_id: GeometryId) -> Option<MaterialId> {
-    document.relationships.iter()
-        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
-        .find_map(|relationship| {
-            let has_geometry = relationship.endpoints.iter().any(|endpoint| {
-                endpoint.target == RelationshipTarget::Geometry(geometry_id)
-            });
-            if !has_geometry { return None; }
-            relationship.endpoints.iter().find_map(|endpoint| match endpoint.target {
-                RelationshipTarget::Material(material_id) => Some(material_id),
-                _ => None,
-            })
-        })
-}
-
 fn visit_node(
     document: &Document,
     node_id: NodeId,
@@ -294,13 +264,9 @@ fn visit_node(
             &world_transform,
             scene,
             |triangle| {
-                let triangle_material = geometry.data.mesh()
-                    .and_then(|data| data.triangle_materials.get(triangle).copied().flatten());
-                triangle_material
-                    .or_else(|| material_association_for_node(document, display_node_id))
-                    .or_else(|| material_association_for_node(document, node_id))
+                geometry.data.mesh()
+                    .and_then(|data| data.triangle_materials.get(triangle).copied().flatten())
                     .or(geometry.material)
-                    .or_else(|| material_association_for_geometry(document, *geometry_id))
             },
         ) else { continue; };
 
