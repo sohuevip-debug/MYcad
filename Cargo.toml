@@ -23,6 +23,7 @@ resolver = "3"
 
 [workspace.dependencies]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "f69579dc3beb6b560963e50bb6ed6f5cc3ced9de", features = ["source"] }
+mycad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", branch = "main" }
 
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
