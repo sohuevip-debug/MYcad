@@ -1242,7 +1242,7 @@ fn stable_model_key(m:&ModelGeometry<'_>)->String{
 }
 fn geometry_equivalent(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
     if a.vertices.len()!=b.vertices.len()||a.indices!=b.indices{return false;}
-    a.vertices.iter().zip(&b.vertices).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
+    a.vertices.iter().zip(b.vertices.iter()).all(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz<=tol*tol})
 }
 /// Geometry-only revision diff. Stable hierarchy keys are preferred; property
 /// record comparison can be layered on when importers expose a shared property schema.
