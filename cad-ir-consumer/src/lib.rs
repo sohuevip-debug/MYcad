@@ -212,14 +212,17 @@ fn record_exact_geometry(
             let mapped_edges = edge_topology_map.iter().filter(|value| value.is_some()).count();
             let stats = HybridMappingStats {
                 mapped_triangles,
-                unmapped_triangles: (mesh.indices.len() / 3).saturating_sub(triangle_face_map.len())
-                    + triangle_face_map.iter().filter(|value| value.is_none()).count(),
+                unmapped_triangles: (0..mesh.indices.len() / 3)
+                    .filter(|index| triangle_face_map.get(*index).copied().flatten().is_none())
+                    .count(),
                 mapped_vertices,
-                unmapped_vertices: mesh.positions.len().saturating_sub(vertex_topology_map.len())
-                    + vertex_topology_map.iter().filter(|value| value.is_none()).count(),
+                unmapped_vertices: (0..mesh.positions.len())
+                    .filter(|index| vertex_topology_map.get(*index).copied().flatten().is_none())
+                    .count(),
                 mapped_edges,
-                unmapped_edges: mesh.edges.len().saturating_sub(edge_topology_map.len())
-                    + edge_topology_map.iter().filter(|value| value.is_none()).count(),
+                unmapped_edges: (0..mesh.edges.len())
+                    .filter(|index| edge_topology_map.get(*index).copied().flatten().is_none())
+                    .count(),
             };
             (ExactGeometryKind::Hybrid, brep, Some(stats))
         }
