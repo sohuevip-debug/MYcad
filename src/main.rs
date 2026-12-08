@@ -3563,7 +3563,7 @@ impl eframe::App for MyCadApp {
                                     exact.topology.solids,
                                 ));
                                 ui.label(format!(
-                                    "OCCT B-Rep：{} 个已恢复 Solid",
+                                    "OCCT 精确实体：{} 个已恢复 Solid",
                                     exact.occt_solids.len()
                                 ));
                                 if let Some(scale) = exact.unit_scale_to_mm {
