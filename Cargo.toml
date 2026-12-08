@@ -1,12 +1,12 @@
 [package]
-name = "mycad"
+name = "navifuse"
 version = "0.3.0"
 edition = "2024"
-description = "MYcad desktop CAD application built with egui, wgpu and cadrum"
-license = "MIT"
+description = "Navifuse desktop engineering model coordination application"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [[bin]]
-name = "mycad"
+name = "navifuse"
 path = "src/main.rs"
 
 [workspace]

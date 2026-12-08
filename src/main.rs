@@ -27,7 +27,7 @@ use mycad_coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse
 
 fn startup_log(message: &str) {
     use std::io::Write;
-    let path = std::env::temp_dir().join("MYcad-startup.log");
+    let path = std::env::temp_dir().join("Navifuse-startup.log");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "[{}] {}", chrono_free_timestamp(), message);
     }
@@ -40,7 +40,7 @@ fn chrono_free_timestamp() -> String {
 
 #[cfg(target_os = "windows")]
 fn show_startup_error(message: &str) {
-    let title: Vec<u16> = "MYcad 启动失败".encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "Navifuse 启动失败".encode_utf16().chain(std::iter::once(0)).collect();
     let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -63,11 +63,11 @@ fn main() -> eframe::Result<()> {
         #[cfg(target_os = "windows")]
         show_startup_error(&details);
     }));
-    startup_log("MYcad process started; initializing eframe/wgpu window.");
+    startup_log("Navifuse process started; initializing eframe/wgpu window.");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("MYcad")
+            .with_title("Navifuse")
             .with_inner_size([1500.0, 920.0])
             .with_min_inner_size([1100.0, 700.0])
             .with_visible(true),
@@ -77,15 +77,15 @@ fn main() -> eframe::Result<()> {
     };
 
     match eframe::run_native(
-        "MYcad",
+        "Navifuse",
         options,
         Box::new(|cc| {
-            startup_log("Native window created; initializing MYcad application and GPU resources.");
+            startup_log("Native window created; initializing Navifuse application and GPU resources.");
             Ok(Box::new(MyCadApp::new(cc)))
         }),
     ) {
         Ok(()) => {
-            startup_log("MYcad closed normally.");
+            startup_log("Navifuse closed normally.");
             Ok(())
         }
         Err(error) => {
@@ -415,7 +415,7 @@ struct ModelRenderBuffer {
 impl ModelRenderBuffer {
     fn new(device: &wgpu::Device) -> Self {
         let empty_buffer = || device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("MYcad per-solid vertex buffer"),
+            label: Some("Navifuse per-solid vertex buffer"),
             size: 4,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -431,8 +431,8 @@ impl ModelRenderBuffer {
     }
 
     fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, triangles: &[GpuVertex], lines: &[GpuVertex]) {
-        RenderBuffers::upload(device, queue, &mut self.triangle_buffer, &mut self.triangle_capacity, triangles, "MYcad solid vertices");
-        RenderBuffers::upload(device, queue, &mut self.line_buffer, &mut self.line_capacity, lines, "MYcad solid edge vertices");
+        RenderBuffers::upload(device, queue, &mut self.triangle_buffer, &mut self.triangle_capacity, triangles, "Navifuse solid vertices");
+        RenderBuffers::upload(device, queue, &mut self.line_buffer, &mut self.line_capacity, lines, "Navifuse solid edge vertices");
         self.triangle_count = triangles.len() as u32;
         self.line_count = lines.len() as u32;
     }
@@ -453,7 +453,7 @@ struct RenderBuffers {
 impl RenderBuffers {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("MYcad CAD viewport shader"),
+            label: Some("Navifuse CAD viewport shader"),
             source: wgpu::ShaderSource::Wgsl(
                 r#"
 struct VertexOut {
@@ -513,7 +513,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("MYcad camera uniform layout"),
+            label: Some("Navifuse camera uniform layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -526,13 +526,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             }],
         });
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("MYcad camera uniform buffer"),
+            label: Some("Navifuse camera uniform buffer"),
             size: std::mem::size_of::<CameraUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("MYcad camera uniform bind group"),
+            label: Some("Navifuse camera uniform bind group"),
             layout: &camera_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -540,7 +540,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             }],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("MYcad viewport pipeline layout"),
+            label: Some("Navifuse viewport pipeline layout"),
             bind_group_layouts: &[Some(&camera_layout)],
             immediate_size: 0,
         });
@@ -559,7 +559,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             bias: Default::default(),
         });
         let triangle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("MYcad shaded solid pipeline"),
+            label: Some("Navifuse shaded solid pipeline"),
             layout: Some(&layout),
             vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
@@ -584,7 +584,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("MYcad topology edge pipeline"),
+            label: Some("Navifuse topology edge pipeline"),
             layout: Some(&layout),
             vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
@@ -617,7 +617,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("MYcad grid and axis vertices"),
+            label: Some("Navifuse grid and axis vertices"),
             size: 4,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -727,7 +727,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                 // count explicitly; retaining the previous count leaves stale lines.
                 self.grid_count = 0;
             } else {
-                Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "MYcad grid vertices");
+                Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "Navifuse grid vertices");
                 self.grid_count = grid.len() as u32;
             }
         }
@@ -846,7 +846,7 @@ impl MyCadApp {
         startup_log("MyCadApp::new entered.");
         apply_cad_theme(&cc.egui_ctx, 0);
         let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
-            panic!("MYcad 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
+            panic!("Navifuse 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
         });
         startup_log("eframe wgpu render state acquired; creating CAD render pipelines.");
         let gpu_buffers = Arc::new(Mutex::new(RenderBuffers::new(
@@ -886,7 +886,7 @@ impl MyCadApp {
             timeliner_schedule: TimeLinerSchedule::default(),
             edge_selection_mode: false,
             current_file: None,
-            log: vec!["MYcad Rust CAD application started.".into()],
+            log: vec!["Navifuse Rust CAD application started.".into()],
             status: "就绪".into(),
             camera: Camera::default(),
             show_grid: true,
@@ -1416,13 +1416,13 @@ impl MyCadApp {
             "OBJ" => export_obj(&views).map(String::into_bytes),
             "GLB" => export_glb(&views),
             "HTML" => export_html(&views).map(String::into_bytes),
-            "IFC" => export_ifc4(&views, "MYcad").map(String::into_bytes),
+            "IFC" => export_ifc4(&views, "Navifuse").map(String::into_bytes),
             "BCF" => {
                 let topic = BcfTopic::issue(
-                    "MYcad Coordination Review",
-                    "Exported from the current MYcad model. Component GUID mapping will be added when source importers expose stable IFC identities."
+                    "Navifuse Coordination Review",
+                    "Exported from the current Navifuse model. Component GUID mapping will be added when source importers expose stable IFC identities."
                 );
-                export_bcf21(&[topic], "MYcad")
+                export_bcf21(&[topic], "Navifuse")
             }
             _ => unreachable!(),
         };
@@ -1532,7 +1532,7 @@ impl MyCadApp {
         triangle_pairs.sort_unstable();
         triangle_pairs.dedup();
         let description = format!(
-            "MYcad hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
+            "Navifuse hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
             name_a, name_b, pair.contact_count, pair.unique_triangle_pair_count,
             pair.centroid.x, pair.centroid.y, pair.centroid.z
         );
@@ -1568,7 +1568,7 @@ impl MyCadApp {
             aspect_ratio: if self.last_aspect.is_finite() && self.last_aspect > 0.01 { self.last_aspect as f64 } else { 16.0 / 9.0 },
             metres_per_unit: 0.001,
         };
-        let result = export_bcf21(&[topic], "MYcad").and_then(|bytes| {
+        let result = export_bcf21(&[topic], "Navifuse").and_then(|bytes| {
             let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
             file.write_all(&bytes).map_err(|e| format!("写入 BCF 文件失败：{e}"))?;
             Ok(bytes.len())
@@ -1627,7 +1627,7 @@ impl MyCadApp {
         let metadata = self.current_clash_metadata();
         let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
             .filter_map(|item| item.discipline.clone()).collect();
-        let mut matrix = ClashMatrix::new("MYcad Clash Matrix");
+        let mut matrix = ClashMatrix::new("Navifuse Clash Matrix");
         for name in discipline_names {
             matrix.add_discipline(ClashDiscipline {
                 name: name.clone(),
@@ -2931,7 +2931,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("MYcad").strong().size(15.0));
+                        ui.label(egui::RichText::new("Navifuse").strong().size(15.0));
                         ui.separator();
                         for (index, label) in ["文件", "校审", "协同", "漫游", "视图", "导出"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
@@ -3135,7 +3135,7 @@ impl eframe::App for MyCadApp {
 
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("MYcad");
+                ui.label("Navifuse");
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

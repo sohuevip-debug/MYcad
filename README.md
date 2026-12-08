@@ -1,32 +1,33 @@
-# MYcad
+# Navifuse
 
-MYcad is a native Rust desktop CAD application built on **egui 0.38**, **wgpu 30**, and **cadrum 0.9.2** (headless OpenCASCADE geometry kernel).
+Navifuse is a native Rust desktop engineering-model viewer and coordination application built with **egui 0.38**, **wgpu 30**, and **cadrum 0.9.3** (an OpenCASCADE-backed geometry layer).
 
 ## Current application
 
-- Native desktop UI: menu, toolbar, resizable model tree, properties, console, and status bar
+- Native desktop UI with model tree, properties, console, status bar, and resizable panels
 - STEP import/export through cadrum
-- Native 3D GPU viewport rendered through eframe's WGPU paint-callback path
-- 3D perspective camera with orbit, pan, zoom, fit-all, and standard orthographic-like views
-- GPU depth testing for shaded solids and topology edges
-- Face picking using a 3D ray/triangle intersection test
-- Model properties: volume, surface area, and bounding box
+- In-process import adapters for RVM, RVT, VUE, and NWD/NWC workflows
+- Native 3D GPU viewport with shaded geometry, topology edges, depth testing, and face picking
+- Model inspection, measurement, clash detection and coordination workflows
+- IFC and BCF exchange, clash reports, revision comparison, and TimeLiner-related workflows
 
-The viewport consumes cadrum's 3D mesh positions, normals, indices, face IDs, and topological edge polylines directly. It does not use cadrum's 2D projected `Scene2D` pipeline.
+The application uses the shared `cad-IR` model representation as its interchange boundary. Format-specific adapters remain separate crates; the desktop application consumes their normalized model data.
 
 ## Build (Windows x64 MSVC)
 
-Install Rust 1.95 or newer. cadrum downloads its matching prebuilt OpenCASCADE package for supported Windows targets.
+Install the Rust toolchain specified by [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.95).
 
 ```powershell
-cargo check
-cargo run --release
+cargo check --workspace --all-targets
+cargo run --release --bin navifuse
 ```
 
-## Current scope
-
-DWG/DXF import/export, sketching, feature history editing, advanced B-rep edge/face highlighting, snapping, and production-grade selection filters are future work.
+The GitHub Actions Windows workflow is manual-dispatch only. It is intentionally not triggered automatically by pushes while source migration and static review are in progress.
 
 ## Licensing
 
-MYcad application code is MIT licensed. cadrum is MIT licensed and statically links OpenCASCADE; binary distribution must also comply with the OCCT LGPL 2.1 licensing obligations.
+The Navifuse project code is licensed under the **PolyForm Noncommercial License 1.0.0**. See [LICENSE](LICENSE) for the complete terms.
+
+This is a noncommercial license, not an OSI-approved open-source license. It does not grant general permission to use, distribute, or modify Navifuse for commercial purposes. Commercial use requires separate permission from the applicable copyright holder. The license's permitted purposes and organization-specific provisions are defined by the license text; do not assume that internal use by a for-profit business is automatically permitted.
+
+Third-party dependencies and bundled components retain their own licenses and obligations. In particular, review the licenses of cadrum, OpenCASCADE, cad-IR, and each format parser before redistributing binaries.

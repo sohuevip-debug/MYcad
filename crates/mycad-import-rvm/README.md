@@ -1,10 +1,10 @@
-# MYcad RVM importer
+# Navifuse RVM importer
 
-MYcad uses the Rust implementation [sohuevip-debug/rvm-rs](https://github.com/sohuevip-debug/rvm-rs), pinned to commit `75cdaefb9c4141a82466938403464e4486520784`.
+Navifuse uses the Rust implementation [sohuevip-debug/rvm-rs](https://github.com/sohuevip-debug/rvm-rs), pinned to commit `75cdaefb9c4141a82466938403464e4486520784`.
 
 - RVM binary parsing runs in-process through the `rvm-rs` library; there is no .NET worker or external `rvmparser.exe`.
-- The importer traverses the parser's `Store` and tessellates each geometry directly into MYcad's `cadrum::Mesh`.
-- Group translations are accumulated while traversing the scene hierarchy; primitive transforms, triangle indices, normals, bounds, and RGB colors are transferred to MYcad.
+- The importer traverses the parser's `Store` and tessellates each geometry directly into Navifuse's `cadrum::Mesh`.
+- Group translations are accumulated while traversing the scene hierarchy; primitive transforms, triangle indices, normals, bounds, and RGB colors are transferred to Navifuse.
 - Matching `.att` and `.txt` sidecars are read and attached to matching group nodes.
 - Geometry connection/alignment processing in upstream `rvm-rs` is not complete and is not currently used by this importer.
 

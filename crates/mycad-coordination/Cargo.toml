@@ -2,7 +2,8 @@
 name = "mycad-coordination"
 version = "0.1.0"
 edition = "2024"
-description = "Spatial queries, raycasting, measurement and coordination primitives for MYcad"
+license = "PolyForm-Noncommercial-1.0.0"
+description = "Spatial queries, raycasting, measurement and coordination primitives for Navifuse"
 license = "MIT"
 
 [dependencies]
