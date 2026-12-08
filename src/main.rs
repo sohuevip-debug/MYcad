@@ -21,6 +21,8 @@ use mycad_coordination::{
     timeliner_exchange::{write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
 use mycad_coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, detect_clashes};
+use mycad_coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
+use mycad_coordination::clash_xml::serialize_navisworks_clash_report_xml;
 
 
 fn startup_log(message: &str) {
@@ -801,6 +803,8 @@ struct MyCadApp {
     selected_clash_pair: Option<usize>,
     clash_tolerance_mm: f64,
     clash_selected_only: bool,
+    clash_matrix: Option<ClashMatrix>,
+    clash_groups: Vec<ClashGroup>,
     revision_baseline: Option<Vec<ModelSnapshot>>,
     timeliner_schedule: TimeLinerSchedule,
     edge_selection_mode: bool,
@@ -867,6 +871,8 @@ impl MyCadApp {
             selected_clash_pair: None,
             clash_tolerance_mm: 0.1,
             clash_selected_only: false,
+            clash_matrix: None,
+            clash_groups: Vec::new(),
             revision_baseline: None,
             timeliner_schedule: TimeLinerSchedule::default(),
             edge_selection_mode: false,
@@ -1455,21 +1461,7 @@ impl MyCadApp {
             selection_a,
             ..Default::default()
         };
-        let metadata: Vec<ClashElementMetadata> = self.models.iter().map(|item| {
-            ClashElementMetadata {
-                model_name: item.hierarchy.first().cloned(),
-                layer: item.hierarchy.get(item.hierarchy.len().saturating_sub(2)).cloned(),
-                group_key: if item.hierarchy_keys.len() > 1 {
-                    Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
-                } else { None },
-                element_key: if item.hierarchy_keys.is_empty() {
-                    None
-                } else {
-                    Some(item.hierarchy_keys.join("/"))
-                },
-                ..Default::default()
-            }
-        }).collect();
+        let metadata = self.current_clash_metadata();
         let detected = detect_clashes(&views, &metadata, &options);
         let clashes: Vec<ClashResult> = detected.into_iter().filter_map(|clash| {
             Some(ClashResult {
@@ -1579,6 +1571,92 @@ impl MyCadApp {
         }
     }
 
+
+    fn current_clash_metadata(&self) -> Vec<ClashElementMetadata> {
+        self.models.iter().map(|item| ClashElementMetadata {
+            model_name: Some(item.hierarchy.first().cloned().unwrap_or_else(|| item.name.clone())),
+            layer: item.hierarchy.get(item.hierarchy.len().saturating_sub(2)).cloned(),
+            group_key: if item.hierarchy_keys.len() > 1 {
+                Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
+            } else { None },
+            element_key: if item.hierarchy_keys.is_empty() { None } else { Some(item.hierarchy_keys.join("/")) },
+            ..Default::default()
+        }).collect()
+    }
+
+    fn analyze_clash_matrix(&mut self) {
+        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
+            self.status = "碰撞矩阵需要至少两个已加载的网格构件".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let metadata = self.current_clash_metadata();
+        let mut discipline_names = std::collections::BTreeSet::new();
+        for (index, item) in self.models.iter().enumerate() {
+            discipline_names.insert(metadata.get(index).and_then(|m| m.model_name.clone()).unwrap_or_else(|| item.name.clone()));
+        }
+        let mut matrix = ClashMatrix::new("MYcad Clash Matrix");
+        for name in discipline_names {
+            matrix.add_discipline(ClashDiscipline {
+                model_name_contains: Some(name.clone()),
+                name,
+                hierarchy_contains: None,
+            });
+        }
+        matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
+        matrix.execute(&views, &metadata);
+        let total = matrix.total_clashes();
+        let tests = matrix.cells.len();
+        self.clash_matrix = Some(matrix);
+        self.clash_groups.clear();
+        self.status = format!("碰撞矩阵完成：{tests} 个检测单元，{total} 条构件碰撞结果");
+        self.log(self.status.clone());
+    }
+
+    fn group_clash_matrix_results(&mut self) {
+        let Some(matrix) = self.clash_matrix.as_ref() else {
+            self.status = "请先执行碰撞矩阵".into();
+            return;
+        };
+        let results: Vec<_> = matrix.cells.iter().filter(|cell| cell.enabled)
+            .flat_map(|cell| cell.results.iter().cloned()).collect();
+        let metadata = self.current_clash_metadata();
+        let groups = group_clashes(&results, &metadata, ClashGrouping::Proximity, 100.0, 2);
+        let count = groups.len();
+        self.clash_groups = groups;
+        self.status = format!("碰撞分组完成：{count} 个邻近分组，{} 条原始结果", results.len());
+        self.log(self.status.clone());
+    }
+
+    fn export_clash_matrix_report(&mut self, format: &str) {
+        let Some(matrix) = self.clash_matrix.as_ref() else {
+            self.status = "请先执行碰撞矩阵，再导出报告".into();
+            return;
+        };
+        let (extension, filename) = match format {
+            "HTML" => ("html", "clash-report.html"),
+            "Navisworks XML" => ("xml", "clash-report.xml"),
+            _ => ("json", "clash-report.json"),
+        };
+        let Some(path) = rfd::FileDialog::new().add_filter(format!("{format} 报告"), &[extension])
+            .set_file_name(filename).save_file() else { return; };
+        let views = self.current_model_views();
+        let content = match format {
+            "HTML" => export_html_clash_report(matrix, &views),
+            "Navisworks XML" => serialize_navisworks_clash_report_xml(matrix, &views, &self.current_clash_metadata()),
+            _ => matrix.to_json(&views),
+        };
+        match std::fs::write(&path, content.as_bytes()) {
+            Ok(()) => {
+                self.status = format!("{format} 碰撞报告已导出：{} bytes", content.len());
+                self.log(format!("{}：{}", self.status, path.display()));
+            }
+            Err(error) => {
+                self.status = format!("碰撞报告导出失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
 
     fn current_model_views(&self) -> Vec<ModelGeometry<'_>> {
         self.models.iter().zip(self.meshes.iter())
@@ -2738,6 +2816,18 @@ impl eframe::App for MyCadApp {
                                         if ui.add_sized([72.0, 43.0], egui::Button::new("OBJ")).clicked() { self.export_coordination("OBJ"); }
                                         ui.label(egui::RichText::new("导出").size(10.0).weak());
                                     });
+                                    for (label, action) in [("矩阵检测", 0_u8), ("碰撞分组", 1), ("HTML报告", 2), ("Navisworks XML", 3)] {
+                                        if ui.add_sized([88.0, 43.0], egui::Button::new(label))
+                                            .on_hover_text(match action { 0 => "按模型层级/专业生成并执行碰撞矩阵", 1 => "按接触点邻近关系聚类当前矩阵结果", 2 => "导出独立 HTML 碰撞报告", _ => "导出 Navisworks Clash Report XML" }).clicked() {
+                                            match action {
+                                                0 => self.analyze_clash_matrix(),
+                                                1 => self.group_clash_matrix_results(),
+                                                2 => self.export_clash_matrix_report("HTML"),
+                                                _ => self.export_clash_matrix_report("Navisworks XML"),
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
                                     for (label, format) in [("GLB", "GLB"), ("HTML", "HTML"), ("IFC4", "IFC"), ("BCF", "BCF")] {
                                         if ui.add_sized([62.0, 43.0], egui::Button::new(label))
                                             .on_hover_text(format!("导出 {format} 协调数据")).clicked() {
