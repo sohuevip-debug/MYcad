@@ -8,6 +8,8 @@ pub enum ClashTestType { #[default] Hard, Clearance, Duplicates, Conservative }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClashElementMetadata {
     pub model_name: Option<String>,
+    /// Normalized discipline inferred or supplied by the source importer.
+    pub discipline: Option<String>,
     pub ifc_guid: Option<String>,
     pub layer: Option<String>,
     pub group_key: Option<String>,
