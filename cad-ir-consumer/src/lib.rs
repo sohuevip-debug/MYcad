@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadrum::{Color, DVec3, Mesh};
 use cad_ir::{
-    Document, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
+    Document, GeometryData, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
     Transform, UnitSystem, ValidationError,
 };
 use cad_ir::products::{OccurrenceId, ProductDefinitionId};
@@ -47,6 +47,53 @@ pub struct ConsumedModel {
     pub mesh: Mesh,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactGeometryKind {
+    BRep,
+    Hybrid,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BRepTopologyStats {
+    pub vertices: usize,
+    pub edges: usize,
+    pub wires: usize,
+    pub loops: usize,
+    pub coedges: usize,
+    pub faces: usize,
+    pub shells: usize,
+    pub solids: usize,
+    pub regions: usize,
+    pub bodies: usize,
+    pub compounds: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HybridMappingStats {
+    pub mapped_triangles: usize,
+    pub unmapped_triangles: usize,
+    pub mapped_vertices: usize,
+    pub unmapped_vertices: usize,
+    pub mapped_edges: usize,
+    pub unmapped_edges: usize,
+}
+
+/// One placed exact-geometry reference in the frontend hand-off inventory.
+/// The canonical B-Rep remains owned by the retained cad_ir::Document and is
+/// resolved by geometry_id; this record preserves placement and representation
+/// semantics without duplicating the topology arena.
+#[derive(Clone, Copy, Debug)]
+pub struct ConsumedExactGeometry {
+    pub identity: ConsumedModelRef,
+    pub geometry_id: GeometryId,
+    pub kind: ExactGeometryKind,
+    pub world_transform: Transform,
+    /// None means the document unit is unknown; callers must not assume mm.
+    pub unit_scale_to_mm: Option<f64>,
+    pub topology: BRepTopologyStats,
+    pub hybrid_mapping: Option<HybridMappingStats>,
+}
+
 pub struct ConsumedScene {
     pub source_format: SourceFormat,
     /// Units declared by the source document.
@@ -54,6 +101,8 @@ pub struct ConsumedScene {
     /// Units used by viewport meshes: millimeters when source units are known, otherwise raw/unknown.
     pub viewport_units: UnitSystem,
     pub models: Vec<ConsumedModel>,
+    /// Placed B-Rep and Hybrid references for the single frontend/OCCT hand-off.
+    pub exact_geometries: Vec<ConsumedExactGeometry>,
     pub diagnostics: Vec<String>,
 }
 
@@ -76,6 +125,7 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
             UnitSystem::Unknown
         },
         models: Vec::new(),
+        exact_geometries: Vec::new(),
         diagnostics: document.diagnostics.iter().map(|item| {
             format!("{:?} [{}]: {}", item.severity, item.code, item.message)
         }).collect(),
@@ -137,6 +187,65 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
     }
 
     Ok(scene)
+}
+
+fn record_exact_geometry(
+    document: &Document,
+    geometry_id: GeometryId,
+    identity: ConsumedModelRef,
+    world_transform: &Transform,
+    scene: &mut ConsumedScene,
+) {
+    let Some(geometry) = document.geometries.get(&geometry_id) else { return; };
+    let (kind, brep, hybrid_mapping) = match &geometry.data {
+        GeometryData::TriangleMesh(_) => return,
+        GeometryData::BRep(brep) => (ExactGeometryKind::BRep, brep, None),
+        GeometryData::Hybrid {
+            brep,
+            triangle_face_map,
+            vertex_topology_map,
+            edge_topology_map,
+            mesh,
+        } => {
+            let mapped_triangles = triangle_face_map.iter().filter(|value| value.is_some()).count();
+            let mapped_vertices = vertex_topology_map.iter().filter(|value| value.is_some()).count();
+            let mapped_edges = edge_topology_map.iter().filter(|value| value.is_some()).count();
+            let stats = HybridMappingStats {
+                mapped_triangles,
+                unmapped_triangles: (mesh.indices.len() / 3).saturating_sub(triangle_face_map.len())
+                    + triangle_face_map.iter().filter(|value| value.is_none()).count(),
+                mapped_vertices,
+                unmapped_vertices: mesh.positions.len().saturating_sub(vertex_topology_map.len())
+                    + vertex_topology_map.iter().filter(|value| value.is_none()).count(),
+                mapped_edges,
+                unmapped_edges: mesh.edges.len().saturating_sub(edge_topology_map.len())
+                    + edge_topology_map.iter().filter(|value| value.is_none()).count(),
+            };
+            (ExactGeometryKind::Hybrid, brep, Some(stats))
+        }
+    };
+
+    scene.exact_geometries.push(ConsumedExactGeometry {
+        identity,
+        geometry_id,
+        kind,
+        world_transform: *world_transform,
+        unit_scale_to_mm: document.units.convert_length(1.0, UnitSystem::Millimeter),
+        topology: BRepTopologyStats {
+            vertices: brep.vertices.len(),
+            edges: brep.edges.len(),
+            wires: brep.wires.len(),
+            loops: brep.loops.len(),
+            coedges: brep.coedges.len(),
+            faces: brep.faces.len(),
+            shells: brep.shells.len(),
+            solids: brep.solids.len(),
+            regions: brep.regions.len(),
+            bodies: brep.bodies.len(),
+            compounds: brep.compounds.len(),
+        },
+        hybrid_mapping,
+    });
 }
 
 fn materialize_mesh(
@@ -373,6 +482,17 @@ fn visit_node(
 
     for geometry_id in &node.geometries {
         let Some(geometry) = document.geometries.get(geometry_id) else { continue; };
+        record_exact_geometry(
+            document,
+            *geometry_id,
+            ConsumedModelRef::Node {
+                node_id: display_node_id,
+                definition_node_id: instance_owner.map(|_| node_id),
+                geometry_id: *geometry_id,
+            },
+            &world_transform,
+            scene,
+        );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
             *geometry_id,
@@ -503,6 +623,17 @@ fn visit_occurrence(
 
     for geometry_id in &definition.geometries {
         let Some(geometry) = document.geometries.get(geometry_id) else { continue; };
+        record_exact_geometry(
+            document,
+            *geometry_id,
+            ConsumedModelRef::Occurrence {
+                occurrence_id,
+                definition_id: definition.id,
+                geometry_id: *geometry_id,
+            },
+            &world_transform,
+            scene,
+        );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
             *geometry_id,
