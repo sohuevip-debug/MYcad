@@ -9,7 +9,7 @@ license = "MIT"
 cadrum = { workspace = true }
 serde_json = "1"
 mycad-import-types = { path = "../mycad-import-types" }
-mycad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", branch = "main" }
+mycad-ir = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 roxmltree = "0.20"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
