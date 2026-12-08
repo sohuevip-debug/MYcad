@@ -9,8 +9,7 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use mycad_import_types::document_from_imported_models;
-use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, PropertyValue, SourceDocument, SourceFormat, UnitSystem};
+use mycad_ir::{Document, PropertyValue, UnitSystem};
 use mycad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
@@ -1210,48 +1209,28 @@ impl MyCadApp {
                         return Err("当前版本未启用 Inventor（IPT/IAM）导入接口；该接口已从主工作区编译中独立，暂不支持打开此格式。".into());
                     }
 
-                    // Source-format dispatch ends at the parser boundary. NWD/NWC
-                    // now use the parser-native adapter directly; remaining formats
-                    // temporarily pass through the legacy migration converter.
-                    let mut document = if extension == "nwd" || extension == "nwc" {
+                    // Source-format dispatch ends at each parser crate's adapter.
+                    // The UI and coordination layers receive only cad_ir::Document.
+                    let document = if extension == "nwd" || extension == "nwc" {
                         mycad_import_nwd::import_document(&worker_path)?
                     } else if extension == "vue" {
                         mycad_import_vue::import_document(&worker_path)?
+                    } else if extension == "rvm" {
+                        mycad_import_rvm::import_document(&worker_path)?
+                    } else if extension == "rvt" {
+                        mycad_import_rvt::import_document(&worker_path)?
                     } else {
-                        let (models, importer_diagnostics, source_format) =
-                            if extension == "rvm" {
-                                (mycad_import_rvm::import(&worker_path)?, Vec::new(), SourceFormat::Rvm)
-                            } else if extension == "rvt" {
-                                (mycad_import_rvt::import(&worker_path)?, Vec::new(), SourceFormat::Rvt)
-                            } else {
-                                let glb = std::fs::read(&worker_path)
-                                    .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
-                                (mycad_import_rvt::parse_gltf_models(&glb)?, Vec::new(), SourceFormat::Unknown)
-                            };
-
+                        let glb = std::fs::read(&worker_path)
+                            .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
                         let file_name = worker_path.file_name()
                             .and_then(|name| name.to_str())
                             .unwrap_or("未命名模型")
                             .to_string();
-                        let source = SourceDocument {
-                            format: source_format,
+                        mycad_import_rvt::import_gltf_document(
+                            &glb,
                             file_name,
-                            source_path: Some(worker_path.display().to_string()),
-                            source_version: None,
-                        };
-                        let mut document = document_from_imported_models(source, models)?;
-
-                        for (index, message) in importer_diagnostics.into_iter().enumerate() {
-                            if !message.trim().is_empty() {
-                                document.diagnostics.push(Diagnostic {
-                                    severity: DiagnosticSeverity::Warning,
-                                    code: format!("parser.report.{index}"),
-                                    message,
-                                    source_id: None,
-                                });
-                            }
-                        }
-                        document
+                            Some(worker_path.display().to_string()),
+                        )?
                     };
 
                     let scene = consume_ir_document(&document)
