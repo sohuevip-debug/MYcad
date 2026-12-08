@@ -58,7 +58,7 @@ fn duplicate_geometry(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool {
     }) { return false; }
     a.indices==b.indices
 }
-fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,test_type:ClashTestType,meta:&[ClashElementMetadata])->bool{
+fn ignored(rule:&ClashRule,a:usize,b:usize,d:f64,meta:&[ClashElementMetadata])->bool{
     let ma=meta.get(a);let mb=meta.get(b);
     match rule{
         ClashRule::IgnoreSameLayer=>ma.and_then(|m|m.layer.as_ref()).zip(mb.and_then(|m|m.layer.as_ref())).is_some_and(|(x,y)|x.eq_ignore_ascii_case(y)),
