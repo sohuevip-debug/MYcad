@@ -135,6 +135,18 @@ mod tests{
   ModelGeometry{name,hierarchy_keys:&[],bounds,vertices:&mesh.vertices,indices:&mesh.indices}
  }
  fn tri(x:f64)->Mesh{Mesh{vertices:vec![DVec3::new(x,0.,0.),DVec3::new(x+1.,0.,0.),DVec3::new(x,1.,0.)],indices:vec![0,1,2]}}
+ fn box_mesh(x0:f64,x1:f64)->Mesh{
+  let vertices=vec![
+   DVec3::new(x0,0.,0.),DVec3::new(x1,0.,0.),DVec3::new(x1,1.,0.),DVec3::new(x0,1.,0.),
+   DVec3::new(x0,0.,1.),DVec3::new(x1,0.,1.),DVec3::new(x1,1.,1.),DVec3::new(x0,1.,1.),
+  ];
+  let indices=vec![
+   0,2,1,0,3,2, 4,5,6,4,6,7,
+   0,1,5,0,5,4, 1,2,6,1,6,5,
+   2,3,7,2,7,6, 3,0,4,3,4,7,
+  ];
+  Mesh{vertices,indices}
+ }
  #[test]fn selection_sets_limit_pairs_to_cross_selection(){
   let a=tri(0.);let b=tri(0.2);let c=tri(0.4);
   let ms=[make("a",&a),make("b",&b),make("c",&c)];
@@ -153,15 +165,21 @@ mod tests{
   assert_eq!(detect_clashes(&ms,&[],&opts).len(),1);
  }
  #[test]fn hard_tolerance_is_minimum_penetration_not_gap_allowance(){
-  let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];
-  // Coplanar contact is zero-depth and remains reportable.
-  let touching=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.5,..Default::default()};
-  assert!(!detect_clashes(&ms,&[],&touching).is_empty());
+  let a=box_mesh(0.,1.);let b=box_mesh(0.99,1.99);let ms=[make("a",&a),make("b",&b)];
+  let filtered=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.02,..Default::default()};
+  assert!(detect_clashes(&ms,&[],&filtered).is_empty());
+  let retained=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.005,..Default::default()};
+  assert!(!detect_clashes(&ms,&[],&retained).is_empty());
  }
  #[test]fn hard_tolerance_does_not_report_nearby_separated_meshes(){
-  let a=tri(0.);let b=tri(1.0001);let ms=[make("a",&a),make("b",&b)];
+  let a=box_mesh(0.,1.);let b=box_mesh(1.0001,2.0001);let ms=[make("a",&a),make("b",&b)];
   let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:1.0,..Default::default()};
   assert!(detect_clashes(&ms,&[],&opts).is_empty());
+ }
+ #[test]fn hard_keeps_zero_depth_touching_contact_with_positive_tolerance(){
+  let a=box_mesh(0.,1.);let b=box_mesh(1.,2.);let ms=[make("a",&a),make("b",&b)];
+  let opts=ClashOptions{test_type:ClashTestType::Hard,tolerance:0.5,..Default::default()};
+  assert!(!detect_clashes(&ms,&[],&opts).is_empty());
  }
  #[test]fn conservative_detects_box_overlap(){let a=tri(0.);let b=tri(0.2);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Conservative,..Default::default()});assert_eq!(r.len(),1);}
  #[test]fn clearance_detects_near_meshes(){let a=tri(0.);let b=tri(0.);let ms=[make("a",&a),make("b",&b)];let r=detect_clashes(&ms,&[],&ClashOptions{test_type:ClashTestType::Clearance,tolerance:0.01,..Default::default()});assert_eq!(r.len(),1);}
