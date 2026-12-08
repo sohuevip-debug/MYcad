@@ -36,8 +36,8 @@ impl ClashMatrix{
    let local_meta:Vec<ClashElementMetadata>=original.iter().map(|&i|metadata.get(i).cloned().unwrap_or_default()).collect();
    let opts=ClashOptions{test_type:cell.test_type,tolerance:cell.tolerance,rules:self.global_rules.clone()};let split=ia.len();
    cell.results=detect_clashes(&local,&local_meta,&opts).into_iter().filter_map(|mut r|{
-    let (x,y)=if r.model_a<split&&r.model_b>=split{(r.model_a,r.model_b)}else if r.model_b<split&&r.model_a>=split{(r.model_b,r.model_a)}else{return None;};
-    let oa=original[x];let ob=original[y];if oa==ob{return None;}r.model_a=oa;r.model_b=ob;Some(r)
+    let (x,y,swapped)=if r.model_a<split&&r.model_b>=split{(r.model_a,r.model_b,false)}else if r.model_b<split&&r.model_a>=split{(r.model_b,r.model_a,true)}else{return None;};
+    let oa=original[x];let ob=original[y];if oa==ob{return None;}if swapped{std::mem::swap(&mut r.triangle_a,&mut r.triangle_b);}r.model_a=oa;r.model_b=ob;Some(r)
    }).collect();
   }
  }
