@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use mycad_import_types::document_from_imported_models;
 use mycad_ir::{Document, Diagnostic, DiagnosticSeverity, GeometryId, NodeId, PropertyValue, SourceDocument, SourceFormat, UnitSystem};
-use mycad_ir_consumer::{consume as consume_ir_document, ConsumedScene};
+use mycad_ir_consumer::{consume as consume_ir_document, ConsumedModelRef, ConsumedScene};
 use mycad_coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
     Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
@@ -796,7 +796,7 @@ struct MyCadApp {
     source_brep: Option<Arc<Vec<u8>>>,
     /// Retain the validated source-neutral document for properties, topology and future OCCT consumers.
     ir_document: Option<Arc<Document>>,
-    ir_model_refs: Vec<(NodeId, GeometryId)>,
+    ir_model_refs: Vec<ConsumedModelRef>,
     dirty_models: Vec<bool>,
     gpu_dirty_models: Vec<bool>,
     grid_dirty: bool,
@@ -1375,7 +1375,7 @@ impl MyCadApp {
 
                         for (index, imported) in consumed_models.into_iter().enumerate() {
                             total_triangles += imported.mesh.indices.len() / 3;
-                            ir_model_refs.push((imported.node_id, imported.geometry_id));
+                            ir_model_refs.push(imported.identity);
                             vertex_cache.push(Self::build_model_vertices(
                                 &imported.mesh, index, None, None, None, &[]
                             ));
@@ -1701,6 +1701,24 @@ impl MyCadApp {
     }
 
     fn current_clash_metadata(&self) -> Vec<ClashElementMetadata> {
+        if let Some(document) = self.ir_document.as_deref() {
+            let node_ids: Option<Vec<_>> = self.ir_model_refs.iter().map(|identity| match identity {
+                ConsumedModelRef::Node { node_id, .. } => Some(*node_id),
+                ConsumedModelRef::Occurrence { .. } => None,
+            }).collect();
+            if let Some(node_ids) = node_ids {
+                return mycad_coordination::ir_adapter::clash_metadata_for_nodes(document, &node_ids);
+            }
+
+            let occurrence_ids: Option<Vec<_>> = self.ir_model_refs.iter().map(|identity| match identity {
+                ConsumedModelRef::Occurrence { occurrence_id, .. } => Some(*occurrence_id),
+                ConsumedModelRef::Node { .. } => None,
+            }).collect();
+            if let Some(occurrence_ids) = occurrence_ids {
+                return mycad_coordination::ir_adapter::clash_metadata_for_occurrences(document, &occurrence_ids);
+            }
+        }
+
         self.models.iter().map(|item| ClashElementMetadata {
             model_name: Some(item.hierarchy.first().cloned().unwrap_or_else(|| item.name.clone())),
             discipline: Some(Self::classify_clash_discipline(&item.hierarchy, &item.name)),
@@ -2913,20 +2931,54 @@ impl MyCadApp {
                     "cad-IR：{:?}  |  单位：{:?}",
                     document.source.format, document.units
                 )).weak().size(10.0));
-                if let Some((node_id, geometry_id)) = self.ir_model_refs.get(index) {
-                    if let Some(node) = document.nodes.get(node_id) {
-                        if !node.properties.is_empty() {
-                            ui.separator();
-                            ui.strong("IR 节点属性");
-                            for property in &node.properties {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(egui::RichText::new(&property.name).weak());
-                                    ui.label(format_ir_property_value(&property.value));
-                                });
+
+                if let Some(identity) = self.ir_model_refs.get(index) {
+                    match identity {
+                        ConsumedModelRef::Node { node_id, .. } => {
+                            if let Some(node) = document.nodes.get(node_id) {
+                                if !node.properties.is_empty() {
+                                    ui.separator();
+                                    ui.strong("IR 节点属性");
+                                    for property in &node.properties {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(egui::RichText::new(&property.name).weak());
+                                            ui.label(format_ir_property_value(&property.value));
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        ConsumedModelRef::Occurrence { occurrence_id, definition_id, .. } => {
+                            if let Some(definition) = document.product_definitions.iter()
+                                .find(|definition| definition.id == *definition_id)
+                            {
+                                if let Some(part_number) = &definition.part_number {
+                                    ui.label(format!("零件编号：{part_number}"));
+                                }
+                                if let Some(description) = &definition.description {
+                                    ui.label(format!("定义说明：{description}"));
+                                }
+                            }
+                            if let Some(properties) = document.occurrence_effective_properties(*occurrence_id) {
+                                if !properties.is_empty() {
+                                    ui.separator();
+                                    ui.strong("IR 实例属性");
+                                    for property in properties.values() {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(egui::RichText::new(&property.name).weak());
+                                            ui.label(format_ir_property_value(&property.value));
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
-                    if let Some(geometry) = document.geometries.get(geometry_id) {
+
+                    let geometry_id = match identity {
+                        ConsumedModelRef::Node { geometry_id, .. }
+                        | ConsumedModelRef::Occurrence { geometry_id, .. } => *geometry_id,
+                    };
+                    if let Some(geometry) = document.geometries.get(&geometry_id) {
                         if !geometry.properties.is_empty() {
                             ui.separator();
                             ui.strong("IR 几何属性");
@@ -2948,7 +3000,7 @@ impl MyCadApp {
                 .num_columns(2)
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.label("拓扑类型"); ui.label("Solid"); ui.end_row();
+                    ui.label("拓扑类型"); ui.label("Mesh"); ui.end_row();
                     ui.label("体积"); ui.label(format!("{:.3}", item.volume)); ui.end_row();
                     ui.label("表面积"); ui.label(format!("{:.3}", item.area)); ui.end_row();
                     ui.label("尺寸 X"); ui.label(format!("{:.3}", size.x)); ui.end_row();
