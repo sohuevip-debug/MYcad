@@ -22,7 +22,7 @@ impl TimeLinerTask {
         let start=parse_date(&self.planned_start);let end=parse_date(&self.planned_end);
         match (start, end) {
             (Some(start), Some(_)) if when < start => SimulationState::NotStarted,
-            (Some(_), Some(end)) if when >= end => SimulationState::Completed,
+            (Some(_), Some(end)) if when > end => SimulationState::Completed,
             (Some(_), Some(_)) => SimulationState::InProgress,
             (Some(start), None) => if when < start { SimulationState::NotStarted } else { SimulationState::InProgress },
             (None, Some(end)) => if when >= end { SimulationState::Completed } else { SimulationState::NotStarted },
@@ -38,6 +38,13 @@ impl TimeLinerSchedule {
     pub fn active_tasks_at(&self,when:DateTime<Utc>)->Vec<&TimeLinerTask>{self.flatten().into_iter().filter(|t|t.state_at(when)==SimulationState::InProgress).collect()}
     /// Evaluate the construction state of an imported element using its stable MYcad key.
     /// Unlinked elements are considered completed/visible, matching Navisworks TimeLiner.
+    /// Evaluate the state of a source scene node ID using attached_node_ids.
+    pub fn node_state_at(&self,node_id:u64,when:DateTime<Utc>)->SimulationState{
+        let related:Vec<_>=self.flatten().into_iter().filter(|t|t.attached_node_ids.contains(&node_id)).collect();
+        if related.is_empty(){return SimulationState::Completed;}
+        if related.iter().any(|t|t.state_at(when)==SimulationState::InProgress){return SimulationState::InProgress;}
+        if related.iter().all(|t|t.state_at(when)==SimulationState::Completed){SimulationState::Completed}else{SimulationState::NotStarted}
+    }
     pub fn element_state_at(&self,element_key:&str,when:DateTime<Utc>)->SimulationState{
         let related:Vec<_>=self.flatten().into_iter().filter(|t|t.attached_element_keys.iter().any(|k|k==element_key)).collect();
         if related.is_empty(){return SimulationState::Completed;}
@@ -65,7 +72,7 @@ impl TimeLinerSchedule {
         let tasks=self.flatten();let starts=tasks.iter().filter_map(|t|parse_date(&t.planned_start)).collect::<Vec<_>>();let ends=tasks.iter().filter_map(|t|parse_date(&t.planned_end)).collect::<Vec<_>>();
         let (Some(start),Some(end))=(starts.into_iter().min(),ends.into_iter().max())else{return 0.0;};
         let total=(end-start).num_milliseconds();
-        if total<=0{return if when>=end {1.0} else {0.0};}
+        if total<=0{return 0.0;}
         ((when-start).num_milliseconds() as f64/total as f64).clamp(0.0,1.0)
     }
     pub fn write_navisworks_xml(&self)->String{
