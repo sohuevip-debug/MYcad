@@ -50,8 +50,18 @@ impl BcfTopic {
 }
 
 fn xml_escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        .replace('"', "&quot;").replace('\'', "&apos;")
+    value.chars()
+        .filter(|ch| matches!(*ch, '\u{9}' | '\u{A}' | '\u{D}')
+            || matches!(*ch, '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'))
+        .map(|ch| match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&apos;",
+            _ => return ch.to_string(),
+        })
+        .collect()
 }
 
 fn guid(index: u128) -> String {
@@ -158,14 +168,16 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
 /// Create a BCF 2.1 ZIP package containing issue markup and camera viewpoints.
 /// Component selection is intentionally empty until stable IFC GUIDs are exposed
 /// by all importers; this avoids emitting fabricated component identities.
-pub fn export_bcf21(topics: &[BcfTopic], project_name: &str) -> Result<Vec<u8>, String> {
+pub fn export_bcf21(topics: &[BcfTopic], _project_name: &str) -> Result<Vec<u8>, String> {
     let cursor = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(cursor);
     add_file(&mut zip, "bcf.version",
         r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="2.1" />"#)?;
+    // ProjectId is an IFC-style compressed GUID, not a display name such as "MYcad".
+    // A fixed exporter identity keeps packages from this MYcad writer interoperable.
     let project = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><ProjectExtension ProjectId="{}" />"#,
-        xml_escape(project_name)
+        guid(0)
     );
     let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     add_file(&mut zip, "project.bcfp", &project)?;
@@ -184,4 +196,21 @@ pub fn export_bcf21(topics: &[BcfTopic], project_name: &str) -> Result<Vec<u8>, 
     zip.finish()
         .map(|cursor| cursor.into_inner())
         .map_err(|e| format!("BCF ZIP 完成失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bcf_guid_uses_the_22_character_compressed_form() {
+        let value = guid(0);
+        assert_eq!(value.len(), 22);
+        assert!(value.bytes().all(|byte| ALLOWED_GUID_BYTES.contains(&byte)));
+    }
+
+    #[test]
+    fn xml_escape_removes_xml_10_control_characters() {
+        assert_eq!(xml_escape("A\u{1}<&>"), "A&amp;&lt;&amp;gt;");
+    }
 }
