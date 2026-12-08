@@ -17,7 +17,8 @@ pub struct IfcElementMetadata {
 }
 
 fn valid_ifc_guid(value: &str) -> bool {
-    value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'
+    value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+}
 
 fn step_string(value: &str) -> String {
     let mut out = String::from("'");
