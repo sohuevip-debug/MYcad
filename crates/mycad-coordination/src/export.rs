@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn obj_bundle_contains_material_and_color() {
         let mesh=sample();let models=[model(&mesh)];
-        let meta=[MeshExportMetadata{name:Some("Main Beam".into()),stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel S355".into()),base_color:[0.2,0.3,0.4,0.75],visible:true}];
+        let meta=[MeshExportMetadata{name:Some("Main Beam".into()),stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel S355".into()),layer:Some("Structure".into()),properties:BTreeMap::new(),base_color:[0.2,0.3,0.4,0.75],visible:true}];
         let bundle=export_obj_with_metadata(&models,&meta).unwrap();
         assert!(bundle.obj.contains("mtllib model.mtl"));
         assert!(bundle.obj.contains("usemtl Steel_S355"));
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn glb_embeds_material_and_stable_identity() {
         let mesh=sample();let models=[model(&mesh)];
-        let meta=[MeshExportMetadata{name:None,stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel".into()),base_color:[0.1,0.2,0.3,1.0],visible:true}];
+        let meta=[MeshExportMetadata{name:None,stable_id:Some("cad-ir:beam-1".into()),material_name:Some("Steel".into()),layer:None,properties:BTreeMap::new(),base_color:[0.1,0.2,0.3,1.0],visible:true}];
         let glb=export_glb_with_metadata(&models,&meta).unwrap();
         let json_len=u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let doc:Value=serde_json::from_slice(&glb[20..20+json_len]).unwrap();
