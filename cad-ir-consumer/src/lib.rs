@@ -325,11 +325,13 @@ fn record_exact_geometry(
     };
 
     let payload_state = occt_brep_payload(document, geometry_id);
-    if kind == ExactGeometryKind::Parametric {
+    if kind == ExactGeometryKind::Parametric && matches!(&payload_state, Ok(None)) {
         ensure_parametric_geometry_restored(
             document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
         );
     } else {
+        // An explicit native OCCT payload takes precedence over reconstruction
+        // from the lower-fidelity parametric descriptor.
         ensure_occt_brep_restored(
             document, geometry_id, occt_solids_cache, occt_restore_attempted, scene,
         );
