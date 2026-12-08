@@ -52,6 +52,8 @@ pub struct ConsumedModel {
 pub enum ExactGeometryKind {
     BRep,
     Hybrid,
+    /// Typed kernel-neutral parametric geometry retained for OCCT reconstruction.
+    Parametric,
     /// Triangle-mesh display geometry with a retained opaque OCCT B-Rep payload.
     OcctPayload,
 }
@@ -221,6 +223,11 @@ fn record_exact_geometry(
             }
             (ExactGeometryKind::OcctPayload, BRepTopologyStats::default(), None)
         }
+        GeometryData::Parametric(_) => (
+            ExactGeometryKind::Parametric,
+            BRepTopologyStats::default(),
+            None,
+        ),
         GeometryData::BRep(brep) => (
             ExactGeometryKind::BRep,
             BRepTopologyStats {
@@ -290,16 +297,25 @@ fn record_exact_geometry(
 
     let payload_state = occt_brep_payload(document, geometry_id);
     let occt_solids = restore_occt_brep_payload(document, geometry_id, scene);
-    if matches!(&payload_state, Ok(None))
-        && matches!(kind, ExactGeometryKind::BRep | ExactGeometryKind::Hybrid)
-    {
-        scene.diagnostics.push(format!(
-            "Geometry {:?} contains kernel-neutral {:?} topology ({} faces, {} edges) but no occt.brep/brep_bin payload. The consumer retains the IR topology; it does not fabricate an OCCT Solid from incomplete or unverified kernel data.",
-            geometry_id,
-            kind,
-            topology.faces,
-            topology.edges,
-        ));
+    if matches!(&payload_state, Ok(None)) {
+        match kind {
+            ExactGeometryKind::BRep | ExactGeometryKind::Hybrid => {
+                scene.diagnostics.push(format!(
+                    "Geometry {:?} contains kernel-neutral {:?} topology ({} faces, {} edges) but no occt.brep/brep_bin payload. The consumer retains the IR topology; it does not fabricate an OCCT Solid from incomplete or unverified kernel data.",
+                    geometry_id,
+                    kind,
+                    topology.faces,
+                    topology.edges,
+                ));
+            }
+            ExactGeometryKind::Parametric => {
+                scene.diagnostics.push(format!(
+                    "Geometry {:?} contains a kernel-neutral parametric solid definition but no occt.brep/brep_bin payload. The definition is retained in the IR; OCCT reconstruction and viewport tessellation are not yet implemented.",
+                    geometry_id,
+                ));
+            }
+            ExactGeometryKind::OcctPayload => {}
+        }
     }
     scene.exact_geometries.push(ConsumedExactGeometry {
         identity,
