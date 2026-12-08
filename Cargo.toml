@@ -19,6 +19,12 @@ members = [
     "crates/mycad-import-nwd",
     "crates/mycad-coordination",
 ]
+# These adapters are deliberately outside the shipping workspace for now:
+# cadmpeg migration is pending; Inventor is explicitly paused.
+exclude = [
+    "crates/mycad-import-cadmpeg",
+    "crates/mycad-import-inventor",
+]
 resolver = "3"
 
 [workspace.dependencies]
