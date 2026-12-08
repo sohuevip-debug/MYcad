@@ -188,14 +188,14 @@ impl TriangleBvh {
 }
 
 /// SAH-inspired median BVH; leaves contain at most four model meshes.
-pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize> }
+pub struct SpatialIndex<'a> { models:&'a [ModelGeometry<'a>], entries:Vec<Entry>, order:Vec<usize>, nodes:Vec<BvhNode>, root:Option<usize>, triangle_bvhs:Vec<TriangleBvh> }
 impl<'a> SpatialIndex<'a> {
     pub fn build(models:&'a [ModelGeometry<'a>])->Self {
         let entries:Vec<Entry>=models.iter().enumerate().filter_map(|(i,m)|{
             let bounds=Aabb::from_model(m).or_else(||Aabb::from_points(m.vertices.iter().map(|p|Vec3::new(p.x,p.y,p.z))))?;
             Some(Entry{model_index:i,centroid:bounds.center(),bounds})
         }).collect();
-        let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None};
+        let triangle_bvhs=models.iter().map(TriangleBvh::build).collect();\n        let mut index=Self{models,order:(0..entries.len()).collect(),entries,nodes:Vec::new(),root:None,triangle_bvhs};
         if !index.order.is_empty(){let root=index.build_node(0,index.order.len());index.root=Some(root);}
         index
     }
