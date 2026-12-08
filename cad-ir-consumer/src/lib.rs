@@ -5,7 +5,7 @@
 
 use std::{collections::{HashMap, HashSet}, io::Cursor};
 
-use cadrum::{Color, DVec3, Edge, Frame, Mesh, Solid};
+use cadrum::{Color, DVec3, Edge, Face, Frame, Mesh, Solid, Surface, SurfaceKind};
 use cad_ir::{
     Document, GeometryData, GeometryId, MaterialId, NodeId, Property, SourceFormat, SourceId,
     Transform, UnitSystem, ValidationError,
@@ -658,17 +658,21 @@ fn reconstruct_parametric_solids(
                 Kind::Pyramid => {
                     let bottom_x = required_positive(parametric, "bottom_x")?;
                     let bottom_y = required_positive(parametric, "bottom_y")?;
-                    let top_x = required_positive(parametric, "top_x")
-                        .map_err(|_| "Pyramid with a zero-width apex is not supported by cadrum loft; use a non-zero top_x".to_string())?;
-                    let top_y = required_positive(parametric, "top_y")
-                        .map_err(|_| "Pyramid with a zero-width apex is not supported by cadrum loft; use a non-zero top_y".to_string())?;
+                    let top_x = required_nonnegative(parametric, "top_x")?;
+                    let top_y = required_nonnegative(parametric, "top_y")?;
                     let height = required_positive(parametric, "height")?;
                     let radial = perpendicular_reference(axis, DVec3::X)?;
                     let side = axis.cross(radial).normalize();
-                    let bottom = rectangle_profile(bottom_x, bottom_y, DVec3::ZERO, radial, side)?;
-                    let top = rectangle_profile(top_x, top_y, axis * height, radial, side)?;
-                    Solid::loft([bottom.as_slice(), top.as_slice()], true)
-                        .map_err(|e| format!("Pyramid loft: {e}"))?
+                    if top_x <= 1.0e-12 && top_y <= 1.0e-12 {
+                        pyramid_apex_solid(bottom_x, bottom_y, height, axis, radial, side)?
+                    } else if top_x > 1.0e-12 && top_y > 1.0e-12 {
+                        let bottom = rectangle_profile(bottom_x, bottom_y, DVec3::ZERO, radial, side)?;
+                        let top = rectangle_profile(top_x, top_y, axis * height, radial, side)?;
+                        Solid::loft([bottom.as_slice(), top.as_slice()], true)
+                            .map_err(|e| format!("Pyramid frustum loft: {e}"))?
+                    } else {
+                        return Err("Pyramid top section may be a rectangle or a single apex; a zero-width line section is not supported".into());
+                    }
                 }
                 Kind::Dish => {
                     let radius = required_positive(parametric, "base_radius")?;
@@ -818,6 +822,45 @@ fn required_positive_depth(
         return Err(format!("{:?} depth must be finite and positive", parametric.kind));
     }
     Ok(depth)
+}
+
+fn pyramid_apex_solid(
+    width: f64,
+    depth: f64,
+    height: f64,
+    axis: DVec3,
+    x_axis: DVec3,
+    y_axis: DVec3,
+) -> Result<Solid, String> {
+    let base = [
+        -x_axis * (width * 0.5) - y_axis * (depth * 0.5),
+        x_axis * (width * 0.5) - y_axis * (depth * 0.5),
+        x_axis * (width * 0.5) + y_axis * (depth * 0.5),
+        -x_axis * (width * 0.5) + y_axis * (depth * 0.5),
+    ];
+    let apex = axis * height;
+    let base_edges = Edge::polygon([base[0], base[3], base[2], base[1]].iter())
+        .map_err(|e| format!("Pyramid base edges: {e}"))?;
+    let base_face = Face::face(
+        &Surface { origin: DVec3::ZERO, axis_z: -axis, axis_x: x_axis, kind: SurfaceKind::Plane },
+        &base_edges,
+    ).map_err(|e| format!("Pyramid base face: {e}"))?;
+    let mut faces = vec![base_face];
+    for index in 0..4 {
+        let a = base[index];
+        let b = base[(index + 1) % 4];
+        let edges = Edge::polygon([a, b, apex].iter())
+            .map_err(|e| format!("Pyramid side {index} edges: {e}"))?;
+        let normal = (b - a).cross(apex - a).try_normalize()
+            .ok_or_else(|| format!("Pyramid side {index} is degenerate"))?;
+        let face = Face::face(
+            &Surface { origin: a, axis_z: normal, axis_x: (b - a).normalize(), kind: SurfaceKind::Plane },
+            &edges,
+        ).map_err(|e| format!("Pyramid side {index} face: {e}"))?;
+        faces.push(face);
+    }
+    Solid::sew(&faces, Edge::precision_distance() * 10.0)
+        .map_err(|e| format!("Pyramid apex sewing: {e}"))
 }
 
 fn perpendicular_reference(axis: DVec3, hint: DVec3) -> Result<DVec3, String> {
