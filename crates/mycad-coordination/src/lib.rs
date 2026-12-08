@@ -571,6 +571,7 @@ pub enum SectionCapError {
     TooFewVertices,
     Degenerate,
     SelfIntersecting,
+    HoleUnsupported,
 }
 fn orient2(a:(f64,f64),b:(f64,f64),c:(f64,f64))->f64{
     (b.0-a.0)*(c.1-a.1)-(b.1-a.1)*(c.0-a.0)
@@ -634,8 +635,27 @@ pub fn triangulate_section_loop(line:&[Vec3],normal:Vec3,tolerance:f64)->Result<
 /// Attempts to cap every closed contour independently. This intentionally does
 /// not guess hole nesting: callers must omit inner loops until loop classification is available.
 pub fn triangulate_section_caps(contours:&SectionContours,normal:Vec3,tolerance:f64)->Vec<Result<SectionCap,SectionCapError>>{
-    contours.polylines.iter().enumerate().filter(|(_,line)|line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tolerance.max(1e-10)).map(|(index,line)|{
-        triangulate_section_loop(line,normal,tolerance).map(|mut cap|{cap.source_loop_index=index;cap})
+    let tol=if tolerance.is_finite()&&tolerance>1e-10{tolerance}else{1e-7};
+    let n=normal.normalized();
+    let axis=if n.x.abs()<=n.y.abs()&&n.x.abs()<=n.z.abs(){Vec3::new(1.0,0.0,0.0)}else if n.y.abs()<=n.z.abs(){Vec3::new(0.0,1.0,0.0)}else{Vec3::new(0.0,0.0,1.0)};
+    let u=n.cross(axis).normalized();let v=n.cross(u).normalized();
+    let closed:Vec<(usize,&Vec<Vec3>)>=contours.polylines.iter().enumerate().filter(|(_,line)|line.len()>=4&&(line[0]-line[line.len()-1]).length()<=tol).collect();
+    let project=|p:Vec3| (p.dot(u),p.dot(v));
+    let inside=|point:(f64,f64),poly:&[(f64,f64)]|{
+        let mut result=false;
+        for i in 0..poly.len(){
+            let a=poly[i];let b=poly[(i+1)%poly.len()];
+            if (a.1>point.1)!=(b.1>point.1) && point.0<(b.0-a.0)*(point.1-a.1)/(b.1-a.1)+a.0 {result=!result;}
+        }
+        result
+    };
+    let polygons:Vec<Vec<(f64,f64)>>=closed.iter().map(|(_,line)|line[..line.len()-1].iter().copied().map(project).collect()).collect();
+    closed.iter().enumerate().map(|(i,(source_index,line))|{
+        let sample=project(line[0]);
+        let nested=polygons.iter().enumerate().any(|(j,poly)|j!=i&&inside(sample,poly))
+            || polygons.iter().enumerate().any(|(j,poly)|j!=i&&inside(poly[0],&polygons[i]));
+        if nested {return Err(SectionCapError::HoleUnsupported);}
+        triangulate_section_loop(line,n,tol).map(|mut cap|{cap.source_loop_index=*source_index;cap})
     }).collect()
 }
 
