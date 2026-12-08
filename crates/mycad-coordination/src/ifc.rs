@@ -191,7 +191,7 @@ pub fn export_ifc4_with_metadata(
         let description=meta.and_then(|m|m.description.as_deref()).map(step_string).unwrap_or_else(||"$".into());
         let object_type=meta.and_then(|m|m.object_type.as_deref()).map(step_string).unwrap_or_else(||"$".into());
         let product=emit(&mut out,&mut id,&format!(
-            "IFCBUILDINGELEMENTPROXY('{global_id}',#{owner},{name},{description},$ ,#{placement},#{product_shape},{object_type},.NOTDEFINED.)"
+            "IFCBUILDINGELEMENTPROXY('{global_id}',#{owner},{name},{description},{object_type},#{placement},#{product_shape},$,.NOTDEFINED.)"
         ));
         if let Some(meta)=meta {
             let mut property_refs=Vec::new();
@@ -213,11 +213,10 @@ pub fn export_ifc4_with_metadata(
             }
             if let Some(rgb)=meta.material_color.filter(|v|v.iter().all(|x|x.is_finite())) {
                 let colour=emit(&mut out,&mut id,&format!("IFCCOLOURRGB($,{},{},{})",step_number(rgb[0].clamp(0.0,1.0)),step_number(rgb[1].clamp(0.0,1.0)),step_number(rgb[2].clamp(0.0,1.0))));
-                let shading=emit(&mut out,&mut id,&format!("IFCSURFACESTYLESHADING(#{colour},$,$,$,$)"));
+                let shading=emit(&mut out,&mut id,&format!("IFCSURFACESTYLESHADING(#{colour},$)"));
                 let style_name=step_string(meta.material_name.as_deref().unwrap_or("MYcad Material"));
                 let style=emit(&mut out,&mut id,&format!("IFCSURFACESTYLE({style_name},.BOTH.,(#{shading}))"));
-                let assignment=emit(&mut out,&mut id,&format!("IFCPRESENTATIONSTYLEASSIGNMENT((#{style}))"));
-                emit(&mut out,&mut id,&format!("IFCSTYLEDITEM(#{face_set},(#{assignment}),$)"));
+                emit(&mut out,&mut id,&format!("IFCSTYLEDITEM(#{face_set},(#{style}),$)"));
             }
         }
         products.push(product);
