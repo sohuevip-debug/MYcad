@@ -30,7 +30,7 @@ fn guid(index:u64)->String{format!("00000000-0000-4000-8000-{index:012x}")}
 fn test_type_name(value:crate::clash::ClashTestType)->&'static str{match value{crate::clash::ClashTestType::Hard=>"hard",crate::clash::ClashTestType::Clearance=>"clearance",crate::clash::ClashTestType::Duplicates=>"duplicates",crate::clash::ClashTestType::Conservative=>"conservative"}}
 fn write_clash_object(out:&mut String,model:&ModelGeometry<'_>,metadata:Option<&crate::clash::ClashElementMetadata>,triangle:Option<usize>){
     out.push_str("<clashobject>");
-    if let Some(id)=triangle{out.push_str(&format!("<objectattribute><name>Element ID</name><value>{id}</value></objectattribute>"));}
+    if let Some(id)=triangle{out.push_str(&format!("<objectattribute><name>MYcad Triangle Index</name><value>{id}</value></objectattribute>"));}
     if let Some(layer)=metadata.and_then(|m|m.layer.as_deref()){out.push_str(&format!("<layer>{}</layer>",escape(layer)));}
     out.push_str("<pathlink>");
     if model.hierarchy_keys.is_empty(){out.push_str(&format!("<node>{}</node>",escape(model.name)));}
@@ -86,4 +86,21 @@ mod tests{
         assert!(xml.contains("triangleA=\"2\""));
         assert!(xml.contains("distance=\"-0.500000000\""));
     }
+    #[test]
+    fn navisworks_xml_contains_exchange_test_paths_and_ifc_identity(){
+        let cell=ClashMatrixCell{discipline_a:"Structure".into(),discipline_b:"MEP".into(),test_type:ClashTestType::Hard,tolerance:0.001,enabled:true,
+            results:vec![ClashPairResult{model_a:0,model_b:1,triangle_a:Some(7),triangle_b:Some(9),point:Vec3::new(1.,2.,3.),distance:-0.2,test_type:ClashTestType::Hard}]};
+        let matrix=ClashMatrix{name:"Ship Coordination".into(),disciplines:vec![],cells:vec![cell],global_rules:vec![]};
+        let keys_a=vec!["Deck".to_string()];let keys_b=vec!["Pipe Rack".to_string()];
+        let models=[
+            crate::ModelGeometry{name:"Beam",hierarchy_keys:&keys_a,bounds:crate::Aabb::empty(),vertices:&[],indices:&[]},
+            crate::ModelGeometry{name:"Pipe",hierarchy_keys:&keys_b,bounds:crate::Aabb::empty(),vertices:&[],indices:&[]},
+        ];
+        let metadata=[crate::clash::ClashElementMetadata{ifc_guid:Some("0123456789ABCDEFGHIJKL".into()),..Default::default()},crate::clash::ClashElementMetadata::default()];
+        let xml=serialize_navisworks_clash_report_xml(&matrix,&models,&metadata);
+        assert!(xml.contains("<exchange"));assert!(xml.contains("<classtest"));assert!(xml.contains("<node>Deck</node>"));
+        assert!(xml.contains("<smartpath><guid>0123456789ABCDEFGHIJKL</guid></smartpath>"));
+        assert!(xml.contains("MYcad Triangle Index"));
+    }
+
 }
