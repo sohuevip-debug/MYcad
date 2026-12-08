@@ -227,14 +227,14 @@ impl<'a> SpatialIndex<'a> {
     pub fn raycast(&self,ray:Ray,max_distance:f64)->Option<RaycastHit>{
         let root=self.root?;let mut best=max_distance;let mut hit=None;let mut stack=vec![root];
         while let Some(id)=stack.pop(){let n=&self.nodes[id];if n.bounds.ray_entry(ray.origin,ray.direction,best).is_none(){continue;}
-            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let Some(m)=self.models.get(e.model_index){raycast_model(m,e.model_index,ray,&mut best,&mut hit);}}}
+            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let (Some(m),Some(bvh))=(self.models.get(e.model_index),self.triangle_bvhs.get(e.model_index)){raycast_model_bvh(m,bvh,e.model_index,ray,&mut best,&mut hit);}}}
             else{if let Some(l)=n.left{stack.push(l);}if let Some(r)=n.right{stack.push(r);}}
         } hit
     }
     pub fn raycast_all(&self,ray:Ray,max_distance:f64)->Vec<RaycastHit>{
         let mut hits=Vec::new();let Some(root)=self.root else{return hits};let mut stack=vec![root];
         while let Some(id)=stack.pop(){let n=&self.nodes[id];if n.bounds.ray_entry(ray.origin,ray.direction,max_distance).is_none(){continue;}
-            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let Some(m)=self.models.get(e.model_index){collect_model_hits(m,e.model_index,ray,max_distance,&mut hits);}}}
+            if n.leaf(){for k in n.start..n.end{let e=&self.entries[self.order[k]];if let (Some(m),Some(bvh))=(self.models.get(e.model_index),self.triangle_bvhs.get(e.model_index)){collect_model_hits_bvh(m,bvh,e.model_index,ray,max_distance,&mut hits);}}}
             else{if let Some(l)=n.left{stack.push(l);}if let Some(r)=n.right{stack.push(r);}}
         }
         hits.sort_by(|a,b|a.distance.partial_cmp(&b.distance).unwrap_or(Ordering::Equal));hits
@@ -252,6 +252,27 @@ fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
 fn raycast_model(m:&ModelGeometry<'_>,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
     let idx=m.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
         if let Some((d,n))=triangle_hit(ray,a,b,c){if d<*best{*best=d;*hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
+    }
+}
+fn raycast_model_bvh(m:&ModelGeometry<'_>,bvh:&TriangleBvh,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
+    for ti in bvh.ray_candidates(ray,*best) {
+        let base=ti*3;
+        let (Some(a),Some(b),Some(c))=(m.indices.get(base).and_then(|i|vertex(m,*i)),m.indices.get(base+1).and_then(|i|vertex(m,*i)),m.indices.get(base+2).and_then(|i|vertex(m,*i))) else { continue; };
+        if let Some((distance,normal))=triangle_hit(ray,a,b,c) {
+            if distance<*best {
+                *best=distance;
+                *hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance,point:ray.origin+ray.direction*distance,normal});
+            }
+        }
+    }
+}
+fn collect_model_hits_bvh(m:&ModelGeometry<'_>,bvh:&TriangleBvh,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
+    for ti in bvh.ray_candidates(ray,max) {
+        let base=ti*3;
+        let (Some(a),Some(b),Some(c))=(m.indices.get(base).and_then(|i|vertex(m,*i)),m.indices.get(base+1).and_then(|i|vertex(m,*i)),m.indices.get(base+2).and_then(|i|vertex(m,*i))) else { continue; };
+        if let Some((distance,normal))=triangle_hit(ray,a,b,c) {
+            if distance<=max { out.push(RaycastHit{model_index:mi,triangle_index:ti,distance,point:ray.origin+ray.direction*distance,normal}); }
+        }
     }
 }
 fn collect_model_hits(m:&ModelGeometry<'_>,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
