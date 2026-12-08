@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 pub struct RevisionElementMetadata {
     /// Stable source identity from the importer/IR; preferred over display names.
     pub element_key:String,
+    pub model_identity:Option<String>,
     pub class_name:Option<String>,
     /// Column-major 4x4 world transform. Translation occupies indices 12..14.
     pub transform:[f64;16],
@@ -16,8 +17,8 @@ pub struct PropertyChange { pub name:String,pub old_value:Option<String>,pub new
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum PropertyChangeKind { Added,Removed,Modified }
 #[derive(Clone,Debug,PartialEq)]
-pub struct RevisionDiffOptions { pub geometric_tolerance:f64,pub transform_tolerance:f64,pub compare_properties:bool,pub compare_transforms:bool }
-impl Default for RevisionDiffOptions { fn default()->Self{Self{geometric_tolerance:0.005,transform_tolerance:1e-6,compare_properties:true,compare_transforms:true}} }
+pub struct RevisionDiffOptions { pub geometric_tolerance:f64,pub transform_tolerance:f64,pub compare_properties:bool,pub compare_transforms:bool,pub name_filter:Option<String> }
+impl Default for RevisionDiffOptions { fn default()->Self{Self{geometric_tolerance:0.005,transform_tolerance:1e-6,compare_properties:true,compare_transforms:true,name_filter:None}} }
 #[derive(Clone,Debug,PartialEq)]
 pub struct RevisionDiffItem {
  pub key:String,pub name:String,pub class_name:Option<String>,pub kind:DiffKind,
@@ -53,6 +54,10 @@ impl RevisionDiffReport {
 fn stable_key(m:&ModelGeometry<'_>,meta:Option<&RevisionElementMetadata>)->String{
  meta.map(|x|x.element_key.trim()).filter(|x|!x.is_empty()).map(str::to_string).unwrap_or_else(||if m.hierarchy_keys.is_empty(){m.name.to_string()}else{m.hierarchy_keys.join("/")})
 }
+fn passes_filter(model:&ModelGeometry<'_>,meta:Option<&RevisionElementMetadata>,filter:Option<&str>)->bool{
+ let Some(filter)=filter.filter(|s|!s.trim().is_empty())else{return true;};
+ model.name.to_lowercase().contains(&filter.to_lowercase())||meta.and_then(|m|m.class_name.as_ref()).is_some_and(|s|s.to_lowercase().contains(&filter.to_lowercase()))
+}
 fn geometry_changed(a:&ModelGeometry<'_>,b:&ModelGeometry<'_>,tol:f64)->bool{
  if a.vertices.len()!=b.vertices.len()||a.indices!=b.indices{return true;}
  let t=tol.max(0.0);a.vertices.iter().zip(b.vertices).any(|(x,y)|{let dx=x.x-y.x;let dy=x.y-y.y;let dz=x.z-y.z;dx*dx+dy*dy+dz*dz>t*t})
@@ -82,8 +87,20 @@ pub fn diff_models_with_metadata(
  for(i,m)in baseline.iter().enumerate(){old.entry(stable_key(m,baseline_meta.get(i))).or_default().push_back(i);}
  let mut report=RevisionDiffReport{baseline_name:baseline_name.into(),revision_name:revision_name.into(),items:Vec::new()};
  let mut matched=vec![false;baseline.len()];
- for(ri,m)in revision.iter().enumerate(){let key=stable_key(m,revision_meta.get(ri));
-  if let Some(queue)=old.get_mut(&key){if let Some(bi)=queue.pop_front(){matched[bi]=true;
+ for(ri,m)in revision.iter().enumerate(){let meta=revision_meta.get(ri);
+  if !passes_filter(m,meta,options.name_filter.as_deref()){continue;}
+  let key=stable_key(m,meta);
+  let matched_index=old.get_mut(&key).and_then(|queue|{
+   let wanted=meta.and_then(|x|x.model_identity.as_deref()).unwrap_or("");
+   if !wanted.is_empty(){
+    let count=queue.len();let mut selected=None;
+    for _ in 0..count{let index=queue.pop_front()?;let candidate=baseline_meta.get(index).and_then(|x|x.model_identity.as_deref()).unwrap_or("");
+     if selected.is_none()&&candidate.eq_ignore_ascii_case(wanted){selected=Some(index);}else{queue.push_back(index);}
+    }
+    selected.or_else(||queue.pop_front())
+   }else{queue.pop_front()}
+  });
+  if let Some(bi)=matched_index{matched[bi]=true;
    let geom=geometry_changed(&baseline[bi],m,options.geometric_tolerance);
    let props=if options.compare_properties{compare_properties(baseline_meta.get(bi),revision_meta.get(ri))}else{Vec::new()};
    let (transform,delta)=if options.compare_transforms{compare_transform(baseline_meta.get(bi),revision_meta.get(ri),options.transform_tolerance)}else{(false,Vec3::ZERO)};
@@ -92,7 +109,7 @@ pub fn diff_models_with_metadata(
   }}
   report.items.push(RevisionDiffItem{key,name:m.name.to_string(),class_name:revision_meta.get(ri).and_then(|x|x.class_name.clone()),kind:DiffKind::Added,baseline_index:None,revision_index:Some(ri),geometry_changed:false,transform_changed:false,translation_delta:Vec3::ZERO,property_changes:Vec::new()});
  }
- for(bi,m)in baseline.iter().enumerate(){if !matched[bi]{report.items.push(RevisionDiffItem{key:stable_key(m,baseline_meta.get(bi)),name:m.name.to_string(),class_name:baseline_meta.get(bi).and_then(|x|x.class_name.clone()),kind:DiffKind::Removed,baseline_index:Some(bi),revision_index:None,geometry_changed:false,transform_changed:false,translation_delta:Vec3::ZERO,property_changes:Vec::new()});}}
+ for(bi,m)in baseline.iter().enumerate(){if !matched[bi]&&passes_filter(m,baseline_meta.get(bi),options.name_filter.as_deref()){report.items.push(RevisionDiffItem{key:stable_key(m,baseline_meta.get(bi)),name:m.name.to_string(),class_name:baseline_meta.get(bi).and_then(|x|x.class_name.clone()),kind:DiffKind::Removed,baseline_index:Some(bi),revision_index:None,geometry_changed:false,transform_changed:false,translation_delta:Vec3::ZERO,property_changes:Vec::new()});}}
  report
 }
 #[cfg(test)]
