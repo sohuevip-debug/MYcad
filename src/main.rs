@@ -1923,7 +1923,7 @@ impl MyCadApp {
                 } else {
                     fallback_solids
                 };
-                Solid::write_step(restored.iter(), &mut file)
+                Solid::write_step(restored.iter(), &mut file, cadrum::Step::default())
                     .map_err(|e| format!("STEP 写入失败：{e:?}"))
             });
         match result {
