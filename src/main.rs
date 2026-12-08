@@ -1197,51 +1197,50 @@ impl MyCadApp {
                         return Err("当前版本未启用 Inventor（IPT/IAM）导入接口；该接口已从主工作区编译中独立，暂不支持打开此格式。".into());
                     }
 
-                    // Source-format dispatch ends at the parser boundary. Every
-                    // importer result is normalized into cad_ir::Document before
-                    // the single, format-neutral Navifuse consumer is invoked.
-                    let (models, importer_diagnostics, source_format) =
-                        if extension == "nwd" {
-                            let (models, diagnostics) = mycad_import_nwd::import_with_diagnostics(&worker_path)?;
-                            (models, diagnostics, SourceFormat::Nwd)
-                        } else if extension == "nwc" {
-                            let (models, diagnostics) = mycad_import_nwd::import_with_diagnostics(&worker_path)?;
-                            (models, diagnostics, SourceFormat::Nwc)
-                        } else if extension == "vue" {
-                            let (models, diagnostics) = mycad_import_vue::import_with_diagnostics(&worker_path)?;
-                            (models, diagnostics, SourceFormat::Vue)
-                        } else if extension == "rvm" {
-                            (mycad_import_rvm::import(&worker_path)?, Vec::new(), SourceFormat::Rvm)
-                        } else if extension == "rvt" {
-                            (mycad_import_rvt::import(&worker_path)?, Vec::new(), SourceFormat::Rvt)
-                        } else {
-                            let glb = std::fs::read(&worker_path)
-                                .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
-                            (mycad_import_rvt::parse_gltf_models(&glb)?, Vec::new(), SourceFormat::Unknown)
+                    // Source-format dispatch ends at the parser boundary. NWD/NWC
+                    // now use the parser-native adapter directly; remaining formats
+                    // temporarily pass through the legacy migration converter.
+                    let mut document = if extension == "nwd" || extension == "nwc" {
+                        mycad_import_nwd::import_document(&worker_path)?
+                    } else {
+                        let (models, importer_diagnostics, source_format) =
+                            if extension == "vue" {
+                                let (models, diagnostics) = mycad_import_vue::import_with_diagnostics(&worker_path)?;
+                                (models, diagnostics, SourceFormat::Vue)
+                            } else if extension == "rvm" {
+                                (mycad_import_rvm::import(&worker_path)?, Vec::new(), SourceFormat::Rvm)
+                            } else if extension == "rvt" {
+                                (mycad_import_rvt::import(&worker_path)?, Vec::new(), SourceFormat::Rvt)
+                            } else {
+                                let glb = std::fs::read(&worker_path)
+                                    .map_err(|error| format!("GLB 文件读取失败：{error}"))?;
+                                (mycad_import_rvt::parse_gltf_models(&glb)?, Vec::new(), SourceFormat::Unknown)
+                            };
+
+                        let file_name = worker_path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("未命名模型")
+                            .to_string();
+                        let source = SourceDocument {
+                            format: source_format,
+                            file_name,
+                            source_path: Some(worker_path.display().to_string()),
+                            source_version: None,
                         };
+                        let mut document = document_from_imported_models(source, models)?;
 
-                    let file_name = worker_path.file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("未命名模型")
-                        .to_string();
-                    let source = SourceDocument {
-                        format: source_format,
-                        file_name,
-                        source_path: Some(worker_path.display().to_string()),
-                        source_version: None,
-                    };
-                    let mut document = document_from_imported_models(source, models)?;
-
-                    for (index, message) in importer_diagnostics.into_iter().enumerate() {
-                        if !message.trim().is_empty() {
-                            document.diagnostics.push(Diagnostic {
-                                severity: DiagnosticSeverity::Warning,
-                                code: format!("parser.report.{index}"),
-                                message,
-                                source_id: None,
-                            });
+                        for (index, message) in importer_diagnostics.into_iter().enumerate() {
+                            if !message.trim().is_empty() {
+                                document.diagnostics.push(Diagnostic {
+                                    severity: DiagnosticSeverity::Warning,
+                                    code: format!("parser.report.{index}"),
+                                    message,
+                                    source_id: None,
+                                });
+                            }
                         }
-                    }
+                        document
+                    };
 
                     let scene = consume_ir_document(&document)
                         .map_err(|errors| format!("cad-IR Document 验证失败：{errors:#?}"))?;
