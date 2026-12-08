@@ -165,4 +165,6 @@ mod tests{
  }
  #[test]fn ms_project_roundtrip_preserves_hierarchy_and_keys(){let s=sample();let r=read_ms_project_xml(&write_ms_project_xml(&s)).unwrap();assert_eq!(r.tasks.len(),1);assert_eq!(r.tasks[0].children.len(),1);assert_eq!(r.tasks[0].children[0].task_type,TaskType::Temporary);assert_eq!(r.tasks[0].children[0].attached_element_keys,vec!["rvm:child"]);}
  #[test]fn xer_roundtrip_preserves_hierarchy_and_keys(){let s=sample();let r=read_primavera_xer(&write_primavera_xer(&s)).unwrap();assert_eq!(r.tasks.len(),1);assert_eq!(r.tasks[0].children.len(),1);assert_eq!(r.tasks[0].children[0].task_type,TaskType::Temporary);assert_eq!(r.tasks[0].children[0].attached_element_keys,vec!["rvm:child"]);}
+ #[test]fn csv_roundtrip_preserves_hierarchy_and_keys(){let s=sample();let r=read_timeliner_csv(&write_timeliner_csv(&s)).unwrap();assert_eq!(r.tasks.len(),1);assert_eq!(r.tasks[0].children.len(),1);assert_eq!(r.tasks[0].children[0].attached_element_keys,vec!["rvm:child"]);}
+
 }
