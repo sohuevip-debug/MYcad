@@ -64,6 +64,7 @@ impl Aabb {
     }
     pub fn valid(self)->bool { self.min.finite()&&self.max.finite()&&self.min.x<=self.max.x&&self.min.y<=self.max.y&&self.min.z<=self.max.z }
     pub fn center(self)->Vec3 { (self.min+self.max)*0.5 }
+    fn surface_area(self)->f64 { let d=self.max-self.min; 2.0*(d.x*d.y+d.y*d.z+d.z*d.x).max(0.0) }
     pub fn union(self,b:Self)->Self { Self{min:self.min.min(b.min),max:self.max.max(b.max)} }
     pub fn intersects(self,b:Self)->bool { self.min.x<=b.max.x&&self.max.x>=b.min.x&&self.min.y<=b.max.y&&self.max.y>=b.min.y&&self.min.z<=b.max.z&&self.max.z>=b.min.z }
     pub fn contains(self,p:Vec3)->bool { p.x>=self.min.x&&p.x<=self.max.x&&p.y>=self.min.y&&p.y<=self.max.y&&p.z>=self.min.z&&p.z<=self.max.z }
@@ -134,12 +135,53 @@ impl TriangleBvh {
         let id=self.nodes.len();
         self.nodes.push(TriangleNode{bounds,left:None,right:None,start,end});
         if end-start>8 {
+            let count=end-start;
             let extent=cmax-cmin;
-            let axis=if extent.x>=extent.y&&extent.x>=extent.z {0} else if extent.y>=extent.z {1} else {2};
-            self.order[start..end].sort_by(|a,b|
-                self.entries[*a].centroid.component(axis)
-                    .partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
-            let mid=start+(end-start)/2;
+            let mut best:Option<(usize,usize,f64)>=None;
+            const BIN_COUNT:usize=12;
+            for axis in 0..3 {
+                let span=extent.component(axis);
+                if !span.is_finite()||span<=1e-12 { continue; }
+                let mut bin_bounds=[Aabb::empty();BIN_COUNT];
+                let mut bin_counts=[0usize;BIN_COUNT];
+                for k in start..end {
+                    let entry=&self.entries[self.order[k]];
+                    let bin=((((entry.centroid.component(axis)-cmin.component(axis))/span)*BIN_COUNT as f64) as usize).min(BIN_COUNT-1);
+                    bin_bounds[bin]=if bin_counts[bin]==0 { entry.bounds } else { bin_bounds[bin].union(entry.bounds) };
+                    bin_counts[bin]+=1;
+                }
+                let mut left_bounds=[Aabb::empty();BIN_COUNT-1];
+                let mut right_bounds=[Aabb::empty();BIN_COUNT-1];
+                let mut left_counts=[0usize;BIN_COUNT-1];
+                let mut right_counts=[0usize;BIN_COUNT-1];
+                let mut b=Aabb::empty(); let mut n=0usize;
+                for i in 0..BIN_COUNT-1 { if bin_counts[i]>0 { b=if n==0 {bin_bounds[i]} else {b.union(bin_bounds[i])}; n+=bin_counts[i]; } left_bounds[i]=b; left_counts[i]=n; }
+                b=Aabb::empty(); n=0;
+                for i in (1..BIN_COUNT).rev() { if bin_counts[i]>0 { b=if n==0 {bin_bounds[i]} else {b.union(bin_bounds[i])}; n+=bin_counts[i]; } right_bounds[i-1]=b; right_counts[i-1]=n; }
+                for split in 0..BIN_COUNT-1 {
+                    let nl=left_counts[split]; let nr=right_counts[split];
+                    if nl==0||nr==0 {continue;}
+                    let cost=left_bounds[split].surface_area()*nl as f64+right_bounds[split].surface_area()*nr as f64;
+                    if best.map_or(true,|(_,_,c)|cost<c){best=Some((axis,split,cost));}
+                }
+            }
+            let mid=if let Some((axis,split,_))=best {
+                let span=extent.component(axis);
+                let pivot=cmin.component(axis)+span*(split+1) as f64/BIN_COUNT as f64;
+                let mut left=start; let mut right=end;
+                while left<right {
+                    if self.entries[self.order[left]].centroid.component(axis)<pivot {left+=1;}
+                    else {right-=1;self.order.swap(left,right);}
+                }
+                if left>start&&left<end {left} else {
+                    self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+                    start+count/2
+                }
+            } else {
+                let axis=if extent.x>=extent.y&&extent.x>=extent.z {0} else if extent.y>=extent.z {1} else {2};
+                self.order[start..end].sort_by(|a,b|self.entries[*a].centroid.component(axis).partial_cmp(&self.entries[*b].centroid.component(axis)).unwrap_or(Ordering::Equal));
+                start+count/2
+            };
             let left=self.build_node(start,mid);
             let right=self.build_node(mid,end);
             self.nodes[id].left=Some(left);
@@ -169,21 +211,33 @@ impl TriangleBvh {
         out
     }
     fn ray_candidates(&self,ray:Ray,max_distance:f64)->Vec<usize> {
-        let mut out=Vec::new();
-        let Some(root)=self.root else { return out; };
+        let mut out:Vec<(f64,usize)>=Vec::new();
+        let Some(root)=self.root else { return Vec::new(); };
         let mut stack=vec![root];
         while let Some(id)=stack.pop() {
             let node=&self.nodes[id];
-            if node.bounds.ray_entry(ray.origin,ray.direction,max_distance).is_none() { continue; }
+            let Some(entry_distance)=node.bounds.ray_entry(ray.origin,ray.direction,max_distance) else { continue; };
             if node.leaf() {
-                for k in node.start..node.end { out.push(self.entries[self.order[k]].triangle_index); }
+                for k in node.start..node.end {
+                    let entry=&self.entries[self.order[k]];
+                    if let Some(distance)=entry.bounds.ray_entry(ray.origin,ray.direction,max_distance) {
+                        out.push((distance,entry.triangle_index));
+                    }
+                }
             } else {
-                if let Some(left)=node.left { stack.push(left); }
-                if let Some(right)=node.right { stack.push(right); }
+                let left=node.left.and_then(|i|self.nodes[i].bounds.ray_entry(ray.origin,ray.direction,max_distance).map(|d|(i,d)));
+                let right=node.right.and_then(|i|self.nodes[i].bounds.ray_entry(ray.origin,ray.direction,max_distance).map(|d|(i,d)));
+                match (left,right) {
+                    (Some((l,dl)),Some((r,dr))) => if dl<=dr {stack.push(r);stack.push(l);} else {stack.push(l);stack.push(r);},
+                    (Some((l,_)),None)=>stack.push(l),
+                    (None,Some((r,_)))=>stack.push(r),
+                    _=>{}
+                }
             }
+            let _=entry_distance;
         }
-        out.sort_unstable();
-        out
+        out.sort_by(|a,b|a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        out.into_iter().map(|(_,ti)|ti).collect()
     }
 }
 
