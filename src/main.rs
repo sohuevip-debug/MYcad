@@ -1489,20 +1489,34 @@ impl MyCadApp {
                                     .or_insert_with(|| exact.occt_solids.clone());
                             }
                         }
-                        self.face_details_by_model = vec![Vec::new(); self.models.len()];
+                        self.face_details_by_model = vec![std::collections::HashMap::new(); self.models.len()];
                         self.ir_model_solids = vec![Vec::new(); self.models.len()];
+                        let mut bound_geometry_ids = std::collections::HashMap::<usize, std::collections::HashSet<_>>::new();
                         for exact in &self.ir_exact_geometries {
                             let Some(model_index) = exact.viewport_model_index else { continue };
                             let Some(solids) = solids_by_geometry.get(&exact.geometry_id) else { continue };
-                            let Some(primary_solid) = solids.first() else { continue };
-                            let Some(model) = self.models.get_mut(model_index) else { continue };
-                            // Keep the legacy single-solid handle for existing tools, but also
-                            // bind the complete solid set so compound/multi-solid definitions
-                            // remain available to frontend selection and downstream operations.
-                            model.solid = Some(primary_solid.clone());
-                            self.ir_model_solids[model_index] = solids.clone();
+                            if solids.is_empty() || self.models.get(model_index).is_none() {
+                                continue;
+                            }
+                            // A viewport model can reference more than one exact GeometryId.
+                            // Bind every distinct geometry's solids instead of replacing the
+                            // collection on each iteration; repeated references to the same
+                            // GeometryId do not duplicate its definition solids.
+                            let seen = bound_geometry_ids.entry(model_index).or_default();
+                            if !seen.insert(exact.geometry_id) {
+                                continue;
+                            }
+                            self.ir_model_solids[model_index].extend(solids.iter().cloned());
+                        }
+                        for model_index in 0..self.models.len() {
+                            let Some(primary_solid) = self.ir_model_solids[model_index].first().cloned() else {
+                                continue;
+                            };
+                            // Keep the legacy single-solid handle for existing tools while
+                            // making the complete, de-duplicated set authoritative.
+                            self.models[model_index].solid = Some(primary_solid);
                             let mut face_details = std::collections::HashMap::new();
-                            for solid in solids {
+                            for solid in &self.ir_model_solids[model_index] {
                                 for face in solid.iter_face() {
                                     let info = FaceInfo {
                                         area: face.area(),
