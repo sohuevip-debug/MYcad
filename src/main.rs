@@ -255,6 +255,8 @@ fn draw_model_tree_node(
             row_ui.set_width(row_width);
             row_ui.set_max_width(row_width);
             row_ui.set_min_width(0.0);
+            row_ui.spacing_mut().item_spacing = Vec2::new(3.0, 1.0);
+            row_ui.spacing_mut().indent = 10.0;
             row_ui.horizontal(|row_ui| {
                 row_ui.set_max_width(row_width);
                 let visibility = row_ui.add_enabled(
@@ -274,7 +276,7 @@ fn draw_model_tree_node(
                 };
                 let header = egui::CollapsingHeader::new(display_name)
                     .id_salt(child.identity_path.clone())
-                    .default_open(child.identity_path.len() <= 2)
+                    .default_open(child.identity_path.len() <= 1)
                     .show(row_ui, |ui| {
                         ui.set_max_width(row_width);
                         ui.set_min_width(0.0);
@@ -308,12 +310,17 @@ fn draw_model_tree_node(
                     actions.push(ModelTreeAction::SetVisibility(vec![index], visible));
                 }
                 let label_width = row_ui.available_width().max(1.0);
+                let label = egui::RichText::new(format!("◇ {}", model.name))
+                    .size(11.0)
+                    .color(if selected_model == Some(index) {
+                        Color32::from_rgb(120, 190, 245)
+                    } else {
+                        row_ui.visuals().text_color()
+                    });
                 let response = row_ui.add_sized(
-                    [label_width, 22.0],
-                    egui::Button::new(format!("◇ {}", model.name))
-                        .selected(selected_model == Some(index)),
-                );
-                let response = response.on_hover_text("单击选择；双击定位到此构件");
+                    [label_width, 18.0],
+                    egui::Label::new(label).truncate().sense(egui::Sense::click()),
+                ).on_hover_text(format!("{}\n单击选择；双击定位到此构件", model.name));
                 if response.clicked() {
                     actions.push(ModelTreeAction::Select(index));
                 }
@@ -3578,19 +3585,22 @@ impl eframe::App for MyCadApp {
         }
 
         egui::Panel::left("model_tree")
-            .default_size(230.0)
-            .min_size(150.0)
-            .max_size(360.0)
+            .default_size(185.0)
+            .min_size(120.0)
+            .max_size(320.0)
             .resizable(true)
             .show(ui, |ui| {
                 // Use the panel's actual width; do not constrain the splitter's content.
+                ui.set_min_width(0.0);
                 let panel_width = ui.available_width().max(1.0);
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                ui.spacing_mut().indent = 10.0;
                 section_header(ui, "模型树", |ui| {
                     ui.label(egui::RichText::new(self.models.len().to_string()).weak().size(10.0));
                 });
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("⌕").color(Color32::from_rgb(145, 165, 190)));
-                    ui.add_sized([(panel_width - 76.0).max(80.0), 24.0],
+                    ui.add_sized([(panel_width - 62.0).max(36.0), 21.0],
                         egui::TextEdit::singleline(&mut self.tree_filter)
                             .hint_text("搜索零件、构件或层级…")
                             .margin(egui::Margin::symmetric(6, 3)));
@@ -3599,7 +3609,7 @@ impl eframe::App for MyCadApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.small_button("全部显示").clicked() {
+                    if ui.small_button("全显").on_hover_text("全部显示").clicked() {
                         for model in &mut self.models {
                             model.visible = true;
                         }
@@ -3610,7 +3620,7 @@ impl eframe::App for MyCadApp {
                         self.geometry_dirty = true;
                         self.render_dirty = true;
                     }
-                    if ui.small_button("全部隐藏").clicked() {
+                    if ui.small_button("全隐").on_hover_text("全部隐藏").clicked() {
                         for model in &mut self.models {
                             model.visible = false;
                         }
@@ -3633,7 +3643,7 @@ impl eframe::App for MyCadApp {
                     }
                     let tree = self.model_tree_cache.as_ref().expect("model tree cache initialized");
                     egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
+                        .auto_shrink([true, false])
                         .show(ui, |ui| {
                             draw_model_tree_node(ui, tree, &self.models, self.selected_model, self.tree_filter.trim(), &mut tree_actions);
                         });
