@@ -1114,17 +1114,19 @@ impl MyCadApp {
     }
 
     fn open_step(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam"])
+            .pick_file()
+        else { return; };
+        self.open_model_path(path);
+    }
+
+    fn open_model_path(&mut self, path: PathBuf) {
         if self.pending_load.is_some() {
             self.status = "正在加载模型，请稍候".into();
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam"])
-            .pick_file()
-        else {
-            return;
-        };
-
+        self.current_file = Some(path.clone());
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
             self.open_interchange(path);
@@ -2148,6 +2150,91 @@ impl MyCadApp {
             Err(error) => format!("TimeLiner 导出失败：{error}"),
         };
         self.log(self.status.clone());
+    }
+
+    fn save_project(&mut self) {
+        let Some(source) = self.current_file.as_ref() else {
+            self.status = "请先打开模型，再保存工程".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Navifuse 工程", &["navifuse"])
+            .set_file_name("工程.navifuse")
+            .save_file() else { return; };
+        let project = serde_json::json!({
+            "format": "NavifuseProject",
+            "version": 1,
+            "source_file": source.to_string_lossy(),
+            "display_mode": match self.display_mode {
+                DisplayMode::Shaded => "shaded",
+                DisplayMode::ShadedWithEdges => "shaded_with_edges",
+                DisplayMode::Wireframe => "wireframe",
+            },
+            "show_grid": self.show_grid,
+            "theme": self.theme,
+            "walk_speed": self.walk_speed,
+            "clash_tolerance_mm": self.clash_tolerance_mm,
+            "clash_group_radius_mm": self.clash_group_radius_mm
+        });
+        match std::fs::write(&path, serde_json::to_vec_pretty(&project).unwrap_or_default()) {
+            Ok(()) => {
+                self.status = format!("工程保存成功：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("工程保存失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn open_project(&mut self) {
+        let Some(project_path) = rfd::FileDialog::new()
+            .add_filter("Navifuse 工程", &["navifuse"])
+            .pick_file() else { return; };
+        let loaded = std::fs::read(&project_path)
+            .map_err(|error| format!("读取工程失败：{error}"))
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes)
+                .map_err(|error| format!("工程文件格式错误：{error}")));
+        let project = match loaded {
+            Ok(value) if value["format"] == "NavifuseProject" && value["version"] == 1 => value,
+            Ok(_) => {
+                self.status = "不支持的 Navifuse 工程版本".into();
+                return;
+            }
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let Some(source) = project["source_file"].as_str() else {
+            self.status = "工程缺少源模型路径".into();
+            return;
+        };
+        let mut source_path = PathBuf::from(source);
+        if source_path.is_relative() {
+            if let Some(parent) = project_path.parent() {
+                source_path = parent.join(source_path);
+            }
+        }
+        if !source_path.is_file() {
+            self.status = format!("工程引用的模型文件不存在：{}", source_path.display());
+            return;
+        }
+        self.theme = project["theme"].as_u64().unwrap_or(0).min(2) as usize;
+        self.show_grid = project["show_grid"].as_bool().unwrap_or(true);
+        self.walk_speed = project["walk_speed"].as_f64().unwrap_or(1800.0);
+        self.clash_tolerance_mm = project["clash_tolerance_mm"].as_f64().unwrap_or(0.1);
+        self.clash_group_radius_mm = project["clash_group_radius_mm"].as_f64().unwrap_or(100.0);
+        self.display_mode = match project["display_mode"].as_str().unwrap_or("shaded_with_edges") {
+            "shaded" => DisplayMode::Shaded,
+            "wireframe" => DisplayMode::Wireframe,
+            _ => DisplayMode::ShadedWithEdges,
+        };
+        self.render_dirty = true;
+        self.grid_dirty = true;
+        self.open_model_path(source_path);
+        self.log(format!("正在恢复工程：{}", project_path.display()));
     }
 
     fn save_step(&mut self) {
