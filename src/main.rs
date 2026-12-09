@@ -51,9 +51,17 @@ fn place_ir_solid_for_step(solid: &Solid, exact: &ConsumedExactGeometry) -> Resu
     let recomposed = cadrum::DMat4::from_scale_rotation_translation(scale, rotation, translation);
     let original = matrix.to_cols_array();
     let rebuilt = recomposed.to_cols_array();
-    let error = original.iter().zip(rebuilt.iter()).map(|(a, b)| (a - b).abs()).fold(0.0_f64, f64::max);
-    let magnitude = original.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
-    if error > 1.0e-8 * magnitude {
+    // Check the linear block independently of translation: a very distant
+    // instance must not make a sheared basis look numerically acceptable.
+    let linear_error = [0usize, 1, 2, 4, 5, 6, 8, 9, 10].iter()
+        .map(|index| (original[*index] - rebuilt[*index]).abs())
+        .fold(0.0_f64, f64::max);
+    let linear_magnitude = [0usize, 1, 2, 4, 5, 6, 8, 9, 10].iter()
+        .map(|index| original[*index].abs())
+        .fold(1.0_f64, f64::max);
+    let affine_error = (original[3].abs()).max(original[7].abs())
+        .max(original[11].abs()).max((original[15] - 1.0).abs());
+    if linear_error > 1.0e-9 * linear_magnitude || affine_error > 1.0e-10 {
         return Err(format!("Geometry {:?} has shear or a non-decomposable affine placement; STEP export was stopped.", exact.geometry_id));
     }
     let mut placed = if (scale.x - 1.0).abs() > 1.0e-12 {
