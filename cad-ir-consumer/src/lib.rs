@@ -1198,6 +1198,9 @@ fn materialize_mesh(
             vertices.get(edge.start as usize),
             vertices.get(edge.end as usize),
         ) {
+            if !edges.is_empty() {
+                edges.push(DVec3::NAN);
+            }
             edges.push(*start);
             edges.push(*end);
         }
