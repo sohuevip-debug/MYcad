@@ -3417,16 +3417,15 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Navifuse").strong().size(15.0));
-                        ui.separator();
                         for (index, label) in ["文件", "视图", "校审", "漫游", "分析", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
-                            let response = ui.add_sized(
-                                [64.0, 29.0],
-                                egui::Button::new(egui::RichText::new(*label).size(13.0).strong())
-                                    .selected(selected),
-                            );
-                            if response.clicked() { self.ribbon_tab = index; }
+                            let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
+                            if ui.add_sized([64.0, 29.0],
+                                egui::Button::new(egui::RichText::new(*label).size(14.0).color(color).strong())
+                                    .fill(if selected { Color32::from_rgb(48, 82, 119) } else { ui.visuals().panel_fill })
+                                    .stroke(egui::Stroke::NONE)
+                                    .corner_radius(5.0)
+                            ).clicked() { self.ribbon_tab = index; }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             egui::ComboBox::from_id_salt("mycad_theme_selector")
@@ -3468,30 +3467,34 @@ impl eframe::App for MyCadApp {
                             };
                             match page {
                                 0 => {
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([88.0, 45.0], egui::Button::new("📂\n打开模型"))
-                                            .on_hover_text("打开 STEP、RVM、RVT、VUE、NWD 等支持的模型文件").clicked() {
-                                            self.open_step();
-                                        }
-                                        ui.label(egui::RichText::new("模型").size(10.0).weak());
-                                    });
+                                    for ( (icon, label, action) ) in [
+                                        ("📂", "打开模型", 0_u8),
+                                        ("💾", "保存", 1),
+                                        ("📑", "另存为", 2),
+                                        ("🗂", "保存工程", 3),
+                                        ("📁", "打开工程", 4),
+                                    ] {
+                                        ui.vertical_centered(|ui| {
+                                            if ui.add_sized([82.0, 48.0],
+                                                egui::Button::new(format!("{icon}\n{label}"))
+                                            ).clicked() {
+                                                match action {
+                                                    0 => self.open_step(),
+                                                    1 => self.save_step(),
+                                                    2 => self.save_step_as(),
+                                                    3 => self.save_project(),
+                                                    _ => self.open_project(),
+                                                }
+                                            }
+                                        });
+                                    }
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
-                                        if ui.add_sized([78.0, 45.0], egui::Button::new("💾\n保存"))
-                                            .on_hover_text("保存当前模型").clicked() { self.save_step(); }
-                                        ui.label(egui::RichText::new("文件").size(10.0).weak());
-                                    });
-                                    ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([78.0, 45.0], egui::Button::new("另存为"))
-                                            .on_hover_text("将当前模型另存为 STEP 文件").clicked() { self.save_step_as(); }
-                                        ui.label(egui::RichText::new("另存").size(10.0).weak());
-                                    });
-                                    ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([78.0, 45.0], egui::Button::new("运行日志"))
+                                        if ui.add_sized([82.0, 48.0], egui::Button::new("📋\n运行日志"))
                                             .clicked() { self.show_console = !self.show_console; }
-                                        ui.label(egui::RichText::new("窗口").size(10.0).weak());
+                                    });
+                                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new("文件").weak().size(11.0));
                                     });
                                 }
                                 1 => {
@@ -3543,8 +3546,10 @@ impl eframe::App for MyCadApp {
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
-                                        if ui.add_sized([80.0, 45.0], egui::Button::new("矩阵检测"))
-                                            .on_hover_text("按专业矩阵执行碰撞检测").clicked() { self.analyze_clash_matrix(); }
+                                        if ui.add_sized([150.0, 48.0], egui::Button::new("▦\n执行碰撞矩阵"))
+                                            .on_hover_text("按专业矩阵执行碰撞检测；完成后在右侧“碰撞矩阵与分组”查看结果").clicked() {
+                                            self.analyze_clash_matrix();
+                                        }
                                         ui.label(egui::RichText::new("碰撞矩阵").size(10.0).weak());
                                     });
                                     for (label, action) in [("碰撞分组", 0_u8), ("设为基线", 1), ("版本比较", 2), ("时间轴导入", 3)] {
@@ -3598,6 +3603,12 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        ui.checkbox(&mut self.show_grid, "显示网格");
+                                        if ui.button("适合窗口").clicked() { self.fit_all(); }
+                                        ui.label(egui::RichText::new("视图").weak().size(10.0));
+                                    });
+                                    ui.separator();
                                     for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
                                         if ui.add_sized([62.0, 42.0], egui::Button::new(label)).clicked() { self.set_standard_view(view); }
                                     }
@@ -3633,6 +3644,7 @@ impl eframe::App for MyCadApp {
                                     ui.heading("Navifuse");
                                     ui.label("工程模型查看、校审与协同分析");
                                     ui.label("帮助与版本信息");
+                                    if ui.button("运行日志").clicked() { self.show_console = !self.show_console; }
                                     if ui.button("查看运行日志").clicked() {
                                         self.show_console = !self.show_console;
                                     }
