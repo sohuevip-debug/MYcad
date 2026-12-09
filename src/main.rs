@@ -2512,7 +2512,7 @@ impl MyCadApp {
         };
         let hits = index.query_aabb(query);
         self.status = match self.selected_model {
-            Some(index) => format!(
+            Some(_) => format!(
                 "盒查询：所选构件包围盒命中 {} 个模型（{}）",
                 hits.len(),
                 hits.iter().take(6).map(|hit| self.models.get(*hit).map_or("?", |m| m.name.as_str())).collect::<Vec<_>>().join("、")
