@@ -12,6 +12,10 @@ pub mod clash_workflow;
 pub mod clash_xml;
 pub mod revision_diff;
 pub mod measure;
+pub mod grids;
+pub mod sets;
+pub mod appearance;
+pub mod viewpoints;
 pub mod ir_adapter;
 
 pub use cad_ir;
