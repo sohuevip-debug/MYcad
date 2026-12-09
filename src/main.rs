@@ -1352,6 +1352,7 @@ impl MyCadApp {
                         self.ir_document = None;
                         self.ir_model_refs.clear();
                         self.ir_model_solids.clear();
+                        self.ir_solids_by_geometry.clear();
                         self.ir_exact_geometries.clear();
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
