@@ -33,6 +33,7 @@ cadrum = { workspace = true }
 cad-ir = { workspace = true }
 cad-ir-consumer = { path = "cad-ir-consumer" }
 coordination = { path = "coordination" }
+serde_json = "1"
 
 [patch.crates-io]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "5088ddc622f7e0bf3e8a820690a37960adaa82d8" }
