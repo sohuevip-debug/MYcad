@@ -24,7 +24,7 @@ use coordination::{
     timeliner_exchange::{read_ms_project_xml, write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
 use coordination::grids::GridSystem;
-use coordination::appearance::{AppearanceProfiler, AppearanceRule, RgbaColor};
+use coordination::appearance::{AppearanceProfiler, RgbaColor};
 use coordination::sets::{SetItem, SearchCondition, SearchOperator, SearchNode};
 use coordination::viewpoints::{SavedViewpoint, SavedCamera, Projection};
 use coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
