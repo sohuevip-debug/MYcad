@@ -975,7 +975,7 @@ struct MyCadApp {
 /// in `poll_clash_job` unless the 停止 button cancelled the job first.
 struct ClashJob {
     receiver: std::sync::mpsc::Receiver<Vec<ClashResult>>,
-    cancel: std::sync::Arc<std::atomic::AtomicBool>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tolerance_mm: f64,
 }
 
@@ -2258,7 +2258,7 @@ impl MyCadApp {
             selection_b,
             rules,
         };
-        let cancel = std::sync::Arc::new(std::atomic::AtomicBool::new(false));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<ClashResult>>();
         let cancel_thread = cancel.clone();
         let spawn = std::thread::Builder::new().name("clash-detect".into()).spawn(move || {
@@ -2491,15 +2491,22 @@ impl MyCadApp {
         let views = self.current_model_views();
         let index = SpatialIndex::build(&views);
         let query = match self.selected_model.and_then(|index| views.get(index)) {
-            Some(model) => Aabb::from_model(model),
+            Some(model) => match Aabb::from_model(model) {
+                Some(b) => b,
+                None => return,
+            },
             None => {
-                let bounds = views.iter().fold(None::<(Vec3, Vec3)>, |acc, model| {
-                    let b = Aabb::from_model(model);
-                    Some(match acc {
+                let mut bounds: Option<(Vec3, Vec3)> = None;
+                for model in &views {
+                    let Some(b) = Aabb::from_model(model) else { continue };
+                    bounds = Some(match bounds {
                         None => (b.min, b.max),
-                        Some((amin, amax)) => (amin.min(b.min), amax.max(b.max)),
-                    })
-                });
+                        Some((amin, amax)) => (
+                            Vec3::new(amin.x.min(b.min.x), amin.y.min(b.min.y), amin.z.min(b.min.z)),
+                            Vec3::new(amax.x.max(b.max.x), amax.y.max(b.max.y), amax.z.max(b.max.z)),
+                        ),
+                    });
+                }
                 match bounds { Some((min, max)) => Aabb { min, max }, None => return }
             }
         };
@@ -5178,7 +5185,7 @@ impl eframe::App for MyCadApp {
                                     let grid_label = self.clash_pair_grid.get(index).cloned().unwrap_or_default();
                                     ui.label(egui::RichText::new(format!("Grid location：{}",
                                         if grid_label.is_empty() { "未标注（审阅·碰撞 → 网格标注）" } else { grid_label.as_str() })).size(10.5));
-                                    if let Some(name) = self.clash_pair_viewpoint.get(index) {
+                                    if let Some(name) = self.clash_pair_viewpoint.get(&index) {
                                         ui.label(egui::RichText::new(format!("关联视点：{name}")).size(10.5));
                                     }
                                     ui.horizontal(|ui| {
@@ -5228,9 +5235,9 @@ impl eframe::App for MyCadApp {
                                     };
                                     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                         for item in report.items.iter().filter(|item| matches_view(&item.kind)).take(200) {
-                                            let mut flags = Vec::new();
-                                            if item.geometry_changed { flags.push("几何"); }
-                                            if item.transform_changed { flags.push("变换"); }
+                                            let mut flags: Vec<String> = Vec::new();
+                                            if item.geometry_changed { flags.push("几何".into()); }
+                                            if item.transform_changed { flags.push("变换".into()); }
                                             if !item.property_changes.is_empty() { flags.push(format!("属性×{}", item.property_changes.len())); }
                                             ui.label(egui::RichText::new(format!(
                                                 "[{}] {}{}",
