@@ -3484,7 +3484,10 @@ impl eframe::App for MyCadApp {
                                                         1 => self.save_step(),
                                                         2 => self.save_step_as(),
                                                         3 => self.save_project(),
-                                                        _ => self.open_project(),
+                                                        _ => {
+                                                            self.open_project();
+                                                            apply_cad_theme(ui.ctx(), self.theme);
+                                                        },
                                                     }
                                                 }
                                             }
@@ -3605,7 +3608,10 @@ impl eframe::App for MyCadApp {
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
-                                        ui.checkbox(&mut self.show_grid, "显示网格");
+                                        if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
+                                            self.grid_dirty = true;
+                                            self.render_dirty = true;
+                                        }
                                         if ui.button("适合窗口").clicked() { self.fit_all(); }
                                         ui.label(egui::RichText::new("视图").weak().size(10.0));
                                     });
