@@ -46,7 +46,7 @@ impl RevisionDiffReport {
    let mut topic=crate::bcf::BcfTopic::issue(format!("{:?}: {}",item.kind,item.name),description);
    let metadata=item.revision_index.and_then(|i|revision_meta.get(i)).or_else(||item.baseline_index.and_then(|i|baseline_meta.get(i)));
    if let Some(guid)=metadata.and_then(|m|m.properties.iter().find(|(k,_)|k.eq_ignore_ascii_case("IfcGuid")||k.eq_ignore_ascii_case("GlobalId")).map(|(_,v)|v)).filter(|v|!v.trim().is_empty()){topic.components.push(crate::bcf::BcfComponent{ifc_guid:guid.clone(),originating_system:Some("MYcad".into()),authoring_tool_id:None,color:Some(match item.kind{DiffKind::Added=>[34,197,94],DiffKind::Removed=>[225,29,72],DiffKind::Modified=>[245,158,11],DiffKind::Unchanged=>[148,163,184]})});}
-   topic.camera=crate::bcf::BcfCamera{viewpoint:[p.x+5.,p.y+5.,p.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778,metres_per_unit:0.001};
+   topic.camera=crate::bcf::BcfCamera{viewpoint:[p.x+5.,p.y+5.,p.z+5.],direction:[-1.,-1.,-1.],up:[0.,0.,1.],field_of_view:60.,aspect_ratio:1.7777778,metres_per_unit:0.001,orthographic:false,view_to_world_scale:10.};
    topics.push(topic);
   }
   crate::bcf::export_bcf21(&topics,&format!("{} -> {}",self.baseline_name,self.revision_name))

@@ -207,6 +207,9 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
         let [r,g,b]=c.color?;let component=component_xml(c);
         Some(format!("<Color Color=\"{r:02X}{g:02X}{b:02X}\">{component}</Color>"))
     }).collect::<String>();
+    let viewpoint = vector_xml("CameraViewPoint", c.viewpoint.map(|v| v * c.metres_per_unit));
+    let direction_xml = vector_xml("CameraDirection", direction);
+    let up_xml = vector_xml("CameraUpVector", up);
     let camera_xml = if c.orthographic {
         format!(
             r#"  <OrthographicCamera>
@@ -216,6 +219,9 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     <ViewToWorldScale>{scale:.6}</ViewToWorldScale>
     <AspectRatio>{aspect:.6}</AspectRatio>
   </OrthographicCamera>"#,
+            viewpoint = viewpoint,
+            direction = direction_xml,
+            up = up_xml,
             scale = c.view_to_world_scale,
             aspect = c.aspect_ratio,
         )
@@ -228,6 +234,9 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     <FieldOfView>{fov:.6}</FieldOfView>
     <AspectRatio>{aspect:.6}</AspectRatio>
   </PerspectiveCamera>"#,
+            viewpoint = viewpoint,
+            direction = direction_xml,
+            up = up_xml,
             fov = c.field_of_view,
             aspect = c.aspect_ratio,
         )
@@ -260,9 +269,6 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
 {camera_xml}
 {clipping_xml}{lines_xml}</VisualizationInfo>
 "#,
-        viewpoint = vector_xml("CameraViewPoint", c.viewpoint.map(|v| v * c.metres_per_unit)),
-        direction = vector_xml("CameraDirection", direction),
-        up = vector_xml("CameraUpVector", up),
         selection = selection,
         coloring = coloring,
         camera_xml = camera_xml,
