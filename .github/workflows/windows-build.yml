@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    # Editing this workflow alone must not launch a build; normal source pushes still do.
+    paths-ignore:
+      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
     inputs:
       build_reason:
@@ -71,6 +74,16 @@ jobs:
       - name: Install Rust toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1
 
+      # cadrum's OCCT build script uses this exact target-local install/source directory.
+      # Restore it explicitly: the generic Rust cache does not reliably preserve this
+      # large native dependency directory between fresh GitHub-hosted runners.
+      - name: Restore OCCT 8.0.2 native build cache
+        id: occt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target/occt-8_0_2_rev0-x86_64_pc_windows_msvc_MD
+          key: ${{ runner.os }}-occt-8.0.2-rev0-x64-vs18-msvc-md-static-modules-v1
+
       - name: Show build environment
         shell: pwsh
         run: |
@@ -81,8 +94,41 @@ jobs:
       - name: Build release executable
         run: cargo build --workspace --release --bin navifuse
 
+      # Save even when a later Rust/C++ consumer compilation fails: OCCT itself may
+      # already have completed successfully. Validate the installed headers, libs,
+      # and CMake package before saving so a partial native build is never cached.
+      - name: Validate OCCT cache candidate
+        id: occt-ready
+        if: always() && steps.occt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "target/occt-8_0_2_rev0-x86_64_pc_windows_msvc_MD"
+          $required = @(
+            "$root/inc/Standard.hxx",
+            "$root/win64/vc14/lib/TKernel.lib",
+            "$root/cmake/OpenCASCADEConfig.cmake"
+          )
+          $missing = @($required | Where-Object { !(Test-Path $_) })
+          if ($missing.Count -eq 0) {
+            "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            Write-Host "OCCT installation is complete; eligible for cache save."
+          } else {
+            "ready=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            Write-Host "OCCT installation is incomplete; cache will not be saved."
+            $missing | ForEach-Object { Write-Host "Missing: $_" }
+          }
+
+      - name: Save OCCT 8.0.2 native build cache
+        if: always() && steps.occt-cache.outputs.cache-hit != 'true' && steps.occt-ready.outputs.ready == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/occt-8_0_2_rev0-x86_64_pc_windows_msvc_MD
+          key: ${{ runner.os }}-occt-8.0.2-rev0-x64-vs18-msvc-md-static-modules-v1
+
       - name: Prepare build output
         shell: pwsh
+        if: success()
         env:
           BUILD_REASON: ${{ inputs.build_reason }}
         run: |
@@ -107,6 +153,7 @@ jobs:
           ) | Set-Content -Path "navifuse/BUILD_INFO.txt" -Encoding utf8
 
       - name: Upload Windows x64 artifact
+        if: success()
         uses: actions/upload-artifact@v6
         with:
           name: Navifuse-Windows-x86_64
