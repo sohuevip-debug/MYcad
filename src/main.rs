@@ -338,6 +338,9 @@ struct ModelMetrics {
 struct FaceInfo {
     area: f64,
     center: DVec3,
+    /// Face IDs are only unique within one OCCT Solid; duplicate IDs across
+    /// solids must not be presented as an unambiguous topology hit.
+    ambiguous: bool,
 }
 
 enum StepLoadMessage {
@@ -1047,6 +1050,7 @@ impl MyCadApp {
         self.face_details_by_model = vec![solid.iter_face().map(|face| (face.id(), FaceInfo {
             area: face.area(),
             center: face.center(),
+            ambiguous: false,
         })).collect()];
         self.models.push(ModelItem {
             hierarchy: vec!["示例文档".into()],
@@ -1212,6 +1216,7 @@ impl MyCadApp {
                         face_details_by_model.push(solid.iter_face().map(|face| (face.id(), FaceInfo {
                             area: face.area(),
                             center: face.center(),
+                            ambiguous: false,
                         })).collect());
                         volume_area.push((solid.volume(), solid.area()));
                     }
@@ -1496,12 +1501,20 @@ impl MyCadApp {
                             // remain available to frontend selection and downstream operations.
                             model.solid = Some(primary_solid.clone());
                             self.ir_model_solids[model_index] = solids.clone();
-                            self.face_details_by_model[model_index] = solids.iter()
-                                .flat_map(|solid| solid.iter_face().map(|face| (face.id(), FaceInfo {
-                                    area: face.area(),
-                                    center: face.center(),
-                                })))
-                                .collect();
+                            let mut face_details = std::collections::HashMap::new();
+                            for solid in solids {
+                                for face in solid.iter_face() {
+                                    let info = FaceInfo {
+                                        area: face.area(),
+                                        center: face.center(),
+                                        ambiguous: false,
+                                    };
+                                    face_details.entry(face.id()).and_modify(|existing: &mut FaceInfo| {
+                                        existing.ambiguous = true;
+                                    }).or_insert(info);
+                                }
+                            }
+                            self.face_details_by_model[model_index] = face_details;
                         }
                         let exact_topology_faces = self.ir_exact_geometries.iter()
                             .map(|item| item.topology.faces).sum::<usize>();
@@ -3172,8 +3185,12 @@ impl MyCadApp {
                 ui.strong("拓扑面选择");
                 ui.label(format!("Face ID: {face_id}"));
                 if let Some(face) = self.face_details_by_model.get(index).and_then(|faces| faces.get(&face_id)) {
-                    ui.label(format!("面积: {:.3}", face.area));
-                    ui.label(format!("中心: {:.3}, {:.3}, {:.3}", face.center.x, face.center.y, face.center.z));
+                    if face.ambiguous {
+                        ui.label("该 Face ID 在多个 Solid 中重复；当前网格 ID 无法唯一反查 OCCT 面，已隐藏可能错误的面积/中心信息");
+                    } else {
+                        ui.label(format!("面积: {:.3}", face.area));
+                        ui.label(format!("中心: {:.3}, {:.3}, {:.3}", face.center.x, face.center.y, face.center.z));
+                    }
                 }
             }
         } else {
