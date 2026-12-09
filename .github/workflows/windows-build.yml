@@ -136,7 +136,7 @@ jobs:
           BUILD_REASON: ${{ inputs.build_reason }}
         run: |
           $ErrorActionPreference = "Stop"
-          $exe = "target/release/navifuse.exe"
+          $exe = "target/x86_64-pc-windows-msvc/release/navifuse.exe"
           if (!(Test-Path $exe)) {
             throw "Expected executable was not produced: $exe"
           }
