@@ -10,7 +10,7 @@ impl ClashDiscipline {
   if self.model_name_contains.as_ref().is_some_and(|q|!name.to_ascii_lowercase().contains(&q.to_ascii_lowercase())){return false;}
   if let Some(q)=&self.discipline_contains {
    let discipline=meta.and_then(|m|m.discipline.as_deref()).unwrap_or("");
-   if !discipline.eq_ignore_ascii_case(q){return false;}
+   if !discipline.to_ascii_lowercase().contains(&q.to_ascii_lowercase()){return false;}
   }
   if let Some(q)=&self.hierarchy_contains{if !model.hierarchy_keys.iter().any(|k|k.to_ascii_lowercase().contains(&q.to_ascii_lowercase())){return false;}}
   true

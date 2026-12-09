@@ -13,6 +13,11 @@ pub struct BcfCamera {
     pub aspect_ratio: f64,
     /// Scale from model coordinates to BCF camera metres (MYcad defaults to millimetres).
     pub metres_per_unit: f64,
+    /// BCF 2.1 distinguishes `<PerspectiveCamera>` (FieldOfView) from
+    /// `<OrthographicCamera>` (ViewToWorldScale); keep the projection type.
+    pub orthographic: bool,
+    /// View height in metres for orthographic cameras (BCF ViewToWorldScale).
+    pub view_to_world_scale: f64,
 }
 impl Default for BcfCamera {
     fn default() -> Self {
@@ -23,8 +28,25 @@ impl Default for BcfCamera {
             field_of_view: 60.0,
             aspect_ratio: 1.777_777_8,
             metres_per_unit: 0.001,
+            orthographic: false,
+            view_to_world_scale: 10.0,
         }
     }
+}
+
+/// One BCF 2.1 `<ClippingPlane>` (metres): keep the half-space the direction points into.
+#[derive(Clone, Debug)]
+pub struct BcfClippingPlane {
+    pub location: [f64; 3],
+    pub direction: [f64; 3],
+    pub up: [f64; 3],
+}
+
+/// One redline stroke mapped to BCF 2.1 `<Lines>` geometry (metres, one segment).
+#[derive(Clone, Debug)]
+pub struct BcfLine {
+    pub start: [f64; 3],
+    pub end: [f64; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +67,8 @@ pub struct BcfTopic {
     pub comment: Option<String>,
     pub camera: BcfCamera,
     pub components: Vec<BcfComponent>,
+    pub clipping_planes: Vec<BcfClippingPlane>,
+    pub lines: Vec<BcfLine>,
 }
 
 impl BcfTopic {
@@ -58,6 +82,8 @@ impl BcfTopic {
             comment: None,
             camera: BcfCamera::default(),
             components: Vec::new(),
+            clipping_planes: Vec::new(),
+            lines: Vec::new(),
         }
     }
 }
@@ -165,6 +191,9 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
     {
         return Err(format!("BCF 视点 '{}' 的相机参数无效", topic.title));
     }
+    if c.orthographic && (!c.view_to_world_scale.is_finite() || c.view_to_world_scale <= 0.0) {
+        return Err(format!("BCF 视点 '{}' 的正交视图比例无效", topic.title));
+    }
     let direction = direction.expect("validated direction");
     let up = up.expect("validated up");
     let component_xml = |c:&BcfComponent| {
@@ -178,26 +207,67 @@ fn viewpoint_xml(topic: &BcfTopic, viewpoint_guid: &str) -> Result<String, Strin
         let [r,g,b]=c.color?;let component=component_xml(c);
         Some(format!("<Color Color=\"{r:02X}{g:02X}{b:02X}\">{component}</Color>"))
     }).collect::<String>();
-    Ok(format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<VisualizationInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" Guid="{viewpoint_guid}">
-  <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /><Coloring>{coloring}</Coloring></Components>
-  <PerspectiveCamera>
+    let camera_xml = if c.orthographic {
+        format!(
+            r#"  <OrthographicCamera>
+    {viewpoint}
+    {direction}
+    {up}
+    <ViewToWorldScale>{scale:.6}</ViewToWorldScale>
+    <AspectRatio>{aspect:.6}</AspectRatio>
+  </OrthographicCamera>"#,
+            scale = c.view_to_world_scale,
+            aspect = c.aspect_ratio,
+        )
+    } else {
+        format!(
+            r#"  <PerspectiveCamera>
     {viewpoint}
     {direction}
     {up}
     <FieldOfView>{fov:.6}</FieldOfView>
     <AspectRatio>{aspect:.6}</AspectRatio>
-  </PerspectiveCamera>
-</VisualizationInfo>
+  </PerspectiveCamera>"#,
+            fov = c.field_of_view,
+            aspect = c.aspect_ratio,
+        )
+    };
+    let clipping_xml = if topic.clipping_planes.is_empty() { String::new() } else {
+        let planes = topic.clipping_planes.iter().filter_map(|p| {
+            if p.location.iter().any(|v| !v.is_finite()) { return None; }
+            let dir = normalize(p.direction)?;
+            let up = normalize(p.up)?;
+            Some(format!("    <ClippingPlane>{}{}{}</ClippingPlane>",
+                vector_xml("Location", p.location.map(|v| v * c.metres_per_unit)),
+                vector_xml("Direction", dir),
+                vector_xml("UpVector", up)))
+        }).collect::<String>();
+        if planes.is_empty() { String::new() } else { format!("  <ClippingPlanes>{planes}</ClippingPlanes>\n") }
+    };
+    let lines_xml = if topic.lines.is_empty() { String::new() } else {
+        let lines = topic.lines.iter().filter_map(|l| {
+            if l.start.iter().any(|v| !v.is_finite()) || l.end.iter().any(|v| !v.is_finite()) { return None; }
+            Some(format!("<Line>{}{}</Line>",
+                vector_xml("StartPoint", l.start.map(|v| v * c.metres_per_unit)),
+                vector_xml("EndPoint", l.end.map(|v| v * c.metres_per_unit))))
+        }).collect::<String>();
+        if lines.is_empty() { String::new() } else { format!("  <Lines>{lines}</Lines>\n") }
+    };
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<VisualizationInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" Guid="{viewpoint_guid}">
+  <Components><Selection>{selection}</Selection><Visibility DefaultVisibility="true" /><Coloring>{coloring}</Coloring></Components>
+{camera_xml}
+{clipping_xml}{lines_xml}</VisualizationInfo>
 "#,
         viewpoint = vector_xml("CameraViewPoint", c.viewpoint.map(|v| v * c.metres_per_unit)),
         direction = vector_xml("CameraDirection", direction),
         up = vector_xml("CameraUpVector", up),
-        fov = c.field_of_view,
-        aspect = c.aspect_ratio,
         selection = selection,
-        coloring = coloring
+        coloring = coloring,
+        camera_xml = camera_xml,
+        clipping_xml = clipping_xml,
+        lines_xml = lines_xml,
     ))
 }
 

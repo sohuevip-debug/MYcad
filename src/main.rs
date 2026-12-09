@@ -1084,6 +1084,8 @@ impl MyCadApp {
                 projection: if cam.orthographic { Projection::Orthographic } else { Projection::Perspective },
                 field_of_view: 60.0, aspect_ratio: self.last_aspect as f64,
                 near_distance: 1.0, far_distance: 1.0e7,
+                // Approximate ortho view height from the orbit distance (2*distance*tan(fov/2), fov=60°).
+                view_to_world_scale: 1.1547 * cam.distance,
                 position: Vec3::new(eye.x, eye.y, eye.z), rotation: q,
             });
             vp.guid = Some(coordination::sets::SetItem::new_guid());
@@ -1414,10 +1416,10 @@ impl MyCadApp {
             if best.as_ref().map_or(true, |(d, _)| m.distance < *d) { best = Some((m.distance, i)); }
         }
         match best {
-            Some((d, i)) => {
+            Some((d, i)) if d.is_finite() => {
                 self.status = format!("网格最短净距 {:.3} mm（{} ↔ {}）", d, views[base].name, views[i].name);
             }
-            None => { self.status = "没有可比较的构件对".into(); }
+            _ => { self.status = "没有有效的网格净距测量结果".into(); }
         }
         self.log(self.status.clone());
     }
@@ -2231,6 +2233,8 @@ impl MyCadApp {
             field_of_view: 45.0,
             aspect_ratio: if self.last_aspect.is_finite() && self.last_aspect > 0.01 { self.last_aspect as f64 } else { 16.0 / 9.0 },
             metres_per_unit: 0.001,
+            orthographic: self.camera.orthographic,
+            view_to_world_scale: 1.1547 * self.camera.distance,
         };
         let result = export_bcf21(&[topic], "Navifuse").and_then(|bytes| {
             let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;

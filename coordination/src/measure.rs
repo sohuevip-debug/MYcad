@@ -167,6 +167,8 @@ pub fn measure_point_to_mesh(point: Vec3, mesh: &ModelGeometry<'_>) -> PointToMe
 
 /// Shortest clearance between two triangle meshes (NwcMeshToMeshMeasurement).
 /// Triangle-bbox rejection keeps it practical; vertex/edge/face tests mirror NwcIO.
+/// `distance == INFINITY` means no valid triangle pair was measured (empty or
+/// degenerate input) and must not be reported as a zero clearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshToMeshMeasurement {
     pub distance: f64,
@@ -206,7 +208,7 @@ fn segment_intersects_triangle(start: Vec3, end: Vec3, tri: &[Vec3; 3]) -> Optio
     if u < 0.0 || v < 0.0 || u + v > 1.0 || t < 0.0 || t > 1.0 { return None; }
     Some(start + direction * t)
 }
-fn closest_points_on_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn closest_points_on_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
     let a = a1 - a0;
     let b = b1 - b0;
     let offset = a0 - b0;
@@ -249,7 +251,8 @@ pub fn measure_mesh_to_mesh(mesh_a: &ModelGeometry<'_>, mesh_b: &ModelGeometry<'
             }
         }
     }
-    if !best.distance.is_finite() { best.distance = 0.0; }
+    // No valid triangle pair measured: report INFINITY rather than 0 so callers
+    // can distinguish "nothing measured" from a genuine zero clearance.
     best
 }
 

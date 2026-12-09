@@ -243,10 +243,16 @@ fn write_item(out: &mut String, item: &SetItem, indent: usize) {
             for c in conditions {
                 let flags = c.flags.as_ref().map(|f| format!(" flags=\"{}\"", esc(f))).unwrap_or_default();
                 out.push_str(&format!("{}      <condition test=\"{}\"{}>\n", pad, c.operator.format(), flags));
-                out.push_str(&format!("{}        <category{}>{}</category>\n", pad,
-                    c.internal_category.as_ref().map(|v| format!(" internal=\"{}\"", esc(v))).unwrap_or_default(), esc(&c.category)));
-                out.push_str(&format!("{}        <property{}>{}</property>\n", pad,
-                    c.internal_property.as_ref().map(|v| format!(" internal=\"{}\"", esc(v))).unwrap_or_default(), esc(&c.property)));
+                // Navisworks / NwcIO canonical shape: <category><name internal="...">Item</name></category>.
+                // Both <name> and <internal> are child elements; keep them consistent with the reader.
+                let name_elem = |text: &str, internal: &Option<String>| -> String {
+                    match internal {
+                        Some(v) => format!("<name internal=\"{}\">{}</name>", esc(v), esc(text)),
+                        None => format!("<name>{}</name>", esc(text)),
+                    }
+                };
+                out.push_str(&format!("{}        <category>{}</category>\n", pad, name_elem(&c.category, &c.internal_category)));
+                out.push_str(&format!("{}        <property>{}</property>\n", pad, name_elem(&c.property, &c.internal_property)));
                 out.push_str(&format!("{}        <value><data type=\"{}\">{}</data></value>\n", pad, esc(&c.value_type), esc(&c.value)));
                 out.push_str(&format!("{}      </condition>\n", pad));
             }
@@ -384,5 +390,25 @@ mod tests {
         assert_eq!(back[1].name(), "Active Pipes");
         match &back[2] { SetItem::Folder { children, .. } => assert_eq!(children.len(), 1), _ => panic!("expected folder") }
         assert!(find_set(&back, "active pipes").is_some());
+    }
+    #[test]
+    fn search_set_internal_names_survive_roundtrip() {
+        let mut cond = SearchCondition::new("Element", "Material", SearchOperator::Equals, "Steel");
+        cond.internal_category = Some("LcOaNode".into());
+        cond.internal_property = Some("LcOaProperty".into());
+        cond.value_type = "wstring".into();
+        let xml = to_xml(&vec![SetItem::search("Steel", vec![cond], true)]);
+        assert!(xml.contains("<category><name internal=\"LcOaNode\">Element</name></category>"), "canonical nested form expected:\n{xml}");
+        let back = from_xml(&xml).unwrap();
+        match back.first() {
+            Some(SetItem::Search { conditions, .. }) => {
+                let c = &conditions[0];
+                assert_eq!(c.category, "Element");
+                assert_eq!(c.property, "Material");
+                assert_eq!(c.internal_category.as_deref(), Some("LcOaNode"));
+                assert_eq!(c.internal_property.as_deref(), Some("LcOaProperty"));
+            }
+            _ => panic!("expected search set"),
+        }
     }
 }

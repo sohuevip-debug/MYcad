@@ -2,7 +2,7 @@
 //! serialized to Autodesk Navisworks viewpoints XML and to BCF 2.1.
 //! Ported from NwcIO Compatibility `NwcXmlViewpointSerializer` /
 //! `NwcViewpointBcfExporter`. BCF writing reuses `crate::bcf`.
-use crate::bcf::{BcfCamera, BcfTopic, export_bcf21};
+use crate::bcf::{BcfCamera, BcfClippingPlane, BcfLine, BcfTopic, export_bcf21};
 use crate::Vec3;
 
 /// Camera projection mode.
@@ -26,6 +26,9 @@ pub struct SavedCamera {
     pub aspect_ratio: f64,
     pub near_distance: f64,
     pub far_distance: f64,
+    /// View height in world units for orthographic projection (BCF ViewToWorldScale
+    /// after unit conversion). Ignored for perspective cameras.
+    pub view_to_world_scale: f64,
     pub position: Vec3,
     /// (x, y, z, w) quaternion.
     pub rotation: [f64; 4],
@@ -34,7 +37,8 @@ impl Default for SavedCamera {
     fn default() -> Self {
         Self {
             projection: Projection::Perspective, field_of_view: 60.0, aspect_ratio: 16.0 / 9.0,
-            near_distance: 1.0, far_distance: 1_000_000.0, position: Vec3::ZERO,
+            near_distance: 1.0, far_distance: 1_000_000.0, view_to_world_scale: 10.0,
+            position: Vec3::ZERO,
             rotation: [0.0, 0.0, 0.0, 1.0],
         }
     }
@@ -97,8 +101,8 @@ pub fn serialize_xml(viewpoints: &[SavedViewpoint], units: &str) -> String {
         out.push_str(&format!("    <viewpoint name=\"{}\"{}>\n", esc(&vp.name), guid_attr));
         let c = &vp.camera;
         let r = c.rotation;
-        out.push_str(&format!("      <camera projection=\"{}\" fov=\"{}\" aspect=\"{}\" near=\"{}\" far=\"{}\">\n",
-            c.projection.xml(), f(c.field_of_view), f(c.aspect_ratio), f(c.near_distance), f(c.far_distance)));
+        out.push_str(&format!("      <camera projection=\"{}\" fov=\"{}\" aspect=\"{}\" near=\"{}\" far=\"{}\" orthoscale=\"{}\">\n",
+            c.projection.xml(), f(c.field_of_view), f(c.aspect_ratio), f(c.near_distance), f(c.far_distance), f(c.view_to_world_scale)));
         out.push_str(&format!("        <position><pos3f x=\"{}\" y=\"{}\" z=\"{}\" /></position>\n",
             f(c.position.x), f(c.position.y), f(c.position.z)));
         out.push_str(&format!("        <rotation><quaternion a=\"{}\" b=\"{}\" c=\"{}\" d=\"{}\" /></rotation>\n",
@@ -155,6 +159,7 @@ pub fn deserialize_xml(xml: &str) -> Result<Vec<SavedViewpoint>, String> {
             camera.aspect_ratio = attr_f("aspect", camera.aspect_ratio);
             camera.near_distance = attr_f("near", camera.near_distance);
             camera.far_distance = attr_f("far", camera.far_distance);
+            camera.view_to_world_scale = attr_f("orthoscale", camera.view_to_world_scale);
             if let Some(pos) = cam.descendants().find(|n| n.has_tag_name("pos3f")) {
                 let pf = |a: &str| pos.attribute(a).and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 camera.position = Vec3::new(pf("x"), pf("y"), pf("z"));
@@ -233,7 +238,26 @@ pub fn export_viewpoints_bcf(viewpoints: &[SavedViewpoint], project_name: &str, 
             field_of_view: vp.camera.field_of_view,
             aspect_ratio: vp.camera.aspect_ratio,
             metres_per_unit,
+            orthographic: vp.camera.projection == Projection::Orthographic,
+            view_to_world_scale: vp.camera.view_to_world_scale,
         };
+        // Section planes become BCF clipping planes; the clip keeps the side the
+        // direction (negative plane normal) points into, matching Navisworks.
+        topic.clipping_planes = vp.section_planes.iter().filter(|p| p.enabled).map(|p| {
+            let location = [p.normal.x * p.distance, p.normal.y * p.distance, p.normal.z * p.distance];
+            let direction = [-p.normal.x, -p.normal.y, -p.normal.z];
+            // Any unit vector perpendicular to the plane normal serves as UpVector.
+            let helper = if p.normal.z.abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let dot = direction[0] * helper[0] + direction[1] * helper[1] + direction[2] * helper[2];
+            let up_vec = [helper[0] - direction[0] * dot, helper[1] - direction[1] * dot, helper[2] - direction[2] * dot];
+            BcfClippingPlane { location, direction, up: up_vec }
+        }).collect();
+        // Redline polylines map to consecutive BCF line segments.
+        topic.lines = vp.redlines.iter().flat_map(|r| r.points.windows(2).filter_map(|w| {
+            let (a, b) = (&w[0], &w[1]);
+            if !a.finite() || !b.finite() { return None; }
+            Some(BcfLine { start: [a.x, a.y, a.z], end: [b.x, b.y, b.z] })
+        })).collect();
         topic
     }).collect();
     export_bcf21(&topics, project_name)

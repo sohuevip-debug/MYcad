@@ -19,7 +19,11 @@ pub struct TimeLinerTask {
 }
 impl TimeLinerTask {
     pub fn state_at(&self,when:DateTime<Utc>)->SimulationState{
-        let start=parse_date(&self.planned_start);let end=parse_date(&self.planned_end);
+        // Actual dates override planned dates when present, matching Navisworks
+        // TimeLiner simulation semantics (a task that actually started/finished
+        // reflects reality rather than the plan).
+        let start=parse_date(self.actual_start.as_deref().unwrap_or(self.planned_start.as_str()));
+        let end=parse_date(self.actual_end.as_deref().unwrap_or(self.planned_end.as_str()));
         match (start, end) {
             (Some(start), Some(_)) if when < start => SimulationState::NotStarted,
             (Some(_), Some(end)) if when > end => SimulationState::Completed,

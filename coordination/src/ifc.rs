@@ -17,7 +17,13 @@ pub struct IfcElementMetadata {
 }
 
 fn valid_ifc_guid(value: &str) -> bool {
-    value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    // IFC compressed GlobalId: 22 chars from the 64-char alphabet
+    // "0-9A-Za-z_$". The first character encodes only the leading 2 bits of the
+    // 128-bit GUID (21 chars x 6 bits cover the remaining 126), so it is
+    // restricted to 0-3 per buildingSMART encoding.
+    value.len() == 22
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+        && matches!(value.as_bytes()[0], b'0'..=b'3')
 }
 
 fn step_string(value: &str) -> String {

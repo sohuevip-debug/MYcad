@@ -58,7 +58,13 @@ impl GridLine {
         }
         (point.x - self.start.x) * nx + (point.y - self.start.y) * ny
     }
-    /// XY-plane intersection with another grid line.
+    /// True when the XY point lies within `tol` of the *finite* axis segment.
+    pub fn segment_contains_2d(&self, point: Vec3, tol: f64) -> bool {
+        self.distance_to_point_2d(point, true) <= tol
+    }
+    /// XY-plane intersection with another grid line. The lines are treated as
+    /// infinite; callers that need finite-segment semantics must check
+    /// [`GridLine::segment_contains_2d`] on both axes.
     pub fn intersect_2d(&self, other: &GridLine) -> Option<Vec3> {
         let (x1, y1) = (self.start.x, self.start.y);
         let (x2, y2) = (self.end.x, self.end.y);
@@ -109,7 +115,27 @@ impl GridSystem {
         self.add_line(GridLine::new(name, start, end, elevation, Some(system)))
     }
 
+    /// XY grid nodes: crossings that fall on **both finite axis segments**.
+    /// Navisworks draws grid axes as finite segments between end bubbles, so a
+    /// crossing of the extended lines outside the drawn axes is not a grid node.
+    /// Use [`GridSystem::intersections_extended`] for infinite-line semantics.
     pub fn intersections(&self) -> Vec<GridIntersection> {
+        self.intersections_extended().into_iter().filter(|ix| {
+            let l1 = self.lines.iter().find(|l| l.name == ix.line1_name);
+            let l2 = self.lines.iter().find(|l| l.name == ix.line2_name);
+            match (l1, l2) {
+                (Some(l1), Some(l2)) => {
+                    let tol = 1.0e-6 + 1.0e-6 * (l1.length() + l2.length());
+                    l1.segment_contains_2d(ix.point, tol) && l2.segment_contains_2d(ix.point, tol)
+                }
+                _ => true,
+            }
+        }).collect()
+    }
+
+    /// Crossings of the extended (infinite) axis lines, regardless of whether
+    /// they fall within the drawn segments.
+    pub fn intersections_extended(&self) -> Vec<GridIntersection> {
         let mut result = Vec::new();
         for i in 0..self.lines.len() {
             for j in (i + 1)..self.lines.len() {
@@ -313,5 +339,15 @@ mod tests {
         let g = GridSystem::extract_from_nodes(&nodes);
         assert_eq!(g.lines.len(), 1);
         assert_eq!(g.lines[0].name, "C");
+    }
+    #[test]
+    fn intersections_stay_within_finite_segments() {
+        // Axis A and axis 3 do not touch: their extended lines cross at
+        // (0, 20), outside both drawn segments.
+        let mut g = GridSystem::new("Ext");
+        g.add("A", Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 0.0), 0.0);
+        g.add("3", Vec3::new(0.0, 20.0, 0.0), Vec3::new(10.0, 20.0, 0.0), 0.0);
+        assert_eq!(g.intersections().len(), 0);
+        assert_eq!(g.intersections_extended().len(), 1);
     }
 }

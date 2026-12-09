@@ -757,10 +757,13 @@ pub fn extract_section_contours(model:&ModelGeometry<'_>,plane:SectionPlane,tole
         }
         let mut unique:Vec<Vec3>=Vec::new();
         for p in hits {if !unique.iter().any(|q|(p-*q).length_squared()<=tol*tol){unique.push(p);}}
-        if unique.len()>=2 {
-            let mut pair=(0usize,1usize);let mut far=0.0;
-            for i in 0..unique.len(){for j in i+1..unique.len(){let d=(unique[i]-unique[j]).length_squared();if d>far{far=d;pair=(i,j);}}}
-            if far>tol*tol {segments.push((unique[pair.0],unique[pair.1]));}
+        // Exactly two points = one crossing segment. Three or more unique points
+        // only happens when the whole triangle lies in the plane; picking the
+        // farthest pair there would fabricate a diagonal across the face, so a
+        // fully coplanar triangle contributes no contour segment.
+        if unique.len()==2 {
+            let d=(unique[0]-unique[1]).length_squared();
+            if d>tol*tol {segments.push((unique[0],unique[1]));}
         }
     }
     let mut nodes:BTreeMap<(i64,i64,i64),Vec3>=BTreeMap::new();
@@ -1031,22 +1034,86 @@ pub enum ClashKind { Hard }
 #[derive(Clone,Debug,PartialEq)]
 pub struct ClashResult { pub model_a:usize,pub model_b:usize,pub triangle_a:usize,pub triangle_b:usize,pub point:Vec3 }
 fn triangle_bounds(a:Vec3,b:Vec3,c:Vec3)->Aabb{Aabb{min:a.min(b).min(c),max:a.max(b).max(c)}}
-fn separated_on_axis(axis:Vec3,a:[Vec3;3],b:[Vec3;3],tol:f64)->bool{
+fn separated_on_axis(axis:Vec3,a:&[Vec3],b:&[Vec3],tol:f64)->bool{
     let l2=axis.length_squared();if l2<1e-20{return false;}let mut amin=f64::INFINITY;let mut amax=f64::NEG_INFINITY;let mut bmin=f64::INFINITY;let mut bmax=f64::NEG_INFINITY;
     for p in a{let v=p.dot(axis);amin=amin.min(v);amax=amax.max(v);}for p in b{let v=p.dot(axis);bmin=bmin.min(v);bmax=bmax.max(v);}
     let margin=tol*l2.sqrt();amax<bmin-margin||bmax<amin-margin
 }
+fn triangle_area2(t:&[Vec3;3])->f64{(t[1]-t[0]).cross(t[2]-t[0]).length_squared()}
+fn point_in_triangle_3d(p:Vec3,t:&[Vec3;3],tol:f64)->bool{
+    let n=(t[1]-t[0]).cross(t[2]-t[0]);let nn=n.length();
+    if nn<1e-12 {return false;}
+    if ((p-t[0]).dot(n)).abs()>tol*nn {return false;}
+    let inside=|x:Vec3,y:Vec3|((y-x).cross(p-x)).dot(n)>=-tol*nn;
+    inside(t[0],t[1])&&inside(t[1],t[2])&&inside(t[2],t[0])
+}
+/// Tolerant segment/triangle overlap for degenerate-triangle SAT fallbacks.
+/// Covers endpoints inside, proper piercing, and the coplanar-parallel case.
+fn segment_hits_triangle(p0:Vec3,p1:Vec3,t:&[Vec3;3],tol:f64)->bool{
+    if point_in_triangle_3d(p0,t,tol)||point_in_triangle_3d(p1,t,tol){return true;}
+    let d=p1-p0;let n=(t[1]-t[0]).cross(t[2]-t[0]);let nn=n.length();
+    if nn<1e-12 {return false;}
+    let denom=d.dot(n);
+    if denom.abs()<1e-12*nn {
+        // Parallel to the plane: only a coplanar overlap counts; the in-plane
+        // axes (plane normal x segment direction, normal x triangle edges) decide.
+        if ((p0-t[0]).dot(n)).abs()>tol*nn {return false;}
+        let seg=[p0,p1];
+        if separated_on_axis(n.cross(d),&seg,&t[..],tol){return false;}
+        for i in 0..3 {
+            let e=t[(i+1)%3]-t[i];
+            if separated_on_axis(n.cross(e),&seg,&t[..],tol){return false;}
+        }
+        return true;
+    }
+    let u=((t[0]-p0).dot(n))/denom;
+    if !(-tol..=1.0+tol).contains(&u){return false;}
+    point_in_triangle_3d(p0+d*u,t,tol)
+}
+fn degenerate_edges(t:&[Vec3;3])->Vec<(Vec3,Vec3)>{
+    let mut out=Vec::new();
+    for i in 0..3{let p=t[i];let q=t[(i+1)%3];if (p-q).length_squared()>1e-20{out.push((p,q));}}
+    out
+}
+/// A collapsed (zero-area) triangle versus a valid one: any vertex inside the
+/// triangle or any nonzero edge piercing it. Never falls back to the skipped-axis
+/// SAT, which would report a false clash whenever the bounding boxes overlap.
+fn degenerate_vs_valid(d:&[Vec3;3],t:&[Vec3;3],tol:f64)->bool{
+    for p in d {if point_in_triangle_3d(*p,t,tol){return true;}}
+    degenerate_edges(d).into_iter().any(|(p,q)|segment_hits_triangle(p,q,t,tol))
+}
+fn degenerate_vs_degenerate(a:&[Vec3;3],b:&[Vec3;3],tol:f64)->bool{
+    use measure::closest_points_on_segments;
+    let ea=degenerate_edges(a);let eb=degenerate_edges(b);
+    match (ea.is_empty(),eb.is_empty()){
+        (true,true)=>(a[0]-b[0]).length()<=tol,
+        (true,false)=>eb.iter().any(|(q0,q1)|{let (_,cq)=closest_points_on_segments(a[0],a[0],*q0,*q1);(cq-a[0]).length()<=tol}),
+        (false,true)=>ea.iter().any(|(p0,p1)|{let (cp,_)=closest_points_on_segments(*p0,*p1,b[0],b[0]);(cp-b[0]).length()<=tol}),
+        (false,false)=>ea.iter().any(|(p0,p1)|eb.iter().any(|(q0,q1)|{
+            let (cp,cq)=closest_points_on_segments(*p0,*p1,*q0,*q1);(cp-cq).length()<=tol})),
+    }
+}
 /// Triangle/triangle SAT test. Includes face normals, edge cross products and
-/// in-plane edge normals for coplanar triangles.
+/// in-plane edge normals for coplanar triangles. Zero-area triangles are routed
+/// to dedicated segment/point tests so their skipped separating axes cannot
+/// produce false clashes.
 pub fn triangles_intersect(a:[Vec3;3],b:[Vec3;3],tolerance:f64)->bool{
     if a.iter().chain(b.iter()).any(|p|!p.finite()){return false;}
-    let ea=[a[1]-a[0],a[2]-a[1],a[0]-a[2]];let eb=[b[1]-b[0],b[2]-b[1],b[0]-b[2]];
-    let na=ea[0].cross(ea[1]);let nb=eb[0].cross(eb[1]);let tol=tolerance.max(0.0);
-    if separated_on_axis(na,a,b,tol)||separated_on_axis(nb,a,b,tol){return false;}
-    for x in ea{for y in eb{if separated_on_axis(x.cross(y),a,b,tol){return false;}}}
-    if na.length_squared()>1e-20{for e in ea{if separated_on_axis(na.cross(e),a,b,tol){return false;}}}
-    if nb.length_squared()>1e-20{for e in eb{if separated_on_axis(nb.cross(e),a,b,tol){return false;}}}
-    true
+    let tol=tolerance.max(0.0);
+    match (triangle_area2(&a)<1e-20,triangle_area2(&b)<1e-20){
+        (false,false)=>{
+            let ea=[a[1]-a[0],a[2]-a[1],a[0]-a[2]];let eb=[b[1]-b[0],b[2]-b[1],b[0]-b[2]];
+            let na=ea[0].cross(ea[1]);let nb=eb[0].cross(eb[1]);
+            if separated_on_axis(na,&a,&b,tol)||separated_on_axis(nb,&a,&b,tol){return false;}
+            for x in ea{for y in eb{if separated_on_axis(x.cross(y),&a,&b,tol){return false;}}}
+            if na.length_squared()>1e-20{for e in ea{if separated_on_axis(na.cross(e),&a,&b,tol){return false;}}}
+            if nb.length_squared()>1e-20{for e in eb{if separated_on_axis(nb.cross(e),&a,&b,tol){return false;}}}
+            true
+        }
+        (true,false)=>degenerate_vs_valid(&a,&b,tol),
+        (false,true)=>degenerate_vs_valid(&b,&a,tol),
+        (true,true)=>degenerate_vs_degenerate(&a,&b,tol),
+    }
 }
 /// Broad-phase BVH candidate search followed by triangle-level SAT. Results are
 /// deterministic and contain each unordered model pair only once.
@@ -1286,6 +1353,42 @@ mod compatibility_tests {
         let a=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
         let b=[Vec3::new(2.0,0.0,0.0),Vec3::new(3.0,0.0,0.0),Vec3::new(2.0,1.0,0.0)];
         assert!(!triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn degenerate_sliver_does_not_false_clash_when_boxes_overlap(){
+        // Collinear sliver A crosses the plane of B outside B's area, but their
+        // bounding boxes overlap; all SAT axes of A are degenerate and used to be
+        // skipped, producing a false clash.
+        let a=[Vec3::new(-0.5,1.5,0.0),Vec3::new(1.5,1.5,0.0),Vec3::new(0.5,1.5,0.0)];
+        let b=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        assert!(!triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn degenerate_edge_piercing_triangle_still_clashes(){
+        // A vertical segment (degenerate triangle) that genuinely pierces B must
+        // still be reported.
+        let a=[Vec3::new(0.25,0.25,-1.0),Vec3::new(0.25,0.25,1.0),Vec3::new(0.25,0.25,0.0)];
+        let b=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        assert!(triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn degenerate_segments_crossing_report_clash(){
+        let a=[Vec3::new(-1.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),Vec3::ZERO];
+        let b=[Vec3::new(0.0,-1.0,0.0),Vec3::new(0.0,1.0,0.0),Vec3::ZERO];
+        assert!(triangles_intersect(a,b,1e-8));
+        let c=[Vec3::new(-1.0,5.0,0.0),Vec3::new(1.0,5.0,0.0),Vec3::ZERO];
+        assert!(!triangles_intersect(a,c,1e-8));
+    }
+    #[test] fn coplanar_triangle_contributes_no_contour_segment(){
+        // A flat triangle lying exactly in the section plane must not fabricate a
+        // farthest-vertex diagonal contour.
+        let vertices=[Vec3::ZERO,Vec3::new(4.0,0.0,0.0),Vec3::new(0.0,4.0,0.0)];
+        let indices=[0usize,1,2];
+        let keys:Vec<String>=Vec::new();
+        let model=ModelGeometry{name:"coplanar",hierarchy_keys:&keys,
+            bounds:Aabb{min:Vec3::ZERO,max:Vec3::new(4.0,4.0,0.0)},
+            vertices:&vertices,indices:&indices};
+        let plane=SectionPlane::new(Vec3::new(0.0,0.0,1.0),0.0).unwrap();
+        let contours=extract_section_contours(&model,plane,1e-6);
+        assert_eq!(contours.segment_count,0);
+        assert!(contours.polylines.is_empty());
     }
     #[test] fn section_plane_keeps_the_positive_half_space(){
         let p=SectionPlane::new(Vec3::new(0.0,0.0,2.0),4.0).unwrap();
