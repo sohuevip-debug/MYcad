@@ -862,6 +862,9 @@ struct MyCadApp {
     /// ModelItem::solid remains the primary-solid compatibility handle; this collection prevents
     /// additional solids in a multi-solid GeometryId from being discarded by the frontend.
     ir_model_solids: Vec<Vec<Solid>>,
+    /// Canonical geometry-local solids; export resolves by GeometryId so a viewport
+    /// model containing several geometries never exports the combined set repeatedly.
+    ir_solids_by_geometry: std::collections::HashMap<cad_ir::GeometryId, Vec<Solid>>,
     /// Placed B-Rep/Hybrid references emitted by the single IR consumer.
     /// Exact topology itself remains in ir_document and is resolved by GeometryId.
     ir_exact_geometries: Vec<ConsumedExactGeometry>,
@@ -941,6 +944,7 @@ impl MyCadApp {
             ir_document: None,
             ir_model_refs: Vec::new(),
             ir_model_solids: Vec::new(),
+            ir_solids_by_geometry: std::collections::HashMap::new(),
             ir_exact_geometries: Vec::new(),
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
@@ -1491,6 +1495,7 @@ impl MyCadApp {
                         }
                         self.face_details_by_model = vec![std::collections::HashMap::new(); self.models.len()];
                         self.ir_model_solids = vec![Vec::new(); self.models.len()];
+                        self.ir_solids_by_geometry = solids_by_geometry.clone();
                         let mut bound_geometry_ids = std::collections::HashMap::<usize, std::collections::HashSet<_>>::new();
                         for exact in &self.ir_exact_geometries {
                             let Some(model_index) = exact.viewport_model_index else { continue };
@@ -2173,7 +2178,7 @@ impl MyCadApp {
         let exact_geometries = self.ir_exact_geometries.iter()
             .filter_map(|exact| exact.viewport_model_index.map(|index| (index, exact)))
             .collect::<Vec<_>>();
-        let model_solids = self.ir_model_solids.clone();
+        let geometry_solids = self.ir_solids_by_geometry.clone();
         let fallback_solids: Vec<Solid> = self.models.iter()
             .filter_map(|item| item.solid.as_ref().cloned())
             .collect();
@@ -2186,8 +2191,8 @@ impl MyCadApp {
                         .map_err(|e| format!("保存前恢复 BREP 失败：{e:?}"))?
                 } else if ir_export {
                     let mut placed_solids = Vec::new();
-                    for (model_index, exact) in exact_geometries {
-                        let Some(solids) = model_solids.get(model_index) else { continue };
+                    for (_model_index, exact) in exact_geometries {
+                        let Some(solids) = geometry_solids.get(&exact.geometry_id) else { continue };
                         for solid in solids {
                             placed_solids.push(place_ir_solid_for_step(solid, exact)?);
                         }
