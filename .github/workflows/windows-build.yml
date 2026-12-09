@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-    # Editing this workflow alone must not launch a build; normal source pushes still do.
-    paths-ignore:
-      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
     inputs:
       build_reason:
@@ -71,8 +68,11 @@ jobs:
           }
           Write-Host "Private cad-IR access verified."
 
-      - name: Install Rust toolchain and cache
+      - name: Install required Rust 1.95 toolchain and cache
         uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.95.0
+          target: x86_64-pc-windows-msvc
 
       # cadrum's OCCT build script uses this exact target-local install/source directory.
       # Restore it explicitly: the generic Rust cache does not reliably preserve this
@@ -92,7 +92,7 @@ jobs:
           rustup show
 
       - name: Build release executable
-        run: cargo build --workspace --release --bin navifuse
+        run: cargo build --workspace --release --target x86_64-pc-windows-msvc --bin navifuse
 
       # Save even when a later Rust/C++ consumer compilation fails: OCCT itself may
       # already have completed successfully. Validate the installed headers, libs,
