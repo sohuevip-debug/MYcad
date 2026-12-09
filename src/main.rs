@@ -168,6 +168,7 @@ struct ModelItem {
     area: f64,
 }
 
+#[derive(Clone)]
 struct ModelSnapshot {
     name: String,
     hierarchy_keys: Vec<String>,
@@ -1218,7 +1219,7 @@ impl MyCadApp {
             self.log(self.status.clone());
             return;
         }
-        let name = if let Some(idx) = self.selected_model {
+        let name = if self.selected_model.is_some() {
             format!("选择集 {}", self.selection_sets.len() + 1)
         } else {
             format!("全部构件 {}", self.selection_sets.len() + 1)
@@ -2685,7 +2686,7 @@ impl MyCadApp {
         }
         self.theme = project["theme"].as_u64().unwrap_or(0).min(2) as usize;
         self.show_grid = project["show_grid"].as_bool().unwrap_or(true);
-        self.walk_speed = project["walk_speed"].as_f64().unwrap_or(1800.0);
+        self.walk_speed = project["walk_speed"].as_f64().unwrap_or(1800.0) as f32;
         self.clash_tolerance_mm = project["clash_tolerance_mm"].as_f64().unwrap_or(0.1);
         self.clash_group_radius_mm = project["clash_group_radius_mm"].as_f64().unwrap_or(100.0);
         self.display_mode = match project["display_mode"].as_str().unwrap_or("shaded_with_edges") {
@@ -3505,7 +3506,7 @@ impl MyCadApp {
         // Full interactive CAD ViewCube: six faces, twelve edges and eight corners.
         // The cube is projected using the current camera basis so its orientation
         // always reflects the model view.
-        egui::Area::new(egui::Id::new("mycad_view_cube"))
+        egui::Area::new(egui::Id::unique("mycad_view_cube"))
             .fixed_pos(rect.right_bottom() + Vec2::new(-132.0, -164.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
@@ -3603,7 +3604,7 @@ impl MyCadApp {
                 painter.rect_filled(home_rect, 5.0, Color32::from_rgb(38, 48, 62));
                 painter.rect_stroke(home_rect, 5.0, egui::Stroke::new(1.0, Color32::from_rgb(111,135,161)), egui::StrokeKind::Inside);
                 painter.text(home_rect.center(), egui::Align2::CENTER_CENTER, "⌂", egui::FontId::proportional(19.0), Color32::WHITE);
-                let home_response = ui.interact(home_rect, egui::Id::new("view_cube_home"), Sense::click());
+                let home_response = ui.interact(home_rect, egui::Id::unique("view_cube_home"), Sense::click());
                 if home_response.clicked() { self.fit_all(); }
 
                 if response.dragged() {
