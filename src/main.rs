@@ -1060,15 +1060,6 @@ impl MyCadApp {
         }
     }
 
-    /// Placeholder for Coordination work domains that are migrated from NwcIO
-    /// Compatibility but do not yet have a Rust implementation. Keeps the
-    /// command visible while making the missing capability explicit.
-    fn feature_pending(&mut self, domain: &str, feature: &str) {
-        let msg = format!("[待迁移] {domain} · {feature}：源自 NwcIO Compatibility，Rust 实现进行中");
-        self.status = msg.clone();
-        self.log(msg);
-    }
-
     // ---- Migrated Coordination capabilities (NwcIO Compatibility) ----------
 
     /// Builds SavedViewpoint values from the application's orbit-camera state.
@@ -4000,18 +3991,20 @@ impl eframe::App for MyCadApp {
                             // detailed parameters live in the contextual task panel on the right.
                             match self.ribbon_tab {
                                 0 => {
-                                    ribbon_group(ui, "文档", 258.0, |ui| {
+                                    ribbon_group(ui, "文档", 342.0, |ui| {
                                         ui.horizontal(|ui| {
                                             for (icon, label, action) in [
                                                 ("📂", "打开模型", 0_u8),
                                                 ("💾", "保存", 1),
                                                 ("📑", "另存为", 2),
+                                                ("🧱", "示例模型", 3),
                                             ] {
                                                 if ribbon_button(ui, &format!("{icon}\n{label}"), [78.0, 48.0], label) {
                                                     match action {
                                                         0 => self.open_step(),
                                                         1 => self.save_step(),
-                                                        _ => self.save_step_as(),
+                                                        2 => self.save_step_as(),
+                                                        _ => self.add_demo_model(),
                                                     }
                                                 }
                                             }
