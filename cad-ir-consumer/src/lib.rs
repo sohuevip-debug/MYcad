@@ -1065,6 +1065,15 @@ fn apply_parametric_transform(
     Ok(result)
 }
 
+fn linear_to_srgb(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 fn materialize_mesh(
     document: &Document,
     geometry_id: GeometryId,
@@ -1107,9 +1116,9 @@ fn materialize_mesh(
         ));
         return None;
     };
-    if mesh.indices.is_empty() || mesh.positions.is_empty() {
+    if mesh.positions.is_empty() || (mesh.indices.is_empty() && mesh.edges.is_empty()) {
         scene.diagnostics.push(format!(
-            "Geometry {:?} ('{}') has no display triangles.",
+            "Geometry {:?} ('{}') has no displayable triangles or line edges.",
             geometry_id,
             geometry.name.as_deref().unwrap_or("unnamed"),
         ));
@@ -1148,18 +1157,38 @@ fn materialize_mesh(
         (0..triangle_count as u64).collect()
     };
 
+    // glTF PBR factors and vertex colors are linear-light values. The
+    // cadrum viewport Color is converted from sRGB by the renderer, so encode
+    // linear material/vertex results to sRGB exactly once at this boundary.
+    let vertex_colors = document.native_attributes.iter()
+        .filter(|set| set.owner == AttributeOwner::Geometry(geometry_id))
+        .filter(|set| set.namespace == "gltf.geometry.vertex_attributes")
+        .flat_map(|set| set.attributes.iter())
+        .find(|attribute| attribute.name == "color[0].rgba")
+        .and_then(|attribute| match &attribute.value {
+            NativeValue::FloatArray(values) if values.len() == mesh.positions.len() * 4
+                && values.iter().all(|value| value.is_finite()) => Some(values),
+            _ => None,
+        });
     let mut colormap = HashMap::new();
     for triangle_index in 0..triangle_count {
-        let Some(material) = material_for_triangle(triangle_index)
+        let base_color = material_for_triangle(triangle_index)
             .and_then(|id| document.materials.get(&id))
-        else {
-            continue;
-        };
+            .map(|material| material.base_color)
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+        let mut linear = [base_color[0], base_color[1], base_color[2]];
+        if let Some(colors) = vertex_colors {
+            let indices = &mesh.indices[triangle_index * 3..triangle_index * 3 + 3];
+            for channel in 0..3 {
+                let average = indices.iter().map(|index| colors[*index as usize * 4 + channel]).sum::<f64>() / 3.0;
+                linear[channel] *= average as f32;
+            }
+        }
         let face_id = face_ids[triangle_index];
         colormap.insert(face_id, Color {
-            r: material.base_color[0],
-            g: material.base_color[1],
-            b: material.base_color[2],
+            r: linear_to_srgb(linear[0]),
+            g: linear_to_srgb(linear[1]),
+            b: linear_to_srgb(linear[2]),
         });
     }
 
