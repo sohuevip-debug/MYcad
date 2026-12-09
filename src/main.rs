@@ -3601,8 +3601,10 @@ impl eframe::App for MyCadApp {
                                     exact.topology.solids,
                                 ));
                                 ui.label(format!(
-                                    "OCCT 精确实体：{} 个已恢复 Solid",
-                                    exact.occt_solids.len()
+                                    "OCCT 精确实体：{} 个已恢复 Solid / {} 个前端绑定 Solid",
+                                    exact.occt_solids.len(),
+                                    self.ir_model_solids.get(exact.viewport_model_index.unwrap_or(usize::MAX))
+                                        .map_or(0, Vec::len)
                                 ));
                                 if let Some(scale) = exact.unit_scale_to_mm {
                                     ui.label(format!("源单位换算：1 单位 = {:.9} mm", scale));
