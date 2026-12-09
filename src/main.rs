@@ -572,7 +572,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let half_vector = normalize(light_dir + view_dir);
     let specular = pow(max(dot(n, half_vector), 0.0), 48.0) * 0.32;
     let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0) * 0.06;
-    let illumination = 0.38 + 0.55 * diffuse + 0.16 * fill;
+    // Lift the ambient floor for CAD assets whose source materials are dark
+    // or whose normals are sparse; diffuse/fill still preserve shape definition.
+    let illumination = 0.58 + 0.38 * diffuse + 0.20 * fill;
     let base = in.color.rgb * illumination;
     let highlight = vec3<f32>(1.0, 0.96, 0.88) * (specular + rim);
     let lit = min(base + highlight, vec3<f32>(1.0));
@@ -1566,10 +1568,14 @@ impl MyCadApp {
                         let path = self.loading_path.take();
                         self.loading_started = None;
                         self.pending_load = None;
-                        self.status = format!(
-                            "cad-IR 消费完成：{} 个网格 / {} 个三角形",
-                            self.models.len(), self.total_triangles
-                        );
+                        self.status = if self.models.is_empty() {
+                            "文件已解析，但没有生成可显示网格；请查看运行日志中的 Parser / IR Consumer 诊断".into()
+                        } else {
+                            format!(
+                                "cad-IR 消费完成：{} 个网格 / {} 个三角形",
+                                self.models.len(), self.total_triangles
+                            )
+                        };
                         self.log(format!(
                             "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个 Parametric 定义、{} 个网格+OCCT 载荷引用、{} 个精确面、{} 个 Hybrid 已映射三角形、{} 个 OCCT B-Rep 实体已恢复，用时 {:.2}s | {}",
                             source_format,
