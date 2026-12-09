@@ -3422,7 +3422,7 @@ impl eframe::App for MyCadApp {
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([64.0, 29.0],
                                 egui::Button::new(egui::RichText::new(*label).size(14.0).color(color).strong())
-                                    .fill(if selected { Color32::from_rgb(48, 82, 119) } else { ui.visuals().panel_fill })
+                                    .fill(if selected { Color32::from_rgb(48, 82, 119) } else { ui.visuals().faint_bg_color })
                                     .stroke(egui::Stroke::NONE)
                                     .corner_radius(5.0)
                             ).clicked() { self.ribbon_tab = index; }
@@ -3467,34 +3467,35 @@ impl eframe::App for MyCadApp {
                             };
                             match page {
                                 0 => {
-                                    for (icon, label, action) in [
-                                        ("📂", "打开模型", 0_u8),
-                                        ("💾", "保存", 1),
-                                        ("📑", "另存为", 2),
-                                        ("🗂", "保存工程", 3),
-                                        ("📁", "打开工程", 4),
-                                    ] {
-                                        ui.vertical_centered(|ui| {
-                                            if ui.add_sized([82.0, 48.0],
-                                                egui::Button::new(format!("{icon}\n{label}"))
-                                            ).clicked() {
-                                                match action {
-                                                    0 => self.open_step(),
-                                                    1 => self.save_step(),
-                                                    2 => self.save_step_as(),
-                                                    3 => self.save_project(),
-                                                    _ => self.open_project(),
+                                    ui.vertical_centered(|ui| {
+                                        ui.horizontal(|ui| {
+                                            for (icon, label, action) in [
+                                                ("📂", "打开模型", 0_u8),
+                                                ("💾", "保存", 1),
+                                                ("📑", "另存为", 2),
+                                                ("🗂", "保存工程", 3),
+                                                ("📁", "打开工程", 4),
+                                            ] {
+                                                if ui.add_sized([82.0, 48.0],
+                                                    egui::Button::new(format!("{icon}\n{label}"))
+                                                ).clicked() {
+                                                    match action {
+                                                        0 => self.open_step(),
+                                                        1 => self.save_step(),
+                                                        2 => self.save_step_as(),
+                                                        3 => self.save_project(),
+                                                        _ => self.open_project(),
+                                                    }
                                                 }
                                             }
                                         });
-                                    }
+                                        ui.label(egui::RichText::new("文件").weak().size(11.0));
+                                    });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
                                         if ui.add_sized([82.0, 48.0], egui::Button::new("📋\n运行日志"))
                                             .clicked() { self.show_console = !self.show_console; }
-                                    });
-                                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                                        ui.label(egui::RichText::new("文件").weak().size(11.0));
+                                        ui.label(egui::RichText::new("窗口").weak().size(11.0));
                                     });
                                 }
                                 1 => {
