@@ -15,16 +15,16 @@ use cad_ir_consumer::{
 };
 use coordination::{
     ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
-    Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, diff_models, DiffKind,
+    Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, DiffKind,
     bcf::{BcfCamera, BcfTopic, export_bcf21},
     export::{export_glb, export_html, export_obj},
     ifc::export_ifc4,
     measure::measure_mesh,
-    timeliner::TimeLinerSchedule,
+    timeliner::{TimeLinerSchedule, TimeLinerTask},
     timeliner_exchange::{read_ms_project_xml, write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
 };
 use coordination::grids::GridSystem;
-use coordination::appearance::{AppearanceProfiler, RgbaColor};
+use coordination::appearance::{AppearanceProfiler, AppearanceRule, RgbaColor};
 use coordination::sets::{SetItem, SearchCondition, SearchOperator, SearchNode};
 use coordination::viewpoints::{SavedViewpoint, SavedCamera, Projection};
 use coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
@@ -946,6 +946,63 @@ struct MyCadApp {
     theme: usize,
     walk_mode: bool,
     walk_speed: f32,
+    /// Clash test selection sides captured from the current selection (A 选择 / B 选择).
+    clash_selection_a: std::collections::BTreeSet<usize>,
+    clash_selection_b: std::collections::BTreeSet<usize>,
+    /// In-flight background clash detection; kept so the UI stays responsive and 停止 works.
+    clash_job: Option<ClashJob>,
+    /// Per-result review workflow keyed by clash pair index.
+    clash_pair_status: std::collections::BTreeMap<usize, String>,
+    clash_pair_owner: std::collections::BTreeMap<usize, String>,
+    clash_pair_reviewer: std::collections::BTreeMap<usize, String>,
+    clash_pair_comment: std::collections::BTreeMap<usize, String>,
+    clash_pair_viewpoint: std::collections::BTreeMap<usize, String>,
+    /// Grid location label per clash pair, aligned with `clash_pairs`.
+    clash_pair_grid: Vec<String>,
+    /// Stored baseline/revision diff so the task panel can filter Added/Deleted/Modified/Unchanged.
+    revision_diff_report: Option<coordination::revision_diff::RevisionDiffReport>,
+    /// 0 = 全部, 1 = 新增, 2 = 删除, 3 = 修改, 4 = 未变.
+    revision_diff_view: usize,
+    diff_tolerance_mm: f64,
+    diff_compare_properties: bool,
+    diff_compare_transforms: bool,
+    diff_name_filter: String,
+    /// Editor state for building one appearance profiler rule in the task panel.
+    appearance_edit: AppearanceRuleEditor,
+}
+
+/// Background clash detection job: results arrive on a channel and are applied
+/// in `poll_clash_job` unless the 停止 button cancelled the job first.
+struct ClashJob {
+    receiver: std::sync::mpsc::Receiver<Vec<ClashResult>>,
+    cancel: std::sync::Arc<std::atomic::AtomicBool>,
+    tolerance_mm: f64,
+}
+
+/// Task-panel editor state for one appearance profiler rule.
+struct AppearanceRuleEditor {
+    name: String,
+    category: String,
+    property: String,
+    /// Index into the operator list shown in the combo box.
+    operator: usize,
+    value: String,
+    color: [f32; 3],
+    transparency: f32,
+}
+
+impl Default for AppearanceRuleEditor {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            category: "Item".into(),
+            property: "Name".into(),
+            operator: 2, // contains
+            value: String::new(),
+            color: [0.85, 0.25, 0.25],
+            transparency: 0.0,
+        }
+    }
 }
 
 impl MyCadApp {
@@ -1031,6 +1088,22 @@ impl MyCadApp {
             theme: 0,
             walk_mode: false,
             walk_speed: 1800.0,
+            clash_selection_a: Default::default(),
+            clash_selection_b: Default::default(),
+            clash_job: None,
+            clash_pair_status: Default::default(),
+            clash_pair_owner: Default::default(),
+            clash_pair_reviewer: Default::default(),
+            clash_pair_comment: Default::default(),
+            clash_pair_viewpoint: Default::default(),
+            clash_pair_grid: Vec::new(),
+            revision_diff_report: None,
+            revision_diff_view: 0,
+            diff_tolerance_mm: 0.005,
+            diff_compare_properties: true,
+            diff_compare_transforms: true,
+            diff_name_filter: String::new(),
+            appearance_edit: AppearanceRuleEditor::default(),
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1160,10 +1233,56 @@ impl MyCadApp {
         }
         let labels = self.grid_system.assign_grid_locations(&points);
         let non_empty = labels.iter().filter(|s| !s.is_empty()).count();
-        let mut preview: Vec<String> = labels.into_iter().take(5).collect();
+        self.clash_pair_grid = labels;
+        let mut preview: Vec<String> = self.clash_pair_grid.iter().filter(|s| !s.is_empty()).take(5).cloned().collect();
         preview.dedup();
         self.status = format!("网格位置标注：{} / {} 条碰撞结果命中轴网；示例：{}",
             non_empty, points.len(), preview.join("、"));
+        self.log(self.status.clone());
+    }
+
+    /// Add one appearance profiler rule from the task-panel editor (条件/颜色/透明度).
+    fn add_appearance_rule_from_editor(&mut self) {
+        if self.appearance_edit.property.trim().is_empty() {
+            self.status = "请填写规则条件属性名".into();
+            return;
+        }
+        let operator = match self.appearance_edit.operator {
+            0 => SearchOperator::Equals,
+            1 => SearchOperator::NotEquals,
+            2 => SearchOperator::Contains,
+            3 => SearchOperator::StartsWith,
+            4 => SearchOperator::EndsWith,
+            5 => SearchOperator::Wildcard,
+            6 => SearchOperator::GreaterThan,
+            7 => SearchOperator::LessThan,
+            8 => SearchOperator::GreaterThanOrEqual,
+            _ => SearchOperator::LessThanOrEqual,
+        };
+        let condition = SearchCondition::new(
+            self.appearance_edit.category.trim(),
+            self.appearance_edit.property.trim(),
+            operator,
+            self.appearance_edit.value.trim(),
+        );
+        let color = RgbaColor::new(
+            self.appearance_edit.color[0].clamp(0.0, 1.0),
+            self.appearance_edit.color[1].clamp(0.0, 1.0),
+            self.appearance_edit.color[2].clamp(0.0, 1.0),
+            1.0,
+        );
+        let name = {
+            let name = self.appearance_edit.name.trim();
+            if name.is_empty() {
+                format!("规则 {}", self.appearance_profiler.rules.len() + 1)
+            } else {
+                name.to_string()
+            }
+        };
+        let transparency = self.appearance_edit.transparency.clamp(0.0, 1.0);
+        self.appearance_profiler.add_rule(AppearanceRule::new(name, condition, color, transparency));
+        let count = self.appearance_profiler.rules.len();
+        self.status = format!("已添加外观规则（共 {count} 条）；点击“应用规则”生效");
         self.log(self.status.clone());
     }
 
@@ -2083,10 +2202,15 @@ impl MyCadApp {
         }
     }
 
-    /// Run a bounded, on-demand clash pass using the selected NwcIO-compatible test
-    /// type (Hard / Clearance / Duplicates / Conservative) and the configured rules.
-    /// Results are summarized in the log; the analysis does not mutate model geometry.
+    /// Run a bounded, on-demand clash pass on a background thread using the
+    /// selected NwcIO-compatible test type (Hard / Clearance / Duplicates /
+    /// Conservative) and the configured rules. Results arrive via `poll_clash_job`;
+    /// 停止 cancels the job so results are never applied.
     fn run_clash_test(&mut self) {
+        if self.clash_job.is_some() {
+            self.status = "碰撞检测正在运行；可点击“停止”取消".into();
+            return;
+        }
         if !self.require_known_ir_units("碰撞检测") { return; }
         if self.pending_load.is_some() {
             self.status = "模型仍在加载，请等待加载完成后再进行碰撞分析".into();
@@ -2096,71 +2220,412 @@ impl MyCadApp {
             self.status = "碰撞分析至少需要两个已加载的网格模型".into();
             return;
         }
-        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
-            .map(|(item, mesh)| ModelGeometry::from_parts(
-                &item.name, &item.hierarchy_keys, item.bounds, mesh
-            ))
-            .collect();
-        let tolerance_mm = self.clash_tolerance_mm.max(0.0);
-        let selection_a = if self.clash_selected_only {
-            self.selected_model.map(|index| std::collections::BTreeSet::from([index]))
-        } else {
-            None
-        };
-        if self.clash_selected_only && selection_a.is_none() {
-            self.status = "请先在模型树或视口中选择一个构件，再执行所选构件碰撞检测".into();
-            return;
+        // Owned snapshots move into the worker thread; the UI stays responsive.
+        let snapshots: Vec<ModelSnapshot> = self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
+            name: item.name.clone(),
+            hierarchy_keys: item.hierarchy_keys.clone(),
+            bounds: item.bounds,
+            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
+        }).collect();
+        let metadata = self.current_clash_metadata();
+        let mut selection_a = None;
+        let mut selection_b = None;
+        if self.clash_selected_only {
+            if !self.clash_selection_a.is_empty() || !self.clash_selection_b.is_empty() {
+                if !self.clash_selection_a.is_empty() { selection_a = Some(self.clash_selection_a.clone()); }
+                if !self.clash_selection_b.is_empty() { selection_b = Some(self.clash_selection_b.clone()); }
+            } else {
+                match self.selected_model {
+                    Some(index) => selection_a = Some(std::collections::BTreeSet::from([index])),
+                    None => {
+                        self.status = "请先用“A 选择/B 选择”或视口选择构件，再执行所选检测".into();
+                        return;
+                    }
+                }
+            }
         }
         // Mirror NwcIO Compatibility NwcClashTest: test type + tolerance + rule set.
-        // The three ignore flags shown in the right task panel must be applied here
-        // too; previously they only affected the matrix pass.
         let mut rules = Vec::new();
         if self.clash_ignore_same_layer { rules.push(ClashRule::IgnoreSameLayer); }
         if self.clash_ignore_same_group { rules.push(ClashRule::IgnoreSameGroup); }
         if self.clash_ignore_same_model { rules.push(ClashRule::IgnoreSameModel); }
         let test_type = self.clash_test_type;
+        let tolerance_mm = self.clash_tolerance_mm.max(0.0);
         let options = ClashOptions {
             test_type,
             tolerance: tolerance_mm,
             selection_a,
+            selection_b,
             rules,
-            ..Default::default()
+        };
+        let cancel = std::sync::Arc::new(std::atomic::AtomicBool::new(false));
+        let (sender, receiver) = std::sync::mpsc::channel::<Vec<ClashResult>>();
+        let cancel_thread = cancel.clone();
+        let spawn = std::thread::Builder::new().name("clash-detect".into()).spawn(move || {
+            let views: Vec<ModelGeometry<'_>> = snapshots.iter()
+                .map(|item| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, &item.mesh))
+                .collect();
+            let detected = detect_clashes(&views, &metadata, &options);
+            // Sentinel usize::MAX marks results without an exact triangle pair
+            // (Clearance / Duplicates / Conservative). It is skipped during highlight
+            // lookup, so these results stay reportable without producing a false highlight.
+            let clashes: Vec<ClashResult> = detected.into_iter().map(|clash| ClashResult {
+                model_a: clash.model_a,
+                model_b: clash.model_b,
+                triangle_a: clash.triangle_a.unwrap_or(usize::MAX),
+                triangle_b: clash.triangle_b.unwrap_or(usize::MAX),
+                point: clash.point,
+            }).collect();
+            if !cancel_thread.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = sender.send(clashes);
+            }
+        });
+        if let Err(error) = spawn {
+            self.status = format!("无法启动碰撞检测线程：{error}");
+            self.log(self.status.clone());
+            return;
+        }
+        self.clash_job = Some(ClashJob { receiver, cancel, tolerance_mm });
+        self.clash_pair_grid.clear();
+        self.status = format!("碰撞检测运行中（{test_type:?}，容差 {tolerance_mm:.3} mm）……可点击“停止”取消");
+        self.log(self.status.clone());
+    }
+
+    /// Apply finished background clash results; keep the UI responsive meanwhile.
+    fn poll_clash_job(&mut self) {
+        let Some(job) = self.clash_job.as_ref() else { return; };
+        match job.receiver.try_recv() {
+            Ok(clashes) => {
+                let job = self.clash_job.take().expect("clash job checked above");
+                if job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.status = "碰撞检测已停止，结果未保留".into();
+                    self.log(self.status.clone());
+                    return;
+                }
+                self.clash_pairs = summarize_clash_pairs(&clashes);
+                self.clash_contacts = clashes;
+                self.selected_clash_pair = None;
+                self.clash_pair_grid.clear();
+                self.mark_all_models_dirty();
+                self.geometry_dirty = true;
+                self.render_dirty = true;
+                let tolerance_mm = job.tolerance_mm;
+                self.status = format!(
+                    "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
+                    self.clash_contacts.len(), self.clash_pairs.len(), tolerance_mm
+                );
+                self.log(self.status.clone());
+                let pair_log_lines: Vec<String> = self.clash_pairs.iter().take(30).map(|pair| {
+                    let a = self.models.get(pair.model_a).map_or("<构件已失效>", |m| m.name.as_str());
+                    let b = self.models.get(pair.model_b).map_or("<构件已失效>", |m| m.name.as_str());
+                    format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count)
+                }).collect();
+                for line in pair_log_lines {
+                    self.log(line);
+                }
+                if self.clash_pairs.len() > 30 {
+                    self.log(format!("  另有 {} 对构件未展开", self.clash_pairs.len() - 30));
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                let cancelled = self.clash_job.as_ref()
+                    .is_some_and(|job| job.cancel.load(std::sync::atomic::Ordering::Relaxed));
+                self.clash_job = None;
+                self.status = if cancelled {
+                    "碰撞检测已停止，结果未保留".into()
+                } else {
+                    "碰撞检测线程异常退出，未产生结果".into()
+                };
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    /// 停止: cancel the running clash job; results are discarded on arrival.
+    fn stop_clash_test(&mut self) {
+        if let Some(job) = &self.clash_job {
+            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.status = "已请求停止碰撞检测；结果将被丢弃".into();
+        } else {
+            self.status = "当前没有正在运行的碰撞检测".into();
+        }
+        self.log(self.status.clone());
+    }
+
+    /// Capture the current selection into clash test side A or B (A 选择 / B 选择).
+    fn capture_clash_selection(&mut self, side: char) {
+        match self.selected_model {
+            Some(index) => {
+                let target = match side { 'A' => &mut self.clash_selection_a, _ => &mut self.clash_selection_b };
+                target.clear();
+                target.insert(index);
+                let name = self.models.get(index).map_or("构件", |m| m.name.as_str());
+                self.status = format!("{side} 选择 = {name}（{index}）");
+            }
+            None => self.status = "请先在模型树或视口中选择一个构件，再设置选择集".into(),
+        }
+        self.log(self.status.clone());
+    }
+
+    /// Build the standard discipline matrix without executing it (生成标准矩阵).
+    fn generate_clash_matrix(&mut self) {
+        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
+            self.status = "碰撞矩阵需要至少两个已加载的网格构件".into();
+            return;
+        }
+        let metadata = self.current_clash_metadata();
+        let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
+            .filter_map(|item| item.discipline.clone()).collect();
+        let mut matrix = ClashMatrix::new("Navifuse Clash Matrix");
+        for name in discipline_names {
+            matrix.add_discipline(ClashDiscipline {
+                name: name.clone(),
+                model_name_contains: None,
+                hierarchy_contains: None,
+                discipline_contains: Some(name),
+            });
+        }
+        matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
+        if self.clash_ignore_same_layer { matrix.global_rules.push(ClashRule::IgnoreSameLayer); }
+        if self.clash_ignore_same_group { matrix.global_rules.push(ClashRule::IgnoreSameGroup); }
+        if self.clash_ignore_same_model { matrix.global_rules.push(ClashRule::IgnoreSameModel); }
+        let tests = matrix.cells.len();
+        self.clash_matrix = Some(matrix);
+        self.clash_groups.clear();
+        self.status = format!("标准碰撞矩阵已生成：{tests} 个检测单元；点击“执行矩阵”开始检测");
+        self.log(self.status.clone());
+    }
+
+    /// Execute the stored matrix (执行) with the current views and metadata.
+    fn execute_clash_matrix(&mut self) {
+        if !self.require_known_ir_units("碰撞矩阵执行") { return; }
+        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
+            self.status = "碰撞矩阵执行需要至少两个已加载的网格构件".into();
+            return;
+        }
+        let mut matrix = match self.clash_matrix.take() {
+            Some(matrix) => matrix,
+            None => {
+                self.status = "尚未生成或导入碰撞矩阵；请先点击“生成标准矩阵”".into();
+                return;
+            }
+        };
+        let views = self.current_model_views();
+        let metadata = self.current_clash_metadata();
+        matrix.execute(&views, &metadata);
+        let total = matrix.total_clashes();
+        let tests = matrix.cells.len();
+        self.clash_matrix = Some(matrix);
+        self.clash_groups.clear();
+        self.status = format!("碰撞矩阵执行完成：{tests} 个检测单元，{total} 条构件碰撞结果");
+        self.log(self.status.clone());
+    }
+
+    /// Clear the stored matrix and groups (清空).
+    fn clear_clash_matrix(&mut self) {
+        self.clash_matrix = None;
+        self.clash_groups.clear();
+        self.status = "已清空碰撞矩阵与分组".into();
+        self.log(self.status.clone());
+    }
+
+    /// Proximity / primary-element grouping over the enabled matrix results.
+    fn group_clash_matrix_results_as(&mut self, grouping: ClashGrouping) {
+        if !self.require_known_ir_units("碰撞分组") { return; }
+        let Some(matrix) = self.clash_matrix.as_ref() else {
+            self.status = "请先执行碰撞矩阵".into();
+            return;
+        };
+        let results: Vec<_> = matrix.cells.iter().filter(|cell| cell.enabled)
+            .flat_map(|cell| cell.results.iter().cloned()).collect();
+        let metadata = self.current_clash_metadata();
+        let radius = self.clash_group_radius_mm.max(0.0);
+        let groups = group_clashes(&results, &metadata, grouping, radius, 2);
+        let count = groups.len();
+        self.clash_groups = groups;
+        let label = match grouping { ClashGrouping::Proximity => "邻近", ClashGrouping::PrimaryElement => "主构件", ClashGrouping::ModelPair => "模型对" };
+        self.status = format!("碰撞分组完成（{label}）：{count} 个分组，{} 条原始结果", results.len());
+        self.log(self.status.clone());
+    }
+
+    /// Group enabled matrix results by the layer metadata of their A-side element.
+    fn group_clash_results_by_layer(&mut self) {
+        let Some(matrix) = self.clash_matrix.as_ref() else {
+            self.status = "请先执行碰撞矩阵".into();
+            return;
         };
         let metadata = self.current_clash_metadata();
-        let detected = detect_clashes(&views, &metadata, &options);
-        // Sentinel usize::MAX marks results without an exact triangle pair
-        // (Clearance / Duplicates / Conservative). It is skipped during highlight
-        // lookup, so these results stay reportable without producing a false highlight.
-        let clashes: Vec<ClashResult> = detected.into_iter().map(|clash| ClashResult {
-            model_a: clash.model_a,
-            model_b: clash.model_b,
-            triangle_a: clash.triangle_a.unwrap_or(usize::MAX),
-            triangle_b: clash.triangle_b.unwrap_or(usize::MAX),
-            point: clash.point,
+        let mut by_layer: std::collections::BTreeMap<String, Vec<(usize, Vec3)>> = Default::default();
+        let mut result_index = 0usize;
+        for cell in &matrix.cells {
+            if !cell.enabled { continue; }
+            for result in &cell.results {
+                let layer = metadata.get(result.model_a).and_then(|m| m.layer.clone()).unwrap_or_default();
+                let layer = if layer.is_empty() { "（无图层）".to_string() } else { layer };
+                by_layer.entry(layer).or_default().push((result_index, result.point));
+                result_index += 1;
+            }
+        }
+        self.clash_groups = by_layer.into_iter().map(|(layer, members)| {
+            let count = members.len() as f64;
+            let center = members.iter().map(|(_, p)| *p).fold(Vec3::ZERO, |acc, p| acc + p) / count;
+            ClashGroup {
+                name: format!("图层 {layer}"),
+                grouping: ClashGrouping::Proximity,
+                result_indices: members.into_iter().map(|(index, _)| index).collect(),
+                representative_point: center,
+            }
         }).collect();
-        let clash_contact_count = clashes.len();
-        self.clash_pairs = summarize_clash_pairs(&clashes);
-        self.clash_contacts = clashes;
-        self.selected_clash_pair = None;
-        self.mark_all_models_dirty();
-        self.geometry_dirty = true;
-        self.render_dirty = true;
+        let count = self.clash_groups.len();
+        self.status = format!("碰撞分组完成（图层）：{count} 个图层分组");
+        self.log(self.status.clone());
+    }
+
+    /// AABB query against a freshly built spatial index (盒查询).
+    fn spatial_box_query(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再执行盒查询".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let index = SpatialIndex::build(&views);
+        let query = match self.selected_model.and_then(|index| views.get(index)) {
+            Some(model) => Aabb::from_model(model),
+            None => {
+                let bounds = views.iter().fold(None::<(Vec3, Vec3)>, |acc, model| {
+                    let b = Aabb::from_model(model);
+                    Some(match acc {
+                        None => (b.min, b.max),
+                        Some((amin, amax)) => (amin.min(b.min), amax.max(b.max)),
+                    })
+                });
+                match bounds { Some((min, max)) => Aabb { min, max }, None => return }
+            }
+        };
+        let hits = index.query_aabb(query);
+        self.status = match self.selected_model {
+            Some(index) => format!(
+                "盒查询：所选构件包围盒命中 {} 个模型（{}）",
+                hits.len(),
+                hits.iter().take(6).map(|hit| self.models.get(*hit).map_or("?", |m| m.name.as_str())).collect::<Vec<_>>().join("、")
+            ),
+            None => format!("盒查询：全场景包围盒命中 {} / {} 个模型", hits.len(), views.len()),
+        };
+        self.log(self.status.clone());
+    }
+
+    /// Spatial index statistics (索引统计).
+    fn spatial_index_stats(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再统计空间索引".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let index = SpatialIndex::build(&views);
+        let triangles: usize = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
         self.status = format!(
-            "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
-            clash_contact_count, self.clash_pairs.len(), tolerance_mm
+            "空间索引统计：{} 个模型网格，{} 个三角面，全部包围盒查询可用",
+            index.mesh_count(), triangles
         );
         self.log(self.status.clone());
-        let pair_log_lines: Vec<String> = self.clash_pairs.iter().take(30).map(|pair| {
-            let a = self.models.get(pair.model_a).map_or("<构件已失效>", |m| m.name.as_str());
-            let b = self.models.get(pair.model_b).map_or("<构件已失效>", |m| m.name.as_str());
-            format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count)
+    }
+
+    /// Every ray hit from the current camera (射线全部).
+    fn raycast_all_from_camera(&mut self) {
+        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
+            self.status = "请先完成模型加载，再执行射线检测".into();
+            return;
+        }
+        let views = self.current_model_views();
+        let direction = self.camera.direction();
+        let eye = self.camera.target + direction * self.camera.distance;
+        let ray = Ray {
+            origin: Vec3::new(eye.x, eye.y, eye.z),
+            direction: Vec3::new(-direction.x, -direction.y, -direction.z),
+        };
+        let index = SpatialIndex::build(&views);
+        let hits = index.raycast_all(ray, 1.0e12);
+        if hits.is_empty() {
+            self.status = "当前视线未命中任何模型".into();
+        } else {
+            self.selected_model = Some(hits[0].model_index);
+            let listing: Vec<String> = hits.iter().take(20).map(|hit| format!(
+                "{} @ {:.3} mm（三角面 {}）",
+                self.models.get(hit.model_index).map_or("未知构件", |m| m.name.as_str()), hit.distance, hit.triangle_index
+            )).collect();
+            self.status = format!("射线命中 {} 个模型：{}", hits.len(), listing.join("；"));
+            if hits.len() > 20 { self.log(format!("  另有 {} 个命中未展开", hits.len() - 20)); }
+        }
+        self.log(self.status.clone());
+    }
+
+    /// Link TimeLiner tasks to imported geometry by name/hierarchy (自动关联).
+    fn auto_link_timeliner(&mut self) {
+        if self.models.is_empty() {
+            self.status = "请先加载模型，再执行计划自动关联".into();
+            return;
+        }
+        let snapshots: Vec<ModelSnapshot> = self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
+            name: item.name.clone(),
+            hierarchy_keys: item.hierarchy_keys.clone(),
+            bounds: item.bounds,
+            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
         }).collect();
-        for line in pair_log_lines {
-            self.log(line);
+        let views: Vec<ModelGeometry<'_>> = snapshots.iter()
+            .map(|item| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, &item.mesh))
+            .collect();
+        let count = self.timeliner_schedule.auto_link_by_model_name(&views);
+        self.status = format!("计划自动关联完成：{count} 个任务按名称/层级绑定了构件");
+        self.log(self.status.clone());
+    }
+
+    /// Clear every TimeLiner task attachment (清空关联).
+    fn clear_timeliner_links(&mut self) {
+        fn visit(tasks: &mut [TimeLinerTask]) {
+            for task in tasks {
+                task.attached_element_keys.clear();
+                visit(&mut task.children);
+            }
         }
-        if self.clash_pairs.len() > 30 {
-            self.log(format!("  另有 {} 对构件未展开", self.clash_pairs.len() - 30));
+        visit(&mut self.timeliner_schedule.tasks);
+        self.status = "已清空全部任务的构件绑定".into();
+        self.log(self.status.clone());
+    }
+
+    /// Store the current camera as a quick saved viewpoint (保存视点 on the ribbon).
+    fn save_current_viewpoint(&mut self) {
+        let name = format!("视点 {}", self.saved_views.len() + 1);
+        self.saved_views.push((name.clone(), self.camera));
+        self.status = format!("已保存 {name}");
+        self.log(self.status.clone());
+    }
+
+    /// Own diff options built from the task panel parameters.
+    fn revision_diff_options(&self) -> coordination::revision_diff::RevisionDiffOptions {
+        let filter = self.diff_name_filter.trim();
+        coordination::revision_diff::RevisionDiffOptions {
+            geometric_tolerance: self.diff_tolerance_mm.max(0.0),
+            transform_tolerance: 1.0e-6,
+            compare_properties: self.diff_compare_properties,
+            compare_transforms: self.diff_compare_transforms,
+            name_filter: if filter.is_empty() { None } else { Some(filter.to_string()) },
         }
+    }
+
+    /// Log a one-line summary of the stored diff report (差异摘要).
+    fn summarize_revision_diff(&mut self) {
+        let Some(report) = &self.revision_diff_report else {
+            self.status = "尚无差异结果；请先点击“版本比较”".into();
+            self.log(self.status.clone());
+            return;
+        };
+        self.status = format!(
+            "差异摘要（{} → {}）：新增 {}，删除 {}，修改 {}，未变 {}",
+            report.baseline_name, report.revision_name,
+            report.added(), report.removed(), report.modified(), report.unchanged()
+        );
+        self.log(self.status.clone());
     }
 
     /// Export the currently selected clash pair as a focused BCF viewpoint.
@@ -2294,55 +2759,6 @@ impl MyCadApp {
             element_key: if item.hierarchy_keys.is_empty() { None } else { Some(item.hierarchy_keys.join("/")) },
             ..Default::default()
         }).collect()
-    }
-
-    fn analyze_clash_matrix(&mut self) {
-        if !self.require_known_ir_units("碰撞矩阵") { return; }
-        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
-            self.status = "碰撞矩阵需要至少两个已加载的网格构件".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let metadata = self.current_clash_metadata();
-        let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
-            .filter_map(|item| item.discipline.clone()).collect();
-        let mut matrix = ClashMatrix::new("Navifuse Clash Matrix");
-        for name in discipline_names {
-            matrix.add_discipline(ClashDiscipline {
-                name: name.clone(),
-                model_name_contains: None,
-                hierarchy_contains: None,
-                discipline_contains: Some(name),
-            });
-        }
-        matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
-        if self.clash_ignore_same_layer { matrix.global_rules.push(ClashRule::IgnoreSameLayer); }
-        if self.clash_ignore_same_group { matrix.global_rules.push(ClashRule::IgnoreSameGroup); }
-        if self.clash_ignore_same_model { matrix.global_rules.push(ClashRule::IgnoreSameModel); }
-        matrix.execute(&views, &metadata);
-        let total = matrix.total_clashes();
-        let tests = matrix.cells.len();
-        self.clash_matrix = Some(matrix);
-        self.clash_groups.clear();
-        self.status = format!("碰撞矩阵完成：{tests} 个检测单元，{total} 条构件碰撞结果");
-        self.log(self.status.clone());
-    }
-
-    fn group_clash_matrix_results(&mut self) {
-        if !self.require_known_ir_units("碰撞邻近分组") { return; }
-        let Some(matrix) = self.clash_matrix.as_ref() else {
-            self.status = "请先执行碰撞矩阵".into();
-            return;
-        };
-        let results: Vec<_> = matrix.cells.iter().filter(|cell| cell.enabled)
-            .flat_map(|cell| cell.results.iter().cloned()).collect();
-        let metadata = self.current_clash_metadata();
-        let radius = self.clash_group_radius_mm.max(0.0);
-        let groups = group_clashes(&results, &metadata, ClashGrouping::Proximity, radius, 2);
-        let count = groups.len();
-        self.clash_groups = groups;
-        self.status = format!("碰撞分组完成：{count} 个邻近分组，{} 条原始结果", results.len());
-        self.log(self.status.clone());
     }
 
     fn import_clash_matrix_xml(&mut self) {
@@ -2512,12 +2928,16 @@ impl MyCadApp {
         }
         let old: Vec<ModelGeometry<'_>> = baseline.iter().map(|m| ModelGeometry::from_parts(&m.name, &m.hierarchy_keys, m.bounds, &m.mesh)).collect();
         let new = self.current_model_views();
-        let diff = diff_models(&old, &new, 0.01);
-        let added = diff.iter().filter(|d| d.kind == DiffKind::Added).count();
-        let removed = diff.iter().filter(|d| d.kind == DiffKind::Removed).count();
-        let modified = diff.iter().filter(|d| d.kind == DiffKind::Modified).count();
-        let unchanged = diff.iter().filter(|d| d.kind == DiffKind::Unchanged).count();
-        self.status = format!("版本比较完成：新增 {}，删除 {}，修改 {}，未变化 {}", added, removed, modified, unchanged);
+        let options = self.revision_diff_options();
+        let report = coordination::revision_diff::diff_models_with_metadata(
+            &old, &[], &new, &[], &options, "基线", "当前版本");
+        let added = report.added();
+        let removed = report.removed();
+        let modified = report.modified();
+        let unchanged = report.unchanged();
+        self.revision_diff_report = Some(report);
+        self.revision_diff_view = 0;
+        self.status = format!("版本比较完成：新增 {added}，删除 {removed}，修改 {modified}，未变化 {unchanged}");
         self.log(self.status.clone());
     }
 
@@ -2537,7 +2957,7 @@ impl MyCadApp {
             .map(|m| ModelGeometry::from_parts(&m.name, &m.hierarchy_keys, m.bounds, &m.mesh))
             .collect();
         let new_views = self.current_model_views();
-        let diff_options = coordination::revision_diff::RevisionDiffOptions::default();
+        let diff_options = self.revision_diff_options();
         let report = coordination::revision_diff::diff_models_with_metadata(
             &old_views, &[], &new_views, &[], &diff_options, "基线", "当前版本");
         let (extension, filter, filename) = match format {
@@ -3909,36 +4329,78 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
     }
 }
 
-/// A SolidWorks-style ribbon group: fixed width, top-aligned content and a caption at the bottom.
+/// A SolidWorks-style ribbon group: fixed width, top-aligned content and a caption
+/// centred at the bottom.
 ///
 /// Every ribbon page must be composed from these groups. Mixing bare sliders or
 /// checkboxes directly into the page-level `ui.horizontal` lets their intrinsic
 /// width push the following buttons far to the right (the bug seen in 分析/校审).
 fn ribbon_group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui(egui::Vec2::new(width, 80.0), |ui| {
+    ui.allocate_ui(egui::Vec2::new(width, 88.0), |ui| {
         ui.set_width(width);
-        ui.spacing_mut().item_spacing = Vec2::new(5.0, 2.0);
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
             .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
             .inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 3 })
             .show(ui, |ui| {
                 ui.set_width(width - 12.0);
-                add(ui);
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(title).size(10.0).weak());
+                ui.vertical(|ui| {
+                    ui.set_width(width - 12.0);
+                    add(ui);
+                });
+                // Caption row: centred horizontally, directly beneath the content.
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(title).size(10.5).weak());
                 });
             });
     });
 }
 
+/// A flat ribbon button: transparent background, subtle hover/press feedback,
+/// and a large icon line above a small caption line (icon\ntext). Single-line
+/// labels render as one centred text.
 fn ribbon_button(ui: &mut egui::Ui, label: &str, size: [f32; 2], tip: &str) -> bool {
-    ui.add_sized(size, egui::Button::new(label)).on_hover_text(tip).clicked()
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size[0], size[1]), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact(&response);
+        if response.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, 4.0, visuals.bg_fill);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+        }
+        let (icon, text) = match label.split_once('\n') {
+            Some((icon, text)) => (icon, text),
+            None => ("", label),
+        };
+        let text_color = visuals.text_color();
+        if !icon.is_empty() {
+            ui.painter().text(
+                egui::pos2(rect.center().x, rect.top() + rect.height() * 0.34),
+                egui::Align2::CENTER_CENTER, icon,
+                egui::FontId::proportional(20.0), text_color,
+            );
+            if !text.is_empty() {
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 11.0),
+                    egui::Align2::CENTER_CENTER, text,
+                    egui::FontId::proportional(11.0), text_color,
+                );
+            }
+        } else {
+            ui.painter().text(
+                rect.center(), egui::Align2::CENTER_CENTER, text,
+                egui::FontId::proportional(12.5), text_color,
+            );
+        }
+    }
+    response.on_hover_text(tip).clicked()
 }
 
 impl eframe::App for MyCadApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_step_load(ui.ctx());
+        self.poll_clash_job();
         // Four task-oriented workspaces: review, coordination and export are separated.
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
             egui::Frame::new()
@@ -3946,12 +4408,12 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "常用", "审阅·碰撞", "协同·4D", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
+                        for (index, label) in ["文件", "审阅·碰撞", "协同·4D", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([104.0, 29.0],
                                 egui::Button::new(egui::RichText::new(*label).size(14.0).color(color).strong())
-                                    .fill(if selected { Color32::from_rgb(48, 82, 119) } else { ui.visuals().faint_bg_color })
+                                    .fill(if selected { Color32::from_rgb(48, 82, 119) } else { Color32::TRANSPARENT })
                                     .stroke(egui::Stroke::NONE)
                                     .corner_radius(5.0)
                             ).clicked() { self.ribbon_tab = index; }
@@ -4022,180 +4484,234 @@ impl eframe::App for MyCadApp {
                                             }
                                         });
                                     });
-                                    ui.separator();
-                                    ribbon_group(ui, "窗口", 100.0, |ui| {
-                                        if ribbon_button(ui, "📋\n运行日志", [82.0, 48.0], "显示/隐藏运行日志") {
-                                            self.show_console = !self.show_console;
-                                        }
-                                    });
                                 }
                                 1 => {
-                                    ribbon_group(ui, "视图", 196.0, |ui| {
+                                    // 审阅·碰撞 — action-only ribbon; tolerance, A/B sets and
+                                    // rule editing live in the right task panel.
+                                    ribbon_group(ui, "测试", 236.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "适合窗口", [82.0, 45.0], "缩放至全部可见模型") {
-                                                self.fit_all();
-                                            }
-                                            if ribbon_button(ui, "等轴测", [82.0, 45.0], "切换到等轴测视图") {
-                                                self.set_standard_view("Iso");
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "选择", 188.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let label = if self.edge_selection_mode { "面选择" } else { "边选择" };
-                                            if ribbon_button(ui, label, [78.0, 45.0], "切换视口拓扑边/面选择") {
-                                                self.edge_selection_mode = !self.edge_selection_mode;
-                                                self.selected_face = None;
-                                                self.selected_edge = None;
-                                                self.geometry_dirty = true;
-                                                self.render_dirty = true;
-                                            }
-                                            if ribbon_button(ui, "构件测量", [78.0, 45.0], "测量所选构件表面积、体积和质心") {
-                                                self.measure_selected_model();
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "漫游", 112.0, |ui| {
-                                        let label = if self.walk_mode { "结束漫游" } else { "开始漫游" };
-                                        if ribbon_button(ui, label, [100.0, 45.0], "进入/退出第一人称漫游；速度在右侧面板") {
-                                            self.set_walk_mode(!self.walk_mode);
-                                        }
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "集", 348.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "选择集", [78.0, 45.0], "将当前选择/全部构件创建为选择集") {
-                                                self.create_selection_set();
-                                            }
-                                            if ribbon_button(ui, "新建搜索", [78.0, 45.0], "创建按属性条件的搜索集（XML 中编辑条件）") {
-                                                self.create_search_set();
-                                            }
-                                            if ribbon_button(ui, "集 XML", [78.0, 45.0], "导出选择集/搜索集为 Navisworks XML") {
-                                                self.save_sets_xml();
-                                            }
-                                            if ribbon_button(ui, "导入集", [78.0, 45.0], "导入 Navisworks 选择集 XML") {
-                                                self.load_sets_xml();
-                                            }
-                                        });
-                                    });
-                                }
-                                2 => {
-                                    // 审阅·碰撞 — all clash commands; test rules live in the right task panel.
-                                    ribbon_group(ui, "测试", 196.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "运行检测", [88.0, 45.0], "按所选测试类型与规则执行碰撞检测") {
-                                                self.run_clash_test();
-                                            }
-                                            if ribbon_button(ui, "▦\n碰撞矩阵", [88.0, 45.0],
-                                                "按专业矩阵执行构件碰撞分析；结果显示在右侧任务面板") {
-                                                self.analyze_clash_matrix();
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "测试类型", 196.0, |ui| {
-                                        egui::ComboBox::from_id_salt("clash_test_type")
-                                            .selected_text(match self.clash_test_type {
-                                                ClashTestType::Hard => "硬碰撞 Hard",
-                                                ClashTestType::Clearance => "净距 Clearance",
-                                                ClashTestType::Duplicates => "重复 Duplicates",
-                                                ClashTestType::Conservative => "保守 Conservative",
-                                            })
-                                            .width(184.0)
-                                            .show_ui(ui, |ui| {
+                                            ui.menu_button("▶ 运行", |ui| {
                                                 for (value, label, tip) in [
                                                     (ClashTestType::Hard, "硬碰撞 Hard", "三角面级相交；容差为最小穿透阈值"),
                                                     (ClashTestType::Clearance, "净距 Clearance", "网格最短距离不超过容差"),
                                                     (ClashTestType::Duplicates, "重复 Duplicates", "几何与拓扑一致的重复构件"),
                                                     (ClashTestType::Conservative, "保守 Conservative", "仅包围盒重叠，无三角面测试"),
                                                 ] {
-                                                    ui.selectable_value(&mut self.clash_test_type, value, label)
-                                                        .on_hover_text(tip);
+                                                    if ui.selectable_value(&mut self.clash_test_type, value, label).on_hover_text(tip).clicked() {
+                                                        self.run_clash_test();
+                                                        ui.close();
+                                                    }
                                                 }
-                                            });
+                                            }).response.on_hover_text("选择测试类型并立即运行");
+                                            if ribbon_button(ui, "⏹\n停止", [56.0, 45.0], "停止正在运行的碰撞检测并丢弃结果") {
+                                                self.stop_clash_test();
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("容差").size(10.5).weak());
+                                            for value in [0.0, 0.5, 1.0, 5.0, 10.0] {
+                                                if ui.selectable_label(self.clash_tolerance_mm == value, format!("{value}"))
+                                                    .on_hover_text(format!("容差快捷值 {value} mm")).clicked() {
+                                                    self.clash_tolerance_mm = value;
+                                                }
+                                            }
+                                            ui.label(egui::RichText::new("mm").size(10.5).weak());
+                                        });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "分组", 180.0, |ui| {
+                                    ribbon_group(ui, "选择", 302.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "碰撞分组", [88.0, 45.0], "按半径对碰撞结果邻近分组") {
-                                                self.group_clash_matrix_results();
+                                            if ribbon_button(ui, "🅰\nA 选择", [68.0, 45.0], "将当前选中构件设为检测 A 侧") {
+                                                self.capture_clash_selection('A');
                                             }
-                                            if ribbon_button(ui, "导入矩阵", [78.0, 45.0], "导入 Navisworks 碰撞矩阵 XML") {
+                                            if ribbon_button(ui, "🅱\nB 选择", [68.0, 45.0], "将当前选中构件设为检测 B 侧") {
+                                                self.capture_clash_selection('B');
+                                            }
+                                            if ui.selectable_label(self.clash_selected_only, "仅所选")
+                                                .on_hover_text("仅在 A/B 选择集之间检测").clicked() {
+                                                self.clash_selected_only = !self.clash_selected_only;
+                                            }
+                                            if ribbon_button(ui, "🌐\n全部", [68.0, 45.0], "清除 A/B 选择，检测全部构件") {
+                                                self.clash_selection_a.clear();
+                                                self.clash_selection_b.clear();
+                                                self.clash_selected_only = false;
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "规则", 236.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ui.selectable_label(self.clash_ignore_same_layer, "忽略同层").clicked() {
+                                                self.clash_ignore_same_layer = !self.clash_ignore_same_layer;
+                                            }
+                                            if ui.selectable_label(self.clash_ignore_same_group, "忽略同组").clicked() {
+                                                self.clash_ignore_same_group = !self.clash_ignore_same_group;
+                                            }
+                                            if ui.selectable_label(self.clash_ignore_same_model, "忽略同源").clicked() {
+                                                self.clash_ignore_same_model = !self.clash_ignore_same_model;
+                                            }
+                                        });
+                                        ui.label(egui::RichText::new("最小穿透 / 属性规则在右侧任务面板").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "矩阵", 302.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "▦\n生成标准矩阵", [68.0, 45.0], "按当前专业生成标准检测矩阵") {
+                                                self.generate_clash_matrix();
+                                            }
+                                            if ribbon_button(ui, "▶\n执行矩阵", [68.0, 45.0], "执行已生成/导入的碰撞矩阵") {
+                                                self.execute_clash_matrix();
+                                            }
+                                            if ribbon_button(ui, "⚙\n专业管理", [68.0, 45.0], "启用/停用专业检测单元：在右侧任务面板编辑") {
+                                                self.status = "专业检测单元的启停请在右侧“碰撞矩阵与分组”面板编辑".into();
+                                                self.log(self.status.clone());
+                                            }
+                                            if ribbon_button(ui, "🗑\n清空", [68.0, 45.0], "清空碰撞矩阵与分组") {
+                                                self.clear_clash_matrix();
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "📥\n导入矩阵", [68.0, 45.0], "导入 Navisworks 碰撞矩阵 XML") {
                                                 self.import_clash_matrix_xml();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "结果", 196.0, |ui| {
+                                    ribbon_group(ui, "分组", 372.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "导出选中 BCF", [92.0, 45.0], "将选中碰撞导出为 BCF 问题") {
-                                                self.export_selected_clash_bcf();
+                                            if ribbon_button(ui, "📍\n邻近分组", [68.0, 45.0], "按半径对碰撞结果邻近分组") {
+                                                self.group_clash_matrix_results_as(ClashGrouping::Proximity);
                                             }
-                                            if ribbon_button(ui, "矩阵报告", [88.0, 45.0], "导出碰撞矩阵 HTML 报告") {
-                                                self.export_clash_matrix_report("HTML");
+                                            if ribbon_button(ui, "🧩\n主构件", [68.0, 45.0], "按主构件对碰撞结果分组") {
+                                                self.group_clash_matrix_results_as(ClashGrouping::PrimaryElement);
+                                            }
+                                            if ribbon_button(ui, "🗺\n按图层", [68.0, 45.0], "按构件图层分组碰撞结果") {
+                                                self.group_clash_results_by_layer();
+                                            }
+                                            if ribbon_button(ui, "🧭\n网格标注", [68.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
+                                                self.assign_grid_locations();
+                                            }
+                                            if ribbon_button(ui, "✖\n取消分组", [68.0, 45.0], "清空碰撞分组") {
+                                                self.clash_groups.clear();
+                                                self.status = "已清空碰撞分组".into();
+                                                self.log(self.status.clone());
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "轴网定位", 362.0, |ui| {
+                                    ribbon_group(ui, "结果", 302.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "提取轴网", [82.0, 45.0], "从名称含 Grid 的构件提取轴网线") {
-                                                self.extract_grid_system();
+                                            if ribbon_button(ui, "🔎\n定位", [68.0, 45.0], "缩放到选中的碰撞结果") {
+                                                if let Some(index) = self.selected_clash_pair {
+                                                    self.fit_clash_pair(index);
+                                                } else {
+                                                    self.status = "请先在右侧结果列表中选择一条碰撞".into();
+                                                }
                                             }
-                                            if ribbon_button(ui, "标注位置", [82.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
-                                                self.assign_grid_locations();
+                                            if ribbon_button(ui, "🧾\n碰撞 XML", [68.0, 45.0], "导出碰撞矩阵 XML 报告") {
+                                                self.export_clash_matrix_report("Collision XML");
                                             }
-                                            if ribbon_button(ui, "轴网 XML", [82.0, 45.0], "导出轴网 XML") {
-                                                self.save_grid_xml();
+                                            if ribbon_button(ui, "📮\n导出 BCF", [68.0, 45.0], "将选中碰撞导出为 BCF 问题") {
+                                                self.export_selected_clash_bcf();
                                             }
-                                            if ribbon_button(ui, "导入轴网", [82.0, 45.0], "导入轴网 XML") {
-                                                self.load_grid_xml();
+                                            if ribbon_button(ui, "📝\nHTML 报告", [68.0, 45.0], "导出碰撞矩阵 HTML 报告") {
+                                                self.export_clash_matrix_report("HTML");
                                             }
                                         });
                                     });
                                 }
-                                3 => {
-                                    // 协同·4D — baseline / version compare / TimeLiner.
-                                    ribbon_group(ui, "版本", 360.0, |ui| {
+                                2 => {
+                                    // 协同·4D — baseline / version diff / TimeLiner / viewpoints.
+                                    // Compare options and the four diff lists live in the task panel.
+                                    ribbon_group(ui, "版本", 228.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "设为基线", [82.0, 45.0], "将当前模型状态设为比较基线") {
+                                            if ribbon_button(ui, "📌\n设为基线", [68.0, 45.0], "将当前模型状态设为比较基线") {
                                                 self.set_revision_baseline();
                                             }
-                                            if ribbon_button(ui, "版本比较", [82.0, 45.0], "与基线比较构件增删改，统计写入日志") {
+                                            if ribbon_button(ui, "🔀\n版本比较", [68.0, 45.0], "与基线比较构件增删改，结果在右侧任务面板") {
                                                 self.compare_revision();
                                             }
-                                            if ribbon_button(ui, "差异 JSON", [82.0, 45.0], "导出属性/变换级差异报告 JSON") {
+                                            if ribbon_button(ui, "📊\n差异摘要", [68.0, 45.0], "汇总当前差异统计并写入日志") {
+                                                self.summarize_revision_diff();
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "差异", 228.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            for (index, label) in [(1, "新增"), (2, "删除"), (3, "修改"), (4, "未变")] {
+                                                if ui.selectable_label(self.revision_diff_view == index, label)
+                                                    .on_hover_text(format!("差异列表只看{label}")).clicked() {
+                                                    self.revision_diff_view = if self.revision_diff_view == index { 0 } else { index };
+                                                }
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧾\n导出 JSON", [68.0, 45.0], "导出属性/变换级差异报告 JSON") {
                                                 self.export_revision_diff("JSON");
                                             }
-                                            if ribbon_button(ui, "差异 BCF", [82.0, 45.0], "将差异项导出为 BCF 2.1 问题包") {
+                                            if ribbon_button(ui, "📮\n导出 BCF", [68.0, 45.0], "将差异项导出为 BCF 2.1 问题包") {
                                                 self.export_revision_diff("BCF");
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "计划", 462.0, |ui| {
+                                    ribbon_group(ui, "计划", 228.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "时间轴导入", [82.0, 45.0], "导入 TimeLiner 计划") {
-                                                self.import_timeliner();
+                                            ui.menu_button("📥 导入计划", |ui| {
+                                                if ui.selectable_label(false, "Navisworks / MS Project XML").clicked() {
+                                                    self.import_timeliner();
+                                                    ui.close();
+                                                }
+                                                if ui.selectable_label(false, "Primavera P6 XER").clicked() {
+                                                    self.import_timeliner();
+                                                    ui.close();
+                                                }
+                                                if ui.selectable_label(false, "CSV").clicked() {
+                                                    self.import_timeliner();
+                                                    ui.close();
+                                                }
+                                            }).response.on_hover_text("导入 TimeLiner 计划（按文件扩展名识别格式）");
+                                            if ribbon_button(ui, "🔗\n自动关联", [68.0, 45.0], "按名称/层级将任务自动绑定到构件") {
+                                                self.auto_link_timeliner();
                                             }
-                                            if ribbon_button(ui, "计划 XML", [82.0, 45.0], "导出 Navisworks TimeLiner XML") {
-                                                self.export_timeliner("Navisworks XML");
+                                            if ribbon_button(ui, "❌\n清空关联", [68.0, 45.0], "清空全部任务的构件绑定") {
+                                                self.clear_timeliner_links();
                                             }
-                                            if ribbon_button(ui, "MS Project", [82.0, 45.0], "导出 MS Project XML") {
-                                                self.export_timeliner("MS Project XML");
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.menu_button("📤 导出计划", |ui| {
+                                                for (format, label) in [
+                                                    ("Navisworks XML", "Navisworks TimeLiner XML"),
+                                                    ("MS Project XML", "MS Project XML"),
+                                                    ("Primavera XER", "Primavera P6 XER"),
+                                                    ("CSV", "CSV"),
+                                                ] {
+                                                    if ui.selectable_label(false, label).clicked() {
+                                                        self.export_timeliner(format);
+                                                        ui.close();
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "视点", 228.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "📷\n保存视点", [68.0, 45.0], "将当前视角保存为视点") {
+                                                self.save_current_viewpoint();
                                             }
-                                            if ribbon_button(ui, "P6 XER", [82.0, 45.0], "导出 Primavera P6 XER") {
-                                                self.export_timeliner("Primavera XER");
+                                            if ribbon_button(ui, "🧾\n视点 XML", [68.0, 45.0], "导出已保存视点为 Navisworks XML") {
+                                                self.export_viewpoints_xml();
                                             }
-                                            if ribbon_button(ui, "CSV", [60.0, 45.0], "导出 TimeLiner CSV 计划") {
-                                                self.export_timeliner("CSV");
+                                            if ribbon_button(ui, "📮\n视点 BCF", [68.0, 45.0], "导出已保存视点为 BCF 2.1") {
+                                                self.export_viewpoints_bcf();
                                             }
                                         });
                                     });
                                 }
-                                4 => {
+                                3 => {
+                                    // 视图 — projection, display style, standard views, walk, sets.
                                     ribbon_group(ui, "投影", 142.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
@@ -4220,48 +4736,6 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "视图", 110.0, |ui| {
-                                        if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
-                                            self.grid_dirty = true;
-                                            self.render_dirty = true;
-                                        }
-                                        if ribbon_button(ui, "适合窗口", [96.0, 26.0], "缩放至全部可见模型") {
-                                            self.fit_all();
-                                        }
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "外观规则", 362.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "应用规则", [82.0, 45.0], "按属性条件着色构件（首次匹配生效）") {
-                                                self.apply_appearance_profiler();
-                                            }
-                                            if ribbon_button(ui, "导出规则", [82.0, 45.0], "导出外观 Profiler 规则 XML") {
-                                                self.save_appearance_xml();
-                                            }
-                                            if ribbon_button(ui, "导入规则", [82.0, 45.0], "导入外观 Profiler 规则 XML") {
-                                                self.load_appearance_xml();
-                                            }
-                                            if ribbon_button(ui, "清除着色", [82.0, 45.0], "清除外观规则产生着色") {
-                                                self.model_color_overrides.clear();
-                                                self.geometry_dirty = true;
-                                                self.render_dirty = true;
-                                                self.status = "已清除外观规则着色".into();
-                                                self.log(self.status.clone());
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "视点", 196.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "视点 XML", [82.0, 45.0], "导出已保存视点为 Navisworks XML") {
-                                                self.export_viewpoints_xml();
-                                            }
-                                            if ribbon_button(ui, "视点 BCF", [82.0, 45.0], "导出已保存视点为 BCF 2.1") {
-                                                self.export_viewpoints_bcf();
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
                                     ribbon_group(ui, "标准视图", 385.0, |ui| {
                                         ui.horizontal(|ui| {
                                             for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
@@ -4274,101 +4748,207 @@ impl eframe::App for MyCadApp {
                                             }
                                         });
                                     });
-                                }
-                                5 => {
-                                    // 工具·检查 — section / spatial / ray / measure.
-                                    ribbon_group(ui, "剖切与测量", 190.0, |ui| {
+                                    ui.separator();
+                                    ribbon_group(ui, "显示", 130.0, |ui| {
+                                        if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
+                                            self.grid_dirty = true;
+                                            self.render_dirty = true;
+                                        }
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "漫游", 112.0, |ui| {
+                                        let label = if self.walk_mode { "结束漫游" } else { "开始漫游" };
+                                        if ribbon_button(ui, label, [100.0, 45.0], "进入/退出第一人称漫游；速度在右侧面板") {
+                                            self.set_walk_mode(!self.walk_mode);
+                                        }
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "集", 228.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "剖切分析", [82.0, 45.0], "按当前模型 Z 中心平面提取截面轮廓") {
-                                                self.analyze_section();
+                                            if ribbon_button(ui, "🗂\n选择集", [68.0, 45.0], "将当前选择/全部构件创建为选择集") {
+                                                self.create_selection_set();
                                             }
-                                            if ribbon_button(ui, "构件测量", [82.0, 45.0], "测量所选构件的表面积、体积和质心") {
+                                            if ribbon_button(ui, "🔍\n新建搜索", [68.0, 45.0], "创建按属性条件的搜索集（XML 中编辑条件）") {
+                                                self.create_search_set();
+                                            }
+                                            if ribbon_button(ui, "📥\n导入集", [68.0, 45.0], "导入 Navisworks 选择集 XML") {
+                                                self.load_sets_xml();
+                                            }
+                                        });
+                                    });
+                                }
+                                4 => {
+                                    // 工具·检查 — action-only ribbon; tool parameters live in the task panel.
+                                    ribbon_group(ui, "测量", 375.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let pick_label = if self.measure_pick_mode { "⏹ 停止取点" } else { "🖱 取点" };
+                                            if ribbon_button(ui, pick_label, [68.0, 45.0], "开启/关闭视口取点（点击模型表面采集测量点）") {
+                                                self.toggle_measure_pick();
+                                            }
+                                            if ribbon_button(ui, "📏\n距离", [68.0, 45.0], "前 2 点间的距离/方位/俯仰") {
+                                                self.measure_distance_points();
+                                            }
+                                            if ribbon_button(ui, "📐\n角度", [68.0, 45.0], "前 3 点的夹角（起点-顶点-终点）") {
+                                                self.measure_angle_points();
+                                            }
+                                            if ribbon_button(ui, "🧵\n路径", [68.0, 45.0], "所有取点的折线累计长度") {
+                                                self.measure_path_points();
+                                            }
+                                            if ribbon_button(ui, "🎯\n点到网格", [68.0, 45.0], "取点/选中构件到网格的最短距离") {
+                                                self.measure_point_to_mesh();
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧮\n网格到网格", [68.0, 45.0], "选中构件与其他网格的最短净距") {
+                                                self.measure_mesh_to_mesh();
+                                            }
+                                            if ribbon_button(ui, "📦\n构件测量", [68.0, 45.0], "测量所选构件表面积、体积和质心") {
                                                 self.measure_selected_model();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "空间", 196.0, |ui| {
+                                    ribbon_group(ui, "空间", 375.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "空间索引", [82.0, 45.0], "建立空间索引并查询首个构件包围盒") {
+                                            if ribbon_button(ui, "🗂\n建立索引", [68.0, 45.0], "为全部构件建立空间索引") {
                                                 self.analyze_spatial_index();
                                             }
-                                            if ribbon_button(ui, "射线拾取", [82.0, 45.0], "从当前相机方向执行射线拾取") {
+                                            if ribbon_button(ui, "📊\n索引统计", [68.0, 45.0], "报告索引网格与三角面统计") {
+                                                self.spatial_index_stats();
+                                            }
+                                            if ribbon_button(ui, "📦\n盒查询", [68.0, 45.0], "查询包围盒相交的构件（优先所选构件）") {
+                                                self.spatial_box_query();
+                                            }
+                                            if ribbon_button(ui, "🎯\n射线拾取", [68.0, 45.0], "从当前相机方向拾取最近构件") {
                                                 self.raycast_from_camera();
+                                            }
+                                            if ribbon_button(ui, "📚\n射线全部", [68.0, 45.0], "列出当前视线穿过的全部构件") {
+                                                self.raycast_all_from_camera();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "选择", 100.0, |ui| {
-                                        let label = if self.edge_selection_mode { "面选择" } else { "边选择" };
-                                        if ribbon_button(ui, label, [88.0, 45.0], "切换视口拓扑边/面选择") {
-                                            self.edge_selection_mode = !self.edge_selection_mode;
-                                            self.selected_face = None;
-                                            self.selected_edge = None;
-                                            self.geometry_dirty = true;
-                                            self.render_dirty = true;
+                                    ribbon_group(ui, "轴网", 302.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧭\n提取轴网", [68.0, 45.0], "从名称含 Grid 的构件提取轴网线") {
+                                                self.extract_grid_system();
+                                            }
+                                            if ribbon_button(ui, "📥\n导入 XML", [68.0, 45.0], "导入轴网 XML") {
+                                                self.load_grid_xml();
+                                            }
+                                            if ribbon_button(ui, "📤\n导出 XML", [68.0, 45.0], "导出轴网 XML") {
+                                                self.save_grid_xml();
+                                            }
+                                            if ribbon_button(ui, "🏷\n标注位置", [68.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
+                                                self.assign_grid_locations();
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "剖切", 96.0, |ui| {
+                                        if ribbon_button(ui, "🔪\n剖切分析", [82.0, 45.0], "按当前模型 Z 中心平面提取截面轮廓") {
+                                            self.analyze_section();
                                         }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "高级测量", 544.0, |ui| {
+                                    ribbon_group(ui, "外观", 228.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            let pick_label = if self.measure_pick_mode { "停止取点" } else { "取点" };
-                                            if ribbon_button(ui, pick_label, [68.0, 45.0], "开启/关闭视口取点（点击模型表面采集测量点）") {
-                                                self.toggle_measure_pick();
+                                            if ribbon_button(ui, "🎨\n应用规则", [68.0, 45.0], "按属性条件着色构件（规则表在右侧面板）") {
+                                                self.apply_appearance_profiler();
                                             }
-                                            if ribbon_button(ui, "距离", [70.0, 45.0], "前 2 点间的距离/方位/俯仰") {
-                                                self.measure_distance_points();
+                                            if ribbon_button(ui, "🧹\n清除着色", [68.0, 45.0], "清除外观规则产生着色") {
+                                                self.model_color_overrides.clear();
+                                                self.geometry_dirty = true;
+                                                self.render_dirty = true;
+                                                self.status = "已清除外观规则着色".into();
+                                                self.log(self.status.clone());
                                             }
-                                            if ribbon_button(ui, "角度", [70.0, 45.0], "前 3 点的夹角（起点-顶点-终点）") {
-                                                self.measure_angle_points();
+                                            if ribbon_button(ui, "📥\n导入规则", [68.0, 45.0], "导入外观 Profiler 规则 XML") {
+                                                self.load_appearance_xml();
                                             }
-                                            if ribbon_button(ui, "路径", [70.0, 45.0], "所有取点的折线累计长度") {
-                                                self.measure_path_points();
+                                            if ribbon_button(ui, "📤\n导出规则", [68.0, 45.0], "导出外观 Profiler 规则 XML") {
+                                                self.save_appearance_xml();
                                             }
-                                            if ribbon_button(ui, "点到网格", [82.0, 45.0], "取点/选中构件到网格的最短距离") {
-                                                self.measure_point_to_mesh();
+                                        });
+                                    });
+                                }
+                                5 => {
+                                    // 导出 — grouped by purpose, not by file format.
+                                    ribbon_group(ui, "模型", 302.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧊\nOBJ", [68.0, 45.0], "导出 Wavefront OBJ") {
+                                                self.export_coordination("OBJ");
                                             }
-                                            if ribbon_button(ui, "网格到网格", [98.0, 45.0], "选中构件与其他网格的最短净距") {
-                                                self.measure_mesh_to_mesh();
+                                            if ribbon_button(ui, "🧊\nGLB", [68.0, 45.0], "导出 glTF Binary") {
+                                                self.export_coordination("GLB");
+                                            }
+                                            if ribbon_button(ui, "🧊\nIFC4", [68.0, 45.0], "导出 IFC4 模型") {
+                                                self.export_coordination("IFC");
+                                            }
+                                            if ribbon_button(ui, "🧊\nSTEP", [68.0, 45.0], "导出 STEP（IR B-Rep 实体）") {
+                                                self.save_step_as();
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "协同报告", 375.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧾\n碰撞 XML", [68.0, 45.0], "导出碰撞矩阵 XML 报告") {
+                                                self.export_clash_matrix_report("Collision XML");
+                                            }
+                                            if ribbon_button(ui, "🧾\nNW XML", [68.0, 45.0], "导出 Navisworks Clash Report XML") {
+                                                self.export_clash_matrix_report("Navisworks XML");
+                                            }
+                                            if ribbon_button(ui, "📮\n碰撞 BCF", [68.0, 45.0], "将碰撞矩阵导出为 BCF 2.1 问题包") {
+                                                self.export_clash_matrix_report("BCF 2.1");
+                                            }
+                                            if ribbon_button(ui, "📝\nHTML 报告", [68.0, 45.0], "导出碰撞矩阵 HTML 报告") {
+                                                self.export_clash_matrix_report("HTML");
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧾\n矩阵 JSON", [68.0, 45.0], "导出碰撞矩阵 JSON") {
+                                                self.export_clash_matrix_report("JSON");
+                                            }
+                                            if ribbon_button(ui, "🧾\n差异 JSON", [68.0, 45.0], "导出版本差异报告 JSON") {
+                                                self.export_revision_diff("JSON");
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "视点", 150.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🧾\n视点 XML", [66.0, 45.0], "导出已保存视点为 Navisworks XML") {
+                                                self.export_viewpoints_xml();
+                                            }
+                                            if ribbon_button(ui, "📮\n视点 BCF", [66.0, 45.0], "导出已保存视点为 BCF 2.1") {
+                                                self.export_viewpoints_bcf();
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "Web", 96.0, |ui| {
+                                        if ribbon_button(ui, "🌐\nHTML 查看器", [82.0, 45.0], "导出独立 HTML 模型查看器") {
+                                            self.export_coordination("HTML");
+                                        }
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "设置", 150.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "🎨\n外观规则", [68.0, 45.0], "导出外观规则 XML") {
+                                                self.save_appearance_xml();
+                                            }
+                                            if ribbon_button(ui, "🗂\n选择集", [68.0, 45.0], "导出选择集/搜索集 XML") {
+                                                self.save_sets_xml();
                                             }
                                         });
                                     });
                                 }
                                 6 => {
-                                    ribbon_group(ui, "模型导出", 372.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let exports = [
-                                                ("OBJ", "OBJ"), ("GLB", "GLB"), ("HTML", "HTML"),
-                                                ("IFC4", "IFC"), ("BCF", "BCF"),
-                                            ];
-                                            for (label, format) in exports {
-                                                if ribbon_button(ui, label, [68.0, 45.0], &format!("导出 {format} 模型/协同数据")) {
-                                                    self.export_coordination(format);
-                                                }
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "报告导出", 443.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (label, format, tip) in [
-                                                ("HTML报告", "HTML", "导出碰撞矩阵 HTML 报告"),
-                                                ("NavisworksXML", "Navisworks XML", "导出 Navisworks Clash Report XML"),
-                                                ("碰撞XML", "Collision XML", "导出当前碰撞矩阵 XML 报告"),
-                                                ("矩阵BCF", "BCF 2.1", "将碰撞矩阵导出为 BCF 2.1 问题包"),
-                                            ] {
-                                                if ribbon_button(ui, label, [104.0, 45.0], tip) {
-                                                    self.export_clash_matrix_report(format);
-                                                }
-                                            }
-                                        });
-                                    });
-                                }
-                                7 => {
                                     ribbon_group(ui, "关于", 360.0, |ui| {
                                         ui.strong("Navifuse");
                                         ui.label("工程模型查看、校审与协同分析");
-                                        if ribbon_button(ui, "运行日志", [104.0, 26.0], "显示/隐藏运行日志") {
+                                        if ribbon_button(ui, "📋 运行日志", [104.0, 26.0], "显示/隐藏运行日志") {
                                             self.show_console = !self.show_console;
                                         }
                                     });
@@ -4534,35 +5114,258 @@ impl eframe::App for MyCadApp {
                     // Contextual task panel: parameters follow the active ribbon tab so the
                     // ribbon stays action-only and no control is pushed off-screen.
                     match self.ribbon_tab {
-                        2 => {
-                            egui::CollapsingHeader::new("碰撞规则").default_open(true).show(ui, |ui| {
+                        1 => {
+                            // 审阅·碰撞 task panel: parameters, test tree, result review.
+                            egui::CollapsingHeader::new("碰撞参数与规则").default_open(true).show(ui, |ui| {
                                 ui.add_sized([ui.available_width() - 4.0, 18.0],
                                     egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
                                 ui.add_sized([ui.available_width() - 4.0, 18.0],
                                     egui::Slider::new(&mut self.clash_group_radius_mm, 1.0..=2000.0).text("分组半径").suffix(" mm"));
-                                ui.checkbox(&mut self.clash_selected_only, "仅检测所选构件");
+                                ui.checkbox(&mut self.clash_selected_only, "仅检测 A/B 所选构件");
                                 ui.checkbox(&mut self.clash_ignore_same_layer, "忽略同层");
                                 ui.checkbox(&mut self.clash_ignore_same_group, "忽略同组");
                                 ui.checkbox(&mut self.clash_ignore_same_model, "忽略同源模型");
+                                let side_a = self.clash_selection_a.iter()
+                                    .map(|i| self.models.get(*i).map_or("?", |m| m.name.as_str())).collect::<Vec<_>>().join("、");
+                                let side_b = self.clash_selection_b.iter()
+                                    .map(|i| self.models.get(*i).map_or("?", |m| m.name.as_str())).collect::<Vec<_>>().join("、");
+                                ui.label(egui::RichText::new(format!("A：{}", if side_a.is_empty() { "未设置" } else { side_a.as_str() })).size(10.5));
+                                ui.label(egui::RichText::new(format!("B：{}", if side_b.is_empty() { "未设置" } else { side_b.as_str() })).size(10.5));
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("碰撞测试树").default_open(true).show(ui, |ui| {
+                                if let Some(job) = &self.clash_job {
+                                    ui.label(format!("● 测试 1：{:?}（容差 {:.3} mm）—— 运行中", self.clash_test_type, job.tolerance_mm));
+                                } else if !self.clash_pairs.is_empty() {
+                                    ui.label(format!("● 测试 1：{:?}（容差 {:.3} mm）—— 完成，{} 对结果",
+                                        self.clash_test_type, self.clash_tolerance_mm, self.clash_pairs.len()));
+                                } else {
+                                    ui.label("● 测试 1：未运行");
+                                }
+                                if let Some(matrix) = &self.clash_matrix {
+                                    ui.label(format!("● 碰撞矩阵：{} 个检测单元，{} 条结果",
+                                        matrix.cells.len(), matrix.total_clashes()));
+                                }
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("结果审核").default_open(true).show(ui, |ui| {
+                                if let Some(index) = self.selected_clash_pair {
+                                    let mut status_value = self.clash_pair_status.get(&index).cloned()
+                                        .unwrap_or_else(|| "New".into());
+                                    ui.horizontal(|ui| {
+                                        ui.label("状态");
+                                        egui::ComboBox::from_id_salt("clash_pair_status")
+                                            .selected_text(status_value.clone())
+                                            .width(110.0)
+                                            .show_ui(ui, |ui| {
+                                                for option in ["New", "Active", "Reviewed", "Approved", "Resolved"] {
+                                                    if ui.selectable_label(status_value == option, option).clicked() {
+                                                        status_value = option.to_string();
+                                                    }
+                                                }
+                                            });
+                                    });
+                                    self.clash_pair_status.insert(index, status_value);
+                                    let owner = self.clash_pair_owner.entry(index).or_default();
+                                    ui.add_sized([ui.available_width(), 18.0],
+                                        egui::TextEdit::singleline(owner).hint_text("责任人"));
+                                    let reviewer = self.clash_pair_reviewer.entry(index).or_default();
+                                    ui.add_sized([ui.available_width(), 18.0],
+                                        egui::TextEdit::singleline(reviewer).hint_text("审核人"));
+                                    let comment = self.clash_pair_comment.entry(index).or_default();
+                                    ui.add_sized([ui.available_width(), 42.0],
+                                        egui::TextEdit::multiline(comment).hint_text("评论"));
+                                    let grid_label = self.clash_pair_grid.get(index).cloned().unwrap_or_default();
+                                    ui.label(egui::RichText::new(format!("Grid location：{}",
+                                        if grid_label.is_empty() { "未标注（审阅·碰撞 → 网格标注）" } else { grid_label.as_str() })).size(10.5));
+                                    if let Some(name) = self.clash_pair_viewpoint.get(index) {
+                                        ui.label(egui::RichText::new(format!("关联视点：{name}")).size(10.5));
+                                    }
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("📷 记录当前视点到该结果").on_hover_text("保存当前视角并与所选碰撞关联").clicked() {
+                                            let name = format!("碰撞{}视点 {}", index + 1, self.saved_views.len() + 1);
+                                            self.saved_views.push((name.clone(), self.camera));
+                                            self.clash_pair_viewpoint.insert(index, name);
+                                        }
+                                    });
+                                } else {
+                                    ui.label(egui::RichText::new("在结果列表中选择一条碰撞后，可填写状态、责任人、审核人与评论").weak());
+                                }
                             });
                             ui.separator();
                         }
-                        3 => {
-                            egui::CollapsingHeader::new("协同状态").default_open(true).show(ui, |ui| {
+                        2 => {
+                            // 协同·4D task panel: compare options, diff lists, TimeLiner table.
+                            egui::CollapsingHeader::new("版本比较参数").default_open(true).show(ui, |ui| {
                                 let baseline = if self.revision_baseline.is_some() { "已设置" } else { "未设置" };
                                 ui.label(format!("比较基线：{baseline}"));
-                                ui.label(format!("TimeLiner 任务：{}", self.timeliner_schedule.tasks.len()));
+                                ui.add_sized([ui.available_width() - 4.0, 18.0],
+                                    egui::Slider::new(&mut self.diff_tolerance_mm, 0.0..=10.0).text("几何容差").suffix(" mm"));
+                                ui.checkbox(&mut self.diff_compare_properties, "比较属性");
+                                ui.checkbox(&mut self.diff_compare_transforms, "比较变换");
+                                ui.add_sized([ui.available_width(), 18.0],
+                                    egui::TextEdit::singleline(&mut self.diff_name_filter).hint_text("名称过滤（留空 = 全部）"));
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("差异结果").default_open(true).show(ui, |ui| {
+                                if let Some(report) = &self.revision_diff_report {
+                                    ui.label(format!("{} → {}：新增 {}，删除 {}，修改 {}，未变 {}",
+                                        report.baseline_name, report.revision_name,
+                                        report.added(), report.removed(), report.modified(), report.unchanged()));
+                                    let view = self.revision_diff_view;
+                                    let kind_label = |kind: &DiffKind| match kind {
+                                        DiffKind::Added => "新增",
+                                        DiffKind::Removed => "删除",
+                                        DiffKind::Modified => "修改",
+                                        DiffKind::Unchanged => "未变",
+                                    };
+                                    let matches_view = |kind: &DiffKind| match view {
+                                        1 => kind == &DiffKind::Added,
+                                        2 => kind == &DiffKind::Removed,
+                                        3 => kind == &DiffKind::Modified,
+                                        4 => kind == &DiffKind::Unchanged,
+                                        _ => true,
+                                    };
+                                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                        for item in report.items.iter().filter(|item| matches_view(&item.kind)).take(200) {
+                                            let mut flags = Vec::new();
+                                            if item.geometry_changed { flags.push("几何"); }
+                                            if item.transform_changed { flags.push("变换"); }
+                                            if !item.property_changes.is_empty() { flags.push(format!("属性×{}", item.property_changes.len())); }
+                                            ui.label(egui::RichText::new(format!(
+                                                "[{}] {}{}",
+                                                kind_label(&item.kind), item.name,
+                                                if flags.is_empty() { String::new() } else { format!("（{}）", flags.join("，")) }
+                                            )).size(10.5));
+                                        }
+                                    });
+                                    if self.revision_diff_view != 0 {
+                                        if ui.small_button("显示全部").clicked() { self.revision_diff_view = 0; }
+                                    }
+                                } else {
+                                    ui.label(egui::RichText::new("尚未比较；请先设为基线，加载新版本后点击“版本比较”").weak());
+                                }
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("TimeLiner 任务").default_open(true).show(ui, |ui| {
+                                let tasks = self.timeliner_schedule.flatten();
+                                ui.label(format!("任务 {} 个；构件绑定 {}", tasks.len(),
+                                    tasks.iter().map(|task| task.attached_element_keys.len()).sum::<usize>()));
+                                egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                                    for task in tasks.iter().take(300) {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(task.id.as_str()).weak().size(10.0));
+                                            ui.label(task.name.as_str());
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.label(egui::RichText::new(format!("绑定 {}", task.attached_element_keys.len())).weak().size(10.0));
+                                            });
+                                        });
+                                    }
+                                });
                                 for warning in self.timeliner_schedule.warnings.iter().take(5) {
                                     ui.label(egui::RichText::new(format!("⚠ {warning}")).weak().size(10.0));
                                 }
                             });
                             ui.separator();
                         }
-                        1 => {
+                        3 => {
                             egui::CollapsingHeader::new("漫游参数").default_open(true).show(ui, |ui| {
                                 ui.add_sized([ui.available_width() - 4.0, 18.0],
                                     egui::Slider::new(&mut self.walk_speed, 100.0..=6000.0).text("移动速度").suffix(" mm/s"));
                                 ui.label(egui::RichText::new("W/S 前后 · A/D 左右 · Q/E 升降 · Shift 加速 · Esc 退出").weak().size(10.0));
+                            });
+                            ui.separator();
+                        }
+                        4 => {
+                            // 工具·检查 task panel: appearance rule table, rule editor, measure points.
+                            egui::CollapsingHeader::new("外观规则表").default_open(true).show(ui, |ui| {
+                                if self.appearance_profiler.rules.is_empty() {
+                                    ui.label(egui::RichText::new("暂无规则；可在下方新建或导入规则 XML").weak());
+                                }
+                                let mut remove_rule = None;
+                                for (index, rule) in self.appearance_profiler.rules.iter_mut().enumerate() {
+                                    ui.horizontal(|ui| {
+                                        let swatch = Color32::from_rgb(
+                                            (rule.color.r * 255.0).clamp(0.0, 255.0) as u8,
+                                            (rule.color.g * 255.0).clamp(0.0, 255.0) as u8,
+                                            (rule.color.b * 255.0).clamp(0.0, 255.0) as u8);
+                                        if ui.button(if rule.enabled { "◼" } else { "◻" }).on_hover_text("启用/停用规则").clicked() {
+                                            rule.enabled = !rule.enabled;
+                                        }
+                                        ui.label(egui::RichText::new(rule.name.as_str()).color(swatch).size(10.5));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.small_button("×").clicked() { remove_rule = Some(index); }
+                                        });
+                                    });
+                                    ui.add_sized([ui.available_width() - 4.0, 16.0],
+                                        egui::Slider::new(&mut rule.transparency, 0.0..=1.0).text("透明度"));
+                                    ui.label(egui::RichText::new(format!("  条件：{} · {} · 值 {}", 
+                                        rule.condition.category, rule.condition.property, rule.condition.value)).weak().size(10.0));
+                                }
+                                if let Some(index) = remove_rule {
+                                    self.appearance_profiler.rules.remove(index);
+                                }
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new("新建外观规则").default_open(false).show(ui, |ui| {
+                                ui.add_sized([ui.available_width(), 18.0],
+                                    egui::TextEdit::singleline(&mut self.appearance_edit.name).hint_text("规则名称（可留空）"));
+                                ui.horizontal(|ui| {
+                                    ui.label("分类");
+                                    ui.add_sized([ui.available_width() - 34.0, 18.0],
+                                        egui::TextEdit::singleline(&mut self.appearance_edit.category));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("属性");
+                                    ui.add_sized([ui.available_width() - 34.0, 18.0],
+                                        egui::TextEdit::singleline(&mut self.appearance_edit.property));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("条件");
+                                    const OP_LABELS: [&str; 10] = ["等于", "不等于", "包含", "开头为", "结尾为", "通配符", "大于", "小于", "大于等于", "小于等于"];
+                                    let op = (self.appearance_edit.operator as usize).min(OP_LABELS.len() - 1);
+                                    egui::ComboBox::from_id_salt("appearance_edit_op")
+                                        .selected_text(OP_LABELS[op])
+                                        .width(90.0)
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in OP_LABELS.iter().enumerate() {
+                                                ui.selectable_value(&mut self.appearance_edit.operator, value, *label);
+                                            }
+                                        });
+                                    ui.add_sized([ui.available_width() - 4.0, 18.0],
+                                        egui::TextEdit::singleline(&mut self.appearance_edit.value).hint_text("值"));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("颜色");
+                                    for color in [[0.85, 0.25, 0.25], [0.25, 0.55, 0.85], [0.3, 0.75, 0.4], [0.95, 0.7, 0.2], [0.75, 0.75, 0.75]] {
+                                        let swatch = Color32::from_rgb((color[0] * 255.0) as u8, (color[1] * 255.0) as u8, (color[2] * 255.0) as u8);
+                                        if ui.add(egui::Button::new("  ").fill(swatch).min_size(egui::vec2(20.0, 16.0))).clicked() {
+                                            self.appearance_edit.color = color;
+                                        }
+                                    }
+                                });
+                                ui.add_sized([ui.available_width() - 4.0, 16.0],
+                                    egui::Slider::new(&mut self.appearance_edit.transparency, 0.0..=1.0).text("透明度"));
+                                if ui.button("➕ 添加规则").clicked() {
+                                    self.add_appearance_rule_from_editor();
+                                }
+                            });
+                            ui.separator();
+                            egui::CollapsingHeader::new(format!("测量点（{}）", self.measure_points.len())).default_open(true).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if ui.button(if self.measure_pick_mode { "停止取点" } else { "开始取点" }).clicked() {
+                                        self.toggle_measure_pick();
+                                    }
+                                    if ui.button("清空取点").clicked() {
+                                        self.measure_points.clear();
+                                    }
+                                });
+                                for (index, point) in self.measure_points.iter().take(20).enumerate() {
+                                    ui.label(egui::RichText::new(format!("P{}：{:.2}, {:.2}, {:.2}", index + 1, point.x, point.y, point.z)).size(10.5));
+                                }
+                                if self.measure_points.len() > 20 {
+                                    ui.label(egui::RichText::new(format!("另有 {} 个点未显示", self.measure_points.len() - 20)).weak().size(10.0));
+                                }
                             });
                             ui.separator();
                         }
@@ -4801,9 +5604,10 @@ impl eframe::App for MyCadApp {
                         });
                     });
                     ui.separator();
-                    egui::CollapsingHeader::new(format!("碰撞结果（{} 对）", self.clash_pairs.len())).default_open(false).show(ui, |ui| {
+                    if self.ribbon_tab == 1 {
+                    egui::CollapsingHeader::new(format!("碰撞结果（{} 对）", self.clash_pairs.len())).default_open(true).show(ui, |ui| {
                         if self.clash_pairs.is_empty() {
-                            ui.label(egui::RichText::new("暂无结果；请在“协调”页执行碰撞检测").weak());
+                            ui.label(egui::RichText::new("暂无结果；请在“审阅·碰撞”页执行碰撞检测").weak());
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(format!("构件对：{}；接触点：{}", self.clash_pairs.len(),
@@ -4928,6 +5732,7 @@ impl eframe::App for MyCadApp {
                         }
                     });
                     ui.separator();
+                    }
                     egui::CollapsingHeader::new("视点").default_open(true).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.add_sized([ui.available_width() - 78.0, 25.0],
