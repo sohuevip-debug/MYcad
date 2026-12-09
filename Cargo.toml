@@ -18,7 +18,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "c1fe20ab5e2ebfb42907db1955447e5c5ed06570", features = ["source"] }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "46ee649bb41de4c613318100a8722e21a77e13a8", features = ["source"] }
 cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "6c50c122d52092623a090408a03011e08a509414" } # centralized format adapters + canonical IR; one Navifuse consumer
 
 [dependencies]
@@ -36,7 +36,7 @@ coordination = { path = "coordination" }
 serde_json = "1"
 
 [patch.crates-io]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "c1fe20ab5e2ebfb42907db1955447e5c5ed06570" }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "46ee649bb41de4c613318100a8722e21a77e13a8" }
 
 [profile.release]
 opt-level = 3
