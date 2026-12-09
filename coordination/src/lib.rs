@@ -350,11 +350,6 @@ fn triangle_hit(ray:Ray,a:Vec3,b:Vec3,c:Vec3)->Option<(f64,Vec3)>{
     let t=inv*e2.dot(q);if t<=1e-8||!t.is_finite(){return None;}
     Some((t,e1.cross(e2).normalized()))
 }
-fn raycast_model(m:&ModelGeometry<'_>,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
-    let idx=m.indices;for (ti,t) in idx.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
-        if let Some((d,n))=triangle_hit(ray,a,b,c){if d<*best{*best=d;*hit=Some(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
-    }
-}
 fn raycast_model_bvh(m:&ModelGeometry<'_>,bvh:&TriangleBvh,mi:usize,ray:Ray,best:&mut f64,hit:&mut Option<RaycastHit>){
     for ti in bvh.ray_candidates(ray,*best) {
         let base=ti*3;
@@ -376,12 +371,6 @@ fn collect_model_hits_bvh(m:&ModelGeometry<'_>,bvh:&TriangleBvh,mi:usize,ray:Ray
         }
     }
 }
-fn collect_model_hits(m:&ModelGeometry<'_>,mi:usize,ray:Ray,max:f64,out:&mut Vec<RaycastHit>){
-    for (ti,t) in m.indices.chunks_exact(3).enumerate(){let (Some(a),Some(b),Some(c))=(vertex(m,t[0]),vertex(m,t[1]),vertex(m,t[2]))else{continue;};
-        if let Some((d,n))=triangle_hit(ray,a,b,c){if d<=max{out.push(RaycastHit{model_index:mi,triangle_index:ti,distance:d,point:ray.origin+ray.direction*d,normal:n});}}
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DistanceMeasurement { pub distance:f64,pub delta:Vec3,pub horizontal:f64,pub vertical:f64,pub pitch_degrees:f64,pub azimuth_degrees:f64 }
 pub fn measure_distance(a:Vec3,b:Vec3)->DistanceMeasurement{
