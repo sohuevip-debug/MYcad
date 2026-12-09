@@ -3467,7 +3467,7 @@ impl eframe::App for MyCadApp {
                             };
                             match page {
                                 0 => {
-                                    for ( (icon, label, action) ) in [
+                                    for (icon, label, action) in [
                                         ("📂", "打开模型", 0_u8),
                                         ("💾", "保存", 1),
                                         ("📑", "另存为", 2),
