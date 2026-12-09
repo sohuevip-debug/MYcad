@@ -217,7 +217,7 @@ fn closest_points_on_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, 
     let br = b.dot(offset);
     let denom = aa * bb - ab * ab;
     let mut s = if aa == 0.0 || denom <= 0.0 { 0.0 } else { ((ab * br - ar * bb) / denom).clamp(0.0, 1.0) };
-    let mut t = if bb == 0.0 { 0.0 } else { ((ab * s + br) / bb).clamp(0.0, 1.0) };
+    let t = if bb == 0.0 { 0.0 } else { ((ab * s + br) / bb).clamp(0.0, 1.0) };
     s = if aa == 0.0 { 0.0 } else { ((ab * t - ar) / aa).clamp(0.0, 1.0) };
     (a0 + a * s, b0 + b * t)
 }
