@@ -98,7 +98,6 @@ fn parse_date(s:&str)->Option<DateTime<Utc>>{
             .and_then(|d|d.and_hms_opt(0,0,0))
             .map(|d|DateTime::<Utc>::from_naive_utc_and_offset(d,Utc)))
 }
-fn child_text(node:roxmltree::Node<'_, '_>,name:&str)->Option<String>{node.children().find(|n|n.is_element()&&n.tag_name().name()==name).and_then(|n|n.text()).map(str::to_owned)}
 fn child_attr(node:roxmltree::Node<'_, '_>,parent:&str,attribute:&str)->Option<String>{node.children().find(|n|n.is_element()&&n.tag_name().name()==parent).and_then(|n|n.attribute(attribute)).map(str::to_owned)}
 fn read_task(node:roxmltree::Node<'_, '_>,ordinal:&mut usize,warnings:&mut Vec<String>)->Result<TimeLinerTask,String>{
     *ordinal+=1;let id=node.attribute("id").filter(|s|!s.trim().is_empty()).map(str::to_owned).unwrap_or_else(||{let id=format!("task-{}",*ordinal);warnings.push(format!("Task {} missing id; generated {id}",*ordinal));id});
