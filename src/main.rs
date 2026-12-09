@@ -1727,6 +1727,7 @@ impl MyCadApp {
                 point: clash.point,
             })
         }).collect();
+        let clash_contact_count = clashes.len();
         self.clash_pairs = summarize_clash_pairs(&clashes);
         self.clash_contacts = clashes;
         self.selected_clash_pair = None;
@@ -1735,13 +1736,16 @@ impl MyCadApp {
         self.render_dirty = true;
         self.status = format!(
             "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
-            clashes.len(), self.clash_pairs.len(), tolerance_mm
+            clash_contact_count, self.clash_pairs.len(), tolerance_mm
         );
         self.log(self.status.clone());
-        for pair in self.clash_pairs.iter().take(30) {
+        let pair_log_lines: Vec<String> = self.clash_pairs.iter().take(30).map(|pair| {
             let a = self.models.get(pair.model_a).map_or("<构件已失效>", |m| m.name.as_str());
             let b = self.models.get(pair.model_b).map_or("<构件已失效>", |m| m.name.as_str());
-            self.log(format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count));
+            format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count)
+        }).collect();
+        for line in pair_log_lines {
+            self.log(line);
         }
         if self.clash_pairs.len() > 30 {
             self.log(format!("  另有 {} 对构件未展开", self.clash_pairs.len() - 30));
@@ -2247,10 +2251,10 @@ impl MyCadApp {
             self.selected_face = None;
             self.selected_edge = None;
             self.status = "模型漫游：W/S 前进后退，A/D 左右移动，Q/E 升降，鼠标左键转头".into();
-            self.log("进入模型漫游模式（单位：mm）".into());
+            self.log("进入模型漫游模式（单位：mm）");
         } else {
             self.status = "已退出模型漫游".into();
-            self.log("退出模型漫游模式".into());
+            self.log("退出模型漫游模式");
         }
         self.walk_mode = enabled;
         self.render_dirty = true;
@@ -2943,7 +2947,7 @@ impl MyCadApp {
                 visible_faces.sort_by(|a,b| a.0.total_cmp(&b.0));
                 for (_, face_index, polygon) in &visible_faces {
                     let (_, _, label) = faces[*face_index];
-                    let fill = match *label {
+                    let fill = match label {
                         "+Z" => Color32::from_rgb(105, 139, 177),
                         "-Z" => Color32::from_rgb(62, 78, 96),
                         "+X" | "-X" => Color32::from_rgb(69, 105, 143),
@@ -2956,7 +2960,7 @@ impl MyCadApp {
                     let label_center = polygon.iter().fold(Vec2::ZERO, |sum,p| sum + p.to_vec2()) / 4.0;
                     painter.text(
                         Pos2::new(label_center.x, label_center.y), egui::Align2::CENTER_CENTER,
-                        *label, egui::FontId::proportional(10.0), Color32::WHITE,
+                        label, egui::FontId::proportional(10.0), Color32::WHITE,
                     );
                 }
                 let edges: [(usize,usize);12] = [
@@ -3301,10 +3305,12 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
         }
     }
     ctx.set_visuals(visuals);
-    ctx.style_mut(|style| {
-        style.spacing.item_spacing = Vec2::new(7.0, 5.0);
-        style.spacing.button_padding = Vec2::new(9.0, 5.0);
-    });
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        ctx.style_mut_of(theme, |style| {
+            style.spacing.item_spacing = Vec2::new(7.0, 5.0);
+            style.spacing.button_padding = Vec2::new(9.0, 5.0);
+        });
+    }
 }
 
 impl eframe::App for MyCadApp {
