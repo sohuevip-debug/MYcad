@@ -28,6 +28,43 @@ use coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, 
 use coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
 
 
+/// Apply an IR placed-instance transform to a local OCCT solid for STEP export.
+/// STEP output is millimetre-based here; unsupported affine transforms are rejected
+/// instead of silently exporting local-space or distorted geometry.
+fn place_ir_solid_for_step(solid: &Solid, exact: &ConsumedExactGeometry) -> Result<Solid, String> {
+    let unit_scale = exact.unit_scale_to_mm
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or_else(|| format!("Geometry {:?} has unknown/invalid units; STEP export would require guessing.", exact.geometry_id))?;
+    let matrix = cadrum::DMat4::from_scale(cadrum::DVec3::splat(unit_scale))
+        * cadrum::DMat4::from_cols_array(&exact.world_transform.matrix);
+    if !matrix.is_finite() {
+        return Err(format!("Geometry {:?} has a non-finite placement matrix.", exact.geometry_id));
+    }
+    let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+    if !scale.is_finite() || !rotation.is_finite() || !translation.is_finite() || scale.min_element() <= 0.0 {
+        return Err(format!("Geometry {:?} has a reflected or invalid affine placement; STEP export was stopped.", exact.geometry_id));
+    }
+    let tolerance = scale.abs().max_element().max(1.0) * 1.0e-9;
+    if (scale.x - scale.y).abs() > tolerance || (scale.x - scale.z).abs() > tolerance {
+        return Err(format!("Geometry {:?} uses non-uniform scale; cadrum Solid cannot safely represent it for STEP export.", exact.geometry_id));
+    }
+    let recomposed = cadrum::DMat4::from_scale_rotation_translation(scale, rotation, translation);
+    let original = matrix.to_cols_array();
+    let rebuilt = recomposed.to_cols_array();
+    let error = original.iter().zip(rebuilt.iter()).map(|(a, b)| (a - b).abs()).fold(0.0_f64, f64::max);
+    let magnitude = original.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
+    if error > 1.0e-8 * magnitude {
+        return Err(format!("Geometry {:?} has shear or a non-decomposable affine placement; STEP export was stopped.", exact.geometry_id));
+    }
+    let mut placed = if (scale.x - 1.0).abs() > 1.0e-12 {
+        solid.scale(DVec3::ZERO, scale.x)
+    } else { solid.clone() };
+    let (axis, angle) = rotation.to_axis_angle();
+    if angle.abs() > 1.0e-12 { placed = placed.rotate(DVec3::ZERO, axis, angle); }
+    if translation.length_squared() > 1.0e-24 { placed = placed.translate(translation); }
+    Ok(placed)
+}
+
 fn startup_log(message: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("Navifuse-startup.log");
@@ -2097,6 +2134,11 @@ impl MyCadApp {
             return;
         }
         let source_brep = self.source_brep.clone();
+        let ir_export = self.ir_document.is_some();
+        let exact_geometries = self.ir_exact_geometries.iter()
+            .filter_map(|exact| exact.viewport_model_index.map(|index| (index, exact)))
+            .collect::<Vec<_>>();
+        let model_solids = self.ir_model_solids.clone();
         let fallback_solids: Vec<Solid> = self.models.iter()
             .filter_map(|item| item.solid.as_ref().cloned())
             .collect();
@@ -2107,6 +2149,18 @@ impl MyCadApp {
                     let mut cursor = Cursor::new(brep.as_slice());
                     Solid::read_brep(&mut cursor)
                         .map_err(|e| format!("保存前恢复 BREP 失败：{e:?}"))?
+                } else if ir_export {
+                    let mut placed_solids = Vec::new();
+                    for (model_index, exact) in exact_geometries {
+                        let Some(solids) = model_solids.get(model_index) else { continue };
+                        for solid in solids {
+                            placed_solids.push(place_ir_solid_for_step(solid, exact)?);
+                        }
+                    }
+                    if placed_solids.is_empty() {
+                        return Err("当前 IR 文档没有可导出的 OCCT 精确实体；不会用显示网格冒充 B-Rep。".into());
+                    }
+                    placed_solids
                 } else {
                     fallback_solids
                 };
