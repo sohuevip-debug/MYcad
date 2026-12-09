@@ -1044,17 +1044,27 @@ fn point_in_triangle_3d(p:Vec3,t:&[Vec3;3],tol:f64)->bool{
     let n=(t[1]-t[0]).cross(t[2]-t[0]);let nn=n.length();
     if nn<1e-12 {return false;}
     if ((p-t[0]).dot(n)).abs()>tol*nn {return false;}
-    let inside=|x:Vec3,y:Vec3|((y-x).cross(p-x)).dot(n)>=-tol*nn;
+    let inside=|x:Vec3,y:Vec3|{
+        let e=y-x;
+        // (y-x)×(p-x)·n = |n|·|e|·s where s is the signed in-plane distance
+        // from p to the edge line. Scaling the threshold by |e| keeps the
+        // boundary band `tol` wide in world units regardless of triangle size;
+        // without it the effective band is tol/|e| (too tight for large
+        // triangles, too loose for small ones).
+        (e.cross(p-x)).dot(n)>=-tol*e.length()*nn
+    };
     inside(t[0],t[1])&&inside(t[1],t[2])&&inside(t[2],t[0])
 }
 /// Tolerant segment/triangle overlap for degenerate-triangle SAT fallbacks.
 /// Covers endpoints inside, proper piercing, and the coplanar-parallel case.
 fn segment_hits_triangle(p0:Vec3,p1:Vec3,t:&[Vec3;3],tol:f64)->bool{
     if point_in_triangle_3d(p0,t,tol)||point_in_triangle_3d(p1,t,tol){return true;}
-    let d=p1-p0;let n=(t[1]-t[0]).cross(t[2]-t[0]);let nn=n.length();
-    if nn<1e-12 {return false;}
+    let d=p1-p0;let dl=d.length();
+    let n=(t[1]-t[0]).cross(t[2]-t[0]);let nn=n.length();
+    if nn<1e-12||dl<1e-12 {return false;}
     let denom=d.dot(n);
-    if denom.abs()<1e-12*nn {
+    // Angle-based parallel test (denom/(|d|·|n|)) so it is independent of scale.
+    if denom.abs()<1e-12*nn*dl {
         // Parallel to the plane: only a coplanar overlap counts; the in-plane
         // axes (plane normal x segment direction, normal x triangle edges) decide.
         if ((p0-t[0]).dot(n)).abs()>tol*nn {return false;}
@@ -1067,7 +1077,10 @@ fn segment_hits_triangle(p0:Vec3,p1:Vec3,t:&[Vec3;3],tol:f64)->bool{
         return true;
     }
     let u=((t[0]-p0).dot(n))/denom;
-    if !(-tol..=1.0+tol).contains(&u){return false;}
+    // u is a segment parameter: a world-space tolerance of `tol` past either
+    // endpoint corresponds to tol/|d| in parameter space, not `tol`.
+    let utol=tol/dl;
+    if !(-utol..=1.0+utol).contains(&u){return false;}
     point_in_triangle_3d(p0+d*u,t,tol)
 }
 fn degenerate_edges(t:&[Vec3;3])->Vec<(Vec3,Vec3)>{
@@ -1368,6 +1381,33 @@ mod compatibility_tests {
         let a=[Vec3::new(0.25,0.25,-1.0),Vec3::new(0.25,0.25,1.0),Vec3::new(0.25,0.25,0.0)];
         let b=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
         assert!(triangles_intersect(a,b,1e-8));
+    }
+    #[test] fn degenerate_point_within_tolerance_of_huge_triangle_edge(){
+        // The boundary band must stay `tol` wide in world units: a point 0.005
+        // outside a 100000-long edge with tol=0.01 used to be rejected because
+        // the edge threshold was not scaled by the edge length.
+        let t=[Vec3::ZERO,Vec3::new(100000.0,0.0,0.0),Vec3::new(0.0,100000.0,0.0)];
+        let d=[Vec3::new(0.0,-0.005,0.0),Vec3::new(0.0,-0.005,0.0),Vec3::new(0.0,-0.005,0.0)];
+        assert!(triangles_intersect(d,t,0.01));
+    }
+    #[test] fn tiny_triangle_rejects_point_far_beyond_tolerance(){
+        // Conversely, a tiny triangle (edge 1e-5) must not swallow a point 1.0
+        // away: the old threshold inflated the band to tol/|edge| = 1000.
+        let t=[Vec3::ZERO,Vec3::new(1e-5,0.0,0.0),Vec3::new(0.0,1e-5,0.0)];
+        let d=[Vec3::new(1.0,-1.0,0.0),Vec3::new(1.0,-1.0,0.0),Vec3::new(1.0,-1.0,0.0)];
+        assert!(!triangles_intersect(d,t,0.01));
+    }
+    #[test] fn long_segment_pierce_beyond_endpoint_respects_world_tolerance(){
+        // A 100-long segment whose plane crossing lands 0.5 past its end
+        // (beyond tol=0.01) must miss: the old `u` window of ±tol in parameter
+        // space accepted crossings up to tol*|d| = 1.0 past the endpoint.
+        let t=[Vec3::ZERO,Vec3::new(1.0,0.0,0.0),Vec3::new(0.0,1.0,0.0)];
+        let miss=[Vec3::new(0.25,0.25,-100.5),Vec3::new(0.25,0.25,-0.5),Vec3::new(0.25,0.25,-0.5)];
+        assert!(!triangles_intersect(miss,t,0.01));
+        // Same shape with the crossing only 0.005 past the end (within tol)
+        // must still hit.
+        let hit=[Vec3::new(0.25,0.25,-100.005),Vec3::new(0.25,0.25,-0.005),Vec3::new(0.25,0.25,-0.005)];
+        assert!(triangles_intersect(hit,t,0.01));
     }
     #[test] fn degenerate_segments_crossing_report_clash(){
         let a=[Vec3::new(-1.0,0.0,0.0),Vec3::new(1.0,0.0,0.0),Vec3::ZERO];

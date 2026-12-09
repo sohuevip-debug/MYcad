@@ -115,40 +115,48 @@ impl GridSystem {
         self.add_line(GridLine::new(name, start, end, elevation, Some(system)))
     }
 
+    /// Pairwise XY crossings keyed by the original line indices. Filtering must
+    /// use these indices, not the names: duplicate axis names are legal and a
+    /// name-based re-lookup would validate against the wrong segment.
+    fn line_pair_crossings(&self) -> Vec<(usize, usize, Vec3)> {
+        let mut result = Vec::new();
+        for i in 0..self.lines.len() {
+            for j in (i + 1)..self.lines.len() {
+                if let Some(pt) = self.lines[i].intersect_2d(&self.lines[j]) {
+                    result.push((i, j, pt));
+                }
+            }
+        }
+        result
+    }
+
     /// XY grid nodes: crossings that fall on **both finite axis segments**.
     /// Navisworks draws grid axes as finite segments between end bubbles, so a
     /// crossing of the extended lines outside the drawn axes is not a grid node.
     /// Use [`GridSystem::intersections_extended`] for infinite-line semantics.
     pub fn intersections(&self) -> Vec<GridIntersection> {
-        self.intersections_extended().into_iter().filter(|ix| {
-            let l1 = self.lines.iter().find(|l| l.name == ix.line1_name);
-            let l2 = self.lines.iter().find(|l| l.name == ix.line2_name);
-            match (l1, l2) {
-                (Some(l1), Some(l2)) => {
-                    let tol = 1.0e-6 + 1.0e-6 * (l1.length() + l2.length());
-                    l1.segment_contains_2d(ix.point, tol) && l2.segment_contains_2d(ix.point, tol)
-                }
-                _ => true,
-            }
+        self.line_pair_crossings().into_iter().filter_map(|(i, j, pt)| {
+            let (l1, l2) = (&self.lines[i], &self.lines[j]);
+            let tol = 1.0e-6 + 1.0e-6 * (l1.length() + l2.length());
+            (l1.segment_contains_2d(pt, tol) && l2.segment_contains_2d(pt, tol)).then(|| GridIntersection {
+                line1_name: l1.name.clone(), line2_name: l2.name.clone(),
+                point: pt,
+                system_name: l1.system_name.clone().or_else(|| Some(self.name.clone())),
+            })
         }).collect()
     }
 
     /// Crossings of the extended (infinite) axis lines, regardless of whether
     /// they fall within the drawn segments.
     pub fn intersections_extended(&self) -> Vec<GridIntersection> {
-        let mut result = Vec::new();
-        for i in 0..self.lines.len() {
-            for j in (i + 1)..self.lines.len() {
-                let (l1, l2) = (&self.lines[i], &self.lines[j]);
-                if let Some(pt) = l1.intersect_2d(l2) {
-                    result.push(GridIntersection {
-                        line1_name: l1.name.clone(), line2_name: l2.name.clone(),
-                        point: pt, system_name: l1.system_name.clone().or_else(|| Some(self.name.clone())),
-                    });
-                }
+        self.line_pair_crossings().into_iter().map(|(i, j, pt)| {
+            let (l1, l2) = (&self.lines[i], &self.lines[j]);
+            GridIntersection {
+                line1_name: l1.name.clone(), line2_name: l2.name.clone(),
+                point: pt,
+                system_name: l1.system_name.clone().or_else(|| Some(self.name.clone())),
             }
-        }
-        result
+        }).collect()
     }
 
     /// Nearest grid line by horizontal distance; returns (index, distance).
@@ -349,5 +357,23 @@ mod tests {
         g.add("3", Vec3::new(0.0, 20.0, 0.0), Vec3::new(10.0, 20.0, 0.0), 0.0);
         assert_eq!(g.intersections().len(), 0);
         assert_eq!(g.intersections_extended().len(), 1);
+    }
+    #[test]
+    fn intersections_filter_uses_original_indices_for_duplicate_names() {
+        // Duplicate axis names are legal. The second "A" contains the crossing
+        // at (0, 5); a name-based re-lookup would validate against the first
+        // (short) "A" and wrongly drop it.
+        let mut g = GridSystem::new("Grids");
+        g.add("A", Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 0.0);
+        g.add("B", Vec3::new(-5.0, 5.0, 0.0), Vec3::new(5.0, 5.0, 0.0), 0.0);
+        g.add("A", Vec3::new(0.0, 4.0, 0.0), Vec3::new(0.0, 6.0, 0.0), 0.0);
+        let ix = g.intersections();
+        // B × first "A" crosses at (0, 5) but outside its segment -> dropped.
+        // B × second "A" crosses at (0, 5) within both segments -> kept.
+        assert_eq!(ix.len(), 1);
+        assert!((ix[0].point.x - 0.0).abs() < 1e-9);
+        assert!((ix[0].point.y - 5.0).abs() < 1e-9);
+        assert_eq!(ix[0].line1_name, "B");
+        assert_eq!(ix[0].line2_name, "A");
     }
 }

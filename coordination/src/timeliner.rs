@@ -72,8 +72,13 @@ impl TimeLinerSchedule {
         }
         let mut count=0;visit(&mut self.tasks,models,&mut count);count
     }
+    /// Overall schedule progress as the fraction of the effective simulation
+    /// window elapsed. Uses each task's actual dates when present, matching
+    /// [`TimeLinerTask::state_at`]; planned dates are the fallback.
     pub fn progress_at(&self,when:DateTime<Utc>)->f64{
-        let tasks=self.flatten();let starts=tasks.iter().filter_map(|t|parse_date(&t.planned_start)).collect::<Vec<_>>();let ends=tasks.iter().filter_map(|t|parse_date(&t.planned_end)).collect::<Vec<_>>();
+        let tasks=self.flatten();
+        let starts=tasks.iter().filter_map(|t|parse_date(t.actual_start.as_deref().unwrap_or(t.planned_start.as_str()))).collect::<Vec<_>>();
+        let ends=tasks.iter().filter_map(|t|parse_date(t.actual_end.as_deref().unwrap_or(t.planned_end.as_str()))).collect::<Vec<_>>();
         let (Some(start),Some(end))=(starts.into_iter().min(),ends.into_iter().max())else{return 0.0;};
         let total=(end-start).num_milliseconds();
         if total<=0{return 0.0;}
@@ -144,6 +149,16 @@ mod tests{
         let xml=r#"<exchange name="Ship"><tasks><task id="A" name="Block A" type="Construct" progress="0.5"><planned start="2026-01-01T00:00:00Z" end="2026-02-01T00:00:00Z"/><elementKeys><key>rvm:123</key></elementKeys><tasks><task id="A1" name="Weld" type="Temporary"><planned start="2026-01-02T00:00:00Z" end="2026-01-03T00:00:00Z"/></task></tasks></task></tasks></exchange>"#;
         let s=TimeLinerSchedule::read_navisworks_xml(xml).unwrap();assert_eq!(s.tasks[0].children[0].id,"A1");assert_eq!(s.tasks[0].attached_element_keys[0],"rvm:123");
         let written=s.write_navisworks_xml();let reread=TimeLinerSchedule::read_navisworks_xml(&written).unwrap();assert_eq!(s,reread);
+    }
+    #[test]fn progress_at_matches_state_at_actual_dates(){
+        let task=TimeLinerTask{id:"T1".into(),name:"Beam".into(),task_type:TaskType::Construct,planned_start:"2026-01-01T00:00:00Z".into(),planned_end:"2026-03-01T00:00:00Z".into(),actual_start:Some("2026-01-01T00:00:00Z".into()),actual_end:Some("2026-02-01T00:00:00Z".into()),planned_cost:None,actual_cost:None,progress:0.,selection_set:None,attached_node_ids:vec![],attached_element_keys:vec![],children:vec![]};
+        let schedule=TimeLinerSchedule{name:"S".into(),tasks:vec![task],warnings:vec![]};
+        let mid=parse_date("2026-02-15T00:00:00Z").unwrap();
+        // Actual dates: the task finished 2026-02-01, so progress is 1.0 and
+        // the state is Completed. Planned-only math would report 45/59 ~ 0.76
+        // with an InProgress state, disagreeing with state_at.
+        assert_eq!(schedule.progress_at(mid),1.0);
+        assert_eq!(schedule.tasks[0].state_at(mid),SimulationState::Completed);
     }
 }
 
