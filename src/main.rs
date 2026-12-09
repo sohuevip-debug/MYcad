@@ -3325,7 +3325,7 @@ impl eframe::App for MyCadApp {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Navifuse").strong().size(15.0));
                         ui.separator();
-                        for (index, label) in ["文件", "校审", "协同", "漫游", "视图", "导出"].iter().enumerate() {
+                        for (index, label) in ["文件", "视图", "校审", "漫游", "分析", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let response = ui.add_sized(
                                 [64.0, 29.0],
@@ -3346,7 +3346,13 @@ impl eframe::App for MyCadApp {
                                     }
                                 });
                             ui.separator();
-                            ui.label(egui::RichText::new("工程协同工作台").weak().size(11.0));
+                            let filename = self.current_file.as_ref()
+                                .and_then(|path| path.file_name())
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("未加载文件");
+                            ui.add_sized([220.0, 26.0],
+                                egui::Label::new(egui::RichText::new(filename).weak().size(11.0)).truncate());
+
                         });
                     });
                 });
@@ -3357,7 +3363,16 @@ impl eframe::App for MyCadApp {
                 .show(ui, |ui| {
                     egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            match self.ribbon_tab {
+                            let page = match self.ribbon_tab {
+                                0 => 0, // 文件
+                                1 => 4, // 视图
+                                2 => 1, // 校审
+                                3 => 3, // 漫游
+                                4 => 2, // 分析
+                                5 => 5, // 导出
+                                _ => 6, // 帮助
+                            };
+                            match page {
                                 0 => {
                                     ui.vertical_centered(|ui| {
                                         if ui.add_sized([88.0, 45.0], egui::Button::new("📂\n打开模型"))
@@ -3369,8 +3384,14 @@ impl eframe::App for MyCadApp {
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
                                         if ui.add_sized([78.0, 45.0], egui::Button::new("💾\n保存"))
-                                            .on_hover_text("保存当前 STEP 模型").clicked() { self.save_step(); }
+                                            .on_hover_text("保存当前模型").clicked() { self.save_step(); }
                                         ui.label(egui::RichText::new("文件").size(10.0).weak());
+                                    });
+                                    ui.separator();
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([78.0, 45.0], egui::Button::new("另存为"))
+                                            .on_hover_text("将当前模型另存为 STEP 文件").clicked() { self.save_step_as(); }
+                                        ui.label(egui::RichText::new("另存").size(10.0).weak());
                                     });
                                     ui.separator();
                                     ui.vertical_centered(|ui| {
@@ -3488,7 +3509,7 @@ impl eframe::App for MyCadApp {
                                     }
                                     if ui.add_sized([112.0, 42.0], egui::Button::new("Home / 适合窗口")).clicked() { self.fit_all(); }
                                 }
-                                _ => {
+                                5 => {
                                     let exports = [
                                         ("OBJ", "OBJ"), ("GLB", "GLB"), ("HTML", "HTML"),
                                         ("IFC4", "IFC"), ("BCF", "BCF"),
@@ -3513,13 +3534,16 @@ impl eframe::App for MyCadApp {
                                     }
                                 }
                             }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let filename = self.current_file.as_ref()
-                                    .and_then(|path| path.file_name())
-                                    .and_then(|name| name.to_str())
-                                    .unwrap_or("未加载模型");
-                                ui.label(egui::RichText::new(filename).weak().size(10.0));
-                            });
+                            if page == 6 {
+                                ui.vertical_centered(|ui| {
+                                    ui.heading("Navifuse");
+                                    ui.label("工程模型查看、校审与协同分析");
+                                    ui.label("帮助与版本信息");
+                                    if ui.button("查看运行日志").clicked() {
+                                        self.show_console = !self.show_console;
+                                    }
+                                });
+                            }
                         });
                     });
                 });
@@ -3554,9 +3578,9 @@ impl eframe::App for MyCadApp {
         }
 
         egui::Panel::left("model_tree")
-            .default_size(278.0)
-            .min_size(205.0)
-            .max_size(440.0)
+            .default_size(230.0)
+            .min_size(150.0)
+            .max_size(360.0)
             .resizable(true)
             .show(ui, |ui| {
                 // Use the panel's actual width; do not constrain the splitter's content.
