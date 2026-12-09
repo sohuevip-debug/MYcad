@@ -3531,6 +3531,15 @@ impl eframe::App for MyCadApp {
                                     }
                                 }
                                 2 => {
+                                    // Matrix command is deliberately placed before the basic clash check.
+                                    ui.vertical_centered(|ui| {
+                                        if ui.add_sized([88.0, 45.0], egui::Button::new("▦\n碰撞矩阵"))
+                                            .on_hover_text("按专业矩阵执行构件碰撞分析；结果显示在右侧“碰撞矩阵与分组”").clicked() {
+                                            self.analyze_clash_matrix();
+                                        }
+                                        ui.label(egui::RichText::new("矩阵").size(10.0).weak());
+                                    });
+                                    ui.separator();
                                     ui.vertical_centered(|ui| {
                                         if ui.add_sized([88.0, 45.0], egui::Button::new("碰撞检测"))
                                             .on_hover_text("执行当前模型三角面级硬碰撞检测").clicked() {
@@ -3549,13 +3558,6 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ui.vertical_centered(|ui| {
-                                        if ui.add_sized([150.0, 48.0], egui::Button::new("▦\n执行碰撞矩阵"))
-                                            .on_hover_text("按专业矩阵执行碰撞检测；完成后在右侧“碰撞矩阵与分组”查看结果").clicked() {
-                                            self.analyze_clash_matrix();
-                                        }
-                                        ui.label(egui::RichText::new("碰撞矩阵").size(10.0).weak());
-                                    });
                                     for (label, action) in [("碰撞分组", 0_u8), ("设为基线", 1), ("版本比较", 2), ("时间轴导入", 3)] {
                                         if ui.add_sized([82.0, 45.0], egui::Button::new(label)).clicked() {
                                             match action {
