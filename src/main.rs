@@ -810,6 +810,10 @@ struct MyCadApp {
     /// Retain the validated source-neutral document for properties, topology and future OCCT consumers.
     ir_document: Option<Arc<Document>>,
     ir_model_refs: Vec<ConsumedModelRef>,
+    /// All exact OCCT solids bound to each placed viewport model, in geometry-local coordinates.
+    /// ModelItem::solid remains the primary-solid compatibility handle; this collection prevents
+    /// additional solids in a multi-solid GeometryId from being discarded by the frontend.
+    ir_model_solids: Vec<Vec<Solid>>,
     /// Placed B-Rep/Hybrid references emitted by the single IR consumer.
     /// Exact topology itself remains in ir_document and is resolved by GeometryId.
     ir_exact_geometries: Vec<ConsumedExactGeometry>,
@@ -888,6 +892,7 @@ impl MyCadApp {
             source_brep: None,
             ir_document: None,
             ir_model_refs: Vec::new(),
+            ir_model_solids: Vec::new(),
             ir_exact_geometries: Vec::new(),
             dirty_models: Vec::new(),
             gpu_dirty_models: Vec::new(),
@@ -1292,6 +1297,7 @@ impl MyCadApp {
                         self.source_brep = None;
                         self.ir_document = None;
                         self.ir_model_refs.clear();
+                        self.ir_model_solids.clear();
                         self.ir_exact_geometries.clear();
                         self.dirty_models.clear();
                         self.gpu_dirty_models.clear();
@@ -1434,12 +1440,17 @@ impl MyCadApp {
                             }
                         }
                         self.face_details_by_model = vec![Vec::new(); self.models.len()];
+                        self.ir_model_solids = vec![Vec::new(); self.models.len()];
                         for exact in &self.ir_exact_geometries {
                             let Some(model_index) = exact.viewport_model_index else { continue };
                             let Some(solids) = solids_by_geometry.get(&exact.geometry_id) else { continue };
                             let Some(primary_solid) = solids.first() else { continue };
                             let Some(model) = self.models.get_mut(model_index) else { continue };
+                            // Keep the legacy single-solid handle for existing tools, but also
+                            // bind the complete solid set so compound/multi-solid definitions
+                            // remain available to frontend selection and downstream operations.
                             model.solid = Some(primary_solid.clone());
+                            self.ir_model_solids[model_index] = solids.clone();
                             self.face_details_by_model[model_index] = solids.iter()
                                 .flat_map(|solid| solid.iter_face().map(|face| (face.id(), FaceInfo {
                                     area: face.area(),
