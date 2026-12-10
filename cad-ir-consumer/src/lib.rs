@@ -1075,6 +1075,40 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
+/// True when a Parametric geometry is only the exact/native representation of
+/// another geometry that already carries a display tessellation. RVM emits one
+/// tessellated triangle mesh plus one analytic Parametric record per PRIM and
+/// links them with a `GeometryRepresentation` relationship
+/// (`display_tessellation` -> mesh, `native_definition` -> parametric). Rendering
+/// both draws every primitive twice; the OCCT reconstruction of the parametric
+/// copy is also a common source of spurious oversized solids (the "white board").
+/// In that case the viewport uses the tessellation and the parametric stays in
+/// the exact-geometry hand-off for STEP/B-Rep export only.
+fn has_display_tessellation_partner(document: &Document, geometry_id: GeometryId) -> bool {
+    document.relationships.iter().any(|relationship| {
+        if relationship.kind != RelationshipKind::GeometryRepresentation {
+            return false;
+        }
+        let parametric_side = relationship.endpoints.iter().any(|endpoint| {
+            endpoint.role == "native_definition"
+                && matches!(endpoint.target, RelationshipTarget::Geometry(id) if id == geometry_id)
+        });
+        if !parametric_side {
+            return false;
+        }
+        relationship.endpoints.iter().any(|endpoint| {
+            if endpoint.role != "display_tessellation" {
+                return false;
+            }
+            match endpoint.target {
+                RelationshipTarget::Geometry(mesh_id) => document.geometries.get(&mesh_id)
+                    .is_some_and(|geometry| geometry.data.mesh().is_some()),
+                _ => false,
+            }
+        })
+    })
+}
+
 fn materialize_mesh(
     document: &Document,
     geometry_id: GeometryId,
@@ -1089,6 +1123,14 @@ fn materialize_mesh(
         return None;
     };
     let Some(source_mesh) = geometry.data.mesh() else {
+        // A parametric record that has an explicit display tessellation is the
+        // exact definition of an already-visible mesh. Do not reconstruct and
+        // render it a second time (double geometry / oversized OCCT artefacts).
+        if matches!(geometry.data, GeometryData::Parametric(_))
+            && has_display_tessellation_partner(document, geometry_id)
+        {
+            return None;
+        }
         if let Some(mesh) = materialize_exact_geometry_mesh(
             document, geometry_id, world_transform, occt_solids_cache,
             occt_restore_attempted, occt_mesh_cache, scene, &material_for_triangle,
