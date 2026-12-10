@@ -1075,6 +1075,21 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
+/// PDMS RVM exports frequently have no COLR table at all. In that case the
+/// material code resolves through the standard PDMS palette, where code 1 is
+/// "Black" (0x000000). Keeping that literal value in the viewport renders an
+/// entire plant as an unreadable silhouette. The IR material stays faithful to
+/// the source; only the viewport color is lifted to a neutral engineering grey.
+fn viewport_color(document: &Document, linear: [f32; 3]) -> [f32; 3] {
+    if document.source.format == SourceFormat::Rvm
+        && linear.iter().all(|channel| *channel <= 0.015)
+    {
+        // sRGB ~= 0x60666e after the shader's ambient term.
+        return [0.115, 0.125, 0.14];
+    }
+    linear
+}
+
 /// True when a Parametric geometry is only the exact/native representation of
 /// another geometry that already carries a display tessellation. RVM emits one
 /// tessellated triangle mesh plus one analytic Parametric record per PRIM and
@@ -1227,6 +1242,7 @@ fn materialize_mesh(
                 linear[channel] *= average as f32;
             }
         }
+        let linear = viewport_color(document, linear);
         let face_id = face_ids[triangle_index];
         colormap.insert(face_id, Color {
             r: linear_to_srgb(linear[0]),
@@ -1390,10 +1406,14 @@ fn materialize_exact_geometry_mesh(
         if let Some(material) = material_for_triangle(triangle_index)
             .and_then(|id| document.materials.get(&id))
         {
+            let linear = viewport_color(
+                document,
+                [material.base_color[0], material.base_color[1], material.base_color[2]],
+            );
             colormap.insert(*face_id, Color {
-                r: material.base_color[0],
-                g: material.base_color[1],
-                b: material.base_color[2],
+                r: linear_to_srgb(linear[0]),
+                g: linear_to_srgb(linear[1]),
+                b: linear_to_srgb(linear[2]),
             });
         }
     }
