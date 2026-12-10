@@ -8,3 +8,4 @@ description = "The single format-neutral cad-IR consumer for Navifuse"
 [dependencies]
 cadrum = { workspace = true }
 cad-ir = { workspace = true }
+rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "5e3f660d74dd19eadf4b313c045b3f665d8a4ece" }

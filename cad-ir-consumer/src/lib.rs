@@ -500,7 +500,8 @@ fn ensure_parametric_geometry_restored(
 
 /// The cadrum constructors create local primitives; the IR's origin/axis and
 /// local affine transform are applied before the occurrence placement.
-fn reconstruct_parametric_solids(
+/// Public so diagnostic examples can exercise this path per geometry.
+pub fn reconstruct_parametric_solids(
     parametric: &cad_ir::ParametricGeometry,
 ) -> Result<Vec<Solid>, String> {
     use cad_ir::{ParametricBooleanOperation as BooleanOp, ParametricGeometryKind as Kind};
