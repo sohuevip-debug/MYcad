@@ -4419,7 +4419,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "碰撞", "协同·4D", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
+                        for (index, label) in ["文件", "碰撞", "协同", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([104.0, 29.0],
@@ -4459,7 +4459,7 @@ impl eframe::App for MyCadApp {
                     egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Tab order follows the NwcIO Compatibility work domains:
-                            // 文件 / 碰撞 / 协同·4D / 视图 / 工具·检查 / 导出 / 帮助.
+                            // 文件 / 碰撞 / 协同 / 视图 / 工具·检查 / 导出 / 帮助.
                             // Only commands and a few high-frequency compact values live here;
                             // detailed parameters live in the contextual task panel on the right.
                             match self.ribbon_tab {
@@ -4614,7 +4614,7 @@ impl eframe::App for MyCadApp {
                                     });
                                 }
                                 2 => {
-                                    // 协同·4D — baseline / version diff / TimeLiner / viewpoints.
+                                    // 协同 — baseline / version diff / TimeLiner / viewpoints.
                                     // Compare options and the four diff lists live in the task panel.
                                     ribbon_group(ui, "版本", 228.0, |ui| {
                                         ui.horizontal(|ui| {
@@ -4630,11 +4630,11 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "差异", 228.0, |ui| {
+                                    ribbon_group(ui, "差异", 300.0, |ui| {
                                         ui.horizontal(|ui| {
                                             for (index, label) in [(1, "新增"), (2, "删除"), (3, "修改"), (4, "未变")] {
-                                                if ui.selectable_label(self.revision_diff_view == index, label)
-                                                    .on_hover_text(format!("差异列表只看{label}")).clicked() {
+                                                let icon = if self.revision_diff_view == index { "✓" } else { " " };
+                                                if ribbon_button(ui, &format!("{icon}\n{label}"), [68.0, 45.0], &format!("差异列表只看{label}")) {
                                                     self.revision_diff_view = if self.revision_diff_view == index { 0 } else { index };
                                                 }
                                             }
@@ -4649,31 +4649,19 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "计划", 228.0, |ui| {
+                                    ribbon_group(ui, "计划", 156.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.menu_button("📥 导入计划", |ui| {
-                                                if ui.selectable_label(false, "Navisworks / MS Project XML").clicked() {
-                                                    self.import_timeliner();
-                                                    ui.close();
-                                                }
-                                                if ui.selectable_label(false, "Primavera P6 XER").clicked() {
-                                                    self.import_timeliner();
-                                                    ui.close();
-                                                }
-                                                if ui.selectable_label(false, "CSV").clicked() {
-                                                    self.import_timeliner();
-                                                    ui.close();
-                                                }
-                                            }).response.on_hover_text("导入 TimeLiner 计划（按文件扩展名识别格式）");
+                                            if ribbon_button(ui, "📥\n导入计划", [68.0, 45.0], "导入 TimeLiner 计划（按文件扩展名识别格式）") {
+                                                self.import_timeliner();
+                                            }
                                             if ribbon_button(ui, "🔗\n自动关联", [68.0, 45.0], "按名称/层级将任务自动绑定到构件") {
                                                 self.auto_link_timeliner();
                                             }
-                                            if ribbon_button(ui, "❌\n清空关联", [68.0, 45.0], "清空全部任务的构件绑定") {
-                                                self.clear_timeliner_links();
-                                            }
                                         });
                                         ui.horizontal(|ui| {
-                                            ui.menu_button("📤 导出计划", |ui| {
+                                            let (export_resp, _menu) = egui::MenuButton::from_button(
+                                                egui::Button::new("📤\n导出计划").min_size(egui::vec2(68.0, 45.0)),
+                                            ).ui(ui, |ui| {
                                                 for (format, label) in [
                                                     ("Navisworks XML", "Navisworks TimeLiner XML"),
                                                     ("MS Project XML", "MS Project XML"),
@@ -4686,6 +4674,10 @@ impl eframe::App for MyCadApp {
                                                     }
                                                 }
                                             });
+                                            export_resp.on_hover_text("导出 TimeLiner 计划");
+                                            if ribbon_button(ui, "❌\n清空关联", [68.0, 45.0], "清空全部任务的构件绑定") {
+                                                self.clear_timeliner_links();
+                                            }
                                         });
                                     });
                                     ui.separator();
@@ -4704,56 +4696,46 @@ impl eframe::App for MyCadApp {
                                     });
                                 }
                                 3 => {
-                                    // 视图 — projection, display style, standard views, walk, sets.
-                                    ribbon_group(ui, "投影", 142.0, |ui| {
+                                    // 视图 — walk, projection, display style, sets.
+                                    ribbon_group(ui, "漫游", 116.0, |ui| {
+                                        let label = if self.walk_mode { "🚶\n结束漫游" } else { "🚶\n开始漫游" };
+                                        if ribbon_button(ui, label, [100.0, 45.0], "进入/退出第一人称漫游；速度在右侧面板") {
+                                            self.set_walk_mode(!self.walk_mode);
+                                        }
+                                    });
+                                    ui.separator();
+                                    ribbon_group(ui, "投影", 210.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            if ui.selectable_label(self.camera.orthographic, "正交").clicked() {
+                                            let ortho_icon = if self.camera.orthographic { "✓🧊" } else { "🧊" };
+                                            if ribbon_button(ui, &format!("{ortho_icon}\n正交"), [62.0, 45.0], "正交投影（平行光线，无近大远小）") {
                                                 self.camera.orthographic = true;
                                                 self.render_dirty = true;
                                             }
-                                            if ui.selectable_label(!self.camera.orthographic, "透视").clicked() {
+                                            let persp_icon = if self.camera.orthographic { "📷" } else { "✓📷" };
+                                            if ribbon_button(ui, &format!("{persp_icon}\n透视"), [62.0, 45.0], "透视投影（近大远小）") {
                                                 self.camera.orthographic = false;
                                                 self.render_dirty = true;
+                                            }
+                                            if ribbon_button(ui, "📐\n等轴测", [62.0, 45.0], "切换到等轴测视图") {
+                                                self.set_standard_view("Iso");
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "显示样式", 260.0, |ui| {
+                                    ribbon_group(ui, "显示样式", 210.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            for (label, mode) in [("平滑着色", DisplayMode::Shaded), ("带边着色", DisplayMode::ShadedWithEdges), ("线框", DisplayMode::Wireframe)] {
-                                                if ui.selectable_label(self.display_mode == mode, label).clicked() {
+                                            for (label, base_icon, mode) in [
+                                                ("平滑着色", "🎨", DisplayMode::Shaded),
+                                                ("带边着色", "🔲", DisplayMode::ShadedWithEdges),
+                                                ("线框", "▦", DisplayMode::Wireframe),
+                                            ] {
+                                                let icon = if self.display_mode == mode { format!("✓{base_icon}") } else { base_icon.to_string() };
+                                                if ribbon_button(ui, &format!("{icon}\n{label}"), [62.0, 45.0], "切换显示样式") {
                                                     self.display_mode = mode;
                                                     self.render_dirty = true;
                                                 }
                                             }
                                         });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "标准视图", 385.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (label, view) in [("顶视", "Top"), ("前视", "Front"), ("右视", "Right"), ("等轴测", "Iso")] {
-                                                if ribbon_button(ui, label, [62.0, 42.0], "切换到标准视图") {
-                                                    self.set_standard_view(view);
-                                                }
-                                            }
-                                            if ribbon_button(ui, "Home / 适合窗口", [112.0, 42.0], "恢复默认视角并缩放至全部模型") {
-                                                self.fit_all();
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "显示", 130.0, |ui| {
-                                        if ui.checkbox(&mut self.show_grid, "显示网格").changed() {
-                                            self.grid_dirty = true;
-                                            self.render_dirty = true;
-                                        }
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "漫游", 112.0, |ui| {
-                                        let label = if self.walk_mode { "结束漫游" } else { "开始漫游" };
-                                        if ribbon_button(ui, label, [100.0, 45.0], "进入/退出第一人称漫游；速度在右侧面板") {
-                                            self.set_walk_mode(!self.walk_mode);
-                                        }
                                     });
                                     ui.separator();
                                     ribbon_group(ui, "集", 228.0, |ui| {
@@ -5188,7 +5170,7 @@ impl eframe::App for MyCadApp {
                             ui.separator();
                         }
                         2 => {
-                            // 协同·4D task panel: compare options, diff lists, TimeLiner table.
+                            // 协同 task panel: compare options, diff lists, TimeLiner table.
                             egui::CollapsingHeader::new("版本比较参数").default_open(true).show(ui, |ui| {
                                 let baseline = if self.revision_baseline.is_some() { "已设置" } else { "未设置" };
                                 ui.label(format!("比较基线：{baseline}"));
