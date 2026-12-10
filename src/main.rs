@@ -4667,9 +4667,7 @@ impl eframe::App for MyCadApp {
                                             }
                                         });
                                         ui.horizontal(|ui| {
-                                            let (export_resp, _menu) = egui::MenuButton::from_button(
-                                                egui::Button::new("📤\n导出计划").min_size(egui::vec2(68.0, 45.0)),
-                                            ).ui(ui, |ui| {
+                                            let export_resp = ui.menu_button("📤\n导出计划", |ui| {
                                                 for (format, label) in [
                                                     ("Navisworks XML", "Navisworks TimeLiner XML"),
                                                     ("MS Project XML", "MS Project XML"),
@@ -4682,7 +4680,7 @@ impl eframe::App for MyCadApp {
                                                     }
                                                 }
                                             });
-                                            export_resp.on_hover_text("导出 TimeLiner 计划");
+                                            export_resp.response.on_hover_text("导出 TimeLiner 计划");
                                             if ribbon_button(ui, "❌\n清空关联", [68.0, 45.0], "清空全部任务的构件绑定") {
                                                 self.clear_timeliner_links();
                                             }
