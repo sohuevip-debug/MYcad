@@ -110,10 +110,24 @@ fn show_startup_error(message: &str) {
 
 fn main() -> eframe::Result<()> {
     std::panic::set_hook(Box::new(|panic| {
-        let details = format!("程序发生 panic：{panic}");
+        let location = panic.location()
+            .map(|value| format!("{}:{}:{}", value.file(), value.line(), value.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let details = format!("程序发生 panic：{panic}\n位置：{location}\n线程：{thread:#?}\n\n回溯：\n{backtrace}");
+        // Persist the full report next to the executable and in the temp dir;
+        // startup_log may itself fail when the working directory is unwritable.
+        let log_text = format!("{}\n==== Navifuse panic report ====\n{}\n", chrono_free_timestamp(), details);
+        for path in [
+            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("navifuse-panic.log"))),
+            Some(std::env::temp_dir().join("navifuse-panic.log")),
+        ].into_iter().flatten() {
+            let _ = std::fs::write(&path, &log_text);
+        }
         startup_log(&details);
         #[cfg(target_os = "windows")]
-        show_startup_error(&details);
+        show_startup_error(&format!("程序发生内部错误，详情已写入日志 navifuse-panic.log\n\n{panic}"));
     }));
     startup_log("Navifuse process started; initializing eframe/wgpu window.");
 
@@ -1844,6 +1858,191 @@ impl MyCadApp {
         self.log(self.status.clone());
     }
 
+    /// Applies one consumed IR scene to the app state (models, meshes, GPU staging).
+    /// Split out of the message pump so it can run under catch_unwind.
+    fn apply_interchange_import(
+        &mut self,
+        document: Document,
+        scene: cad_ir_consumer::ConsumedScene,
+        elapsed: Duration,
+        ctx: &egui::Context,
+    ) {
+        let ConsumedScene {
+            models: consumed_models,
+            exact_geometries,
+            diagnostics,
+            source_format,
+            units,
+            viewport_units,
+        } = scene;
+        let mut imported_models = Vec::with_capacity(consumed_models.len());
+        let mut meshes = Vec::with_capacity(consumed_models.len());
+        let mut ir_model_refs = Vec::with_capacity(consumed_models.len());
+        let mut vertex_cache = Vec::with_capacity(consumed_models.len());
+        let mut total_triangles = 0usize;
+
+        for (index, imported) in consumed_models.into_iter().enumerate() {
+            total_triangles += imported.mesh.indices.len() / 3;
+            ir_model_refs.push(imported.identity);
+            vertex_cache.push(Self::build_model_vertices(
+                &imported.mesh, index, None, None, None, &[], None
+            ));
+            imported_models.push(ModelItem {
+                hierarchy: imported.hierarchy,
+                hierarchy_keys: imported.hierarchy_keys,
+                name: imported.name,
+                solid: None,
+                visible: imported.visible,
+                suppressed: imported.suppressed,
+                bounds: imported.bounds,
+                volume: 0.0,
+                area: 0.0,
+            });
+            meshes.push(imported.mesh);
+        }
+
+        self.clash_pairs.clear();
+        self.clash_contacts.clear();
+        self.selected_clash_pair = None;
+        self.clash_matrix = None;
+        self.clash_groups.clear();
+        self.models = imported_models;
+        self.model_tree_cache = None;
+        self.meshes = meshes;
+        self.model_vertex_cache = vertex_cache;
+        self.face_details_by_model.clear();
+        self.source_brep = None;
+        self.ir_document = Some(Arc::new(document));
+        self.ir_model_refs = ir_model_refs;
+        let exact_brep_count = exact_geometries.iter()
+            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::BRep)
+            .count();
+        let exact_hybrid_count = exact_geometries.iter()
+            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::Hybrid)
+            .count();
+        let exact_parametric_count = exact_geometries.iter()
+            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::Parametric)
+            .count();
+        let exact_occt_payload_count = exact_geometries.iter()
+            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::OcctPayload)
+            .count();
+        let restored_occt_solids = exact_geometries.iter()
+            .map(|item| item.occt_solids.len())
+            .sum::<usize>();
+        self.ir_exact_geometries = exact_geometries;
+
+        // Bind restored OCCT solids to their placed viewport models.
+        // A shared GeometryId stores its local-space solids only once
+        // in the consumer output; resolve that canonical set for every
+        // placed occurrence without duplicating ownership in the IR.
+        let mut solids_by_geometry = std::collections::HashMap::new();
+        for exact in &self.ir_exact_geometries {
+            if !exact.occt_solids.is_empty() {
+                solids_by_geometry
+                    .entry(exact.geometry_id)
+                    .or_insert_with(|| exact.occt_solids.clone());
+            }
+        }
+        self.face_details_by_model = vec![std::collections::HashMap::new(); self.models.len()];
+        self.ir_model_solids = vec![Vec::new(); self.models.len()];
+        self.ir_solids_by_geometry = solids_by_geometry.clone();
+        let mut bound_geometry_ids = std::collections::HashMap::<usize, std::collections::HashSet<_>>::new();
+        for exact in &self.ir_exact_geometries {
+            let Some(model_index) = exact.viewport_model_index else { continue };
+            let Some(solids) = solids_by_geometry.get(&exact.geometry_id) else { continue };
+            if solids.is_empty() || self.models.get(model_index).is_none() {
+                continue;
+            }
+            // A viewport model can reference more than one exact GeometryId.
+            // Bind every distinct geometry's solids instead of replacing the
+            // collection on each iteration; repeated references to the same
+            // GeometryId do not duplicate its definition solids.
+            let seen = bound_geometry_ids.entry(model_index).or_default();
+            if !seen.insert(exact.geometry_id) {
+                continue;
+            }
+            self.ir_model_solids[model_index].extend(solids.iter().cloned());
+        }
+        for model_index in 0..self.models.len() {
+            let Some(primary_solid) = self.ir_model_solids[model_index].first().cloned() else {
+                continue;
+            };
+            // Keep the legacy single-solid handle for existing tools while
+            // making the complete, de-duplicated set authoritative.
+            self.models[model_index].solid = Some(primary_solid);
+            let mut face_details = std::collections::HashMap::new();
+            for solid in &self.ir_model_solids[model_index] {
+                for face in solid.iter_face() {
+                    let info = FaceInfo {
+                        area: face.area(),
+                        center: face.center(),
+                        ambiguous: false,
+                    };
+                    face_details.entry(face.id()).and_modify(|existing: &mut FaceInfo| {
+                        existing.ambiguous = true;
+                    }).or_insert(info);
+                }
+            }
+            self.face_details_by_model[model_index] = face_details;
+        }
+        let exact_topology_faces = self.ir_exact_geometries.iter()
+            .map(|item| item.topology.faces).sum::<usize>();
+        let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
+            .filter_map(|item| item.hybrid_mapping)
+            .map(|mapping| mapping.mapped_triangles).sum::<usize>();
+        self.dirty_models = vec![false; self.meshes.len()];
+        self.gpu_dirty_models = vec![true; self.meshes.len()];
+        self.total_triangles = total_triangles;
+        self.visible_triangles = self.models.iter().zip(self.meshes.iter())
+            .filter(|(model, _)| model.visible)
+            .map(|(_, mesh)| mesh.indices.len() / 3)
+            .sum();
+        self.visible_model_count = self.models.iter().filter(|model| model.visible).count();
+        self.selected_model = (!self.models.is_empty()).then_some(0);
+        self.selected_face = None;
+        self.selected_edge = None;
+        self.current_file = self.loading_path.clone();
+        self.fit_all();
+        let path = self.loading_path.take();
+        self.loading_started = None;
+        self.pending_load = None;
+        self.status = if self.models.is_empty() {
+            "文件已解析，但没有生成可显示网格；请查看运行日志中的 Parser / IR Consumer 诊断".into()
+        } else {
+            format!(
+                "cad-IR 消费完成：{} 个网格 / {} 个三角形",
+                self.models.len(), self.total_triangles
+            )
+        };
+        self.log(format!(
+            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个 Parametric 定义、{} 个网格+OCCT 载荷引用、{} 个精确面、{} 个 Hybrid 已映射三角形、{} 个 OCCT B-Rep 实体已恢复，用时 {:.2}s | {}",
+            source_format,
+            units,
+            viewport_units,
+            self.models.len(),
+            self.total_triangles,
+            exact_brep_count,
+            exact_hybrid_count,
+            exact_parametric_count,
+            exact_occt_payload_count,
+            exact_topology_faces,
+            hybrid_mapped_triangles,
+            restored_occt_solids,
+            elapsed.as_secs_f32(),
+            path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
+        ));
+        if !diagnostics.is_empty() {
+            self.log(format!("IR Consumer / Parser 诊断：{} 条（未静默丢弃）", diagnostics.len()));
+            for diagnostic in diagnostics.iter().take(24) {
+                self.log(format!("  {diagnostic}"));
+            }
+            if diagnostics.len() > 24 {
+                self.log(format!("  另有 {} 条诊断未展开", diagnostics.len() - 24));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     fn poll_step_load(&mut self, ctx: &egui::Context) {
         let Some(receiver) = self.pending_load.as_ref() else { return };
         match receiver.try_recv() {
@@ -1941,180 +2140,20 @@ impl MyCadApp {
                         ));
                     }
                     StepLoadMessage::Imported { document, scene, elapsed } => {
-                        let ConsumedScene {
-                            models: consumed_models,
-                            exact_geometries,
-                            diagnostics,
-                            source_format,
-                            units,
-                            viewport_units,
-                        } = scene;
-                        let mut imported_models = Vec::with_capacity(consumed_models.len());
-                        let mut meshes = Vec::with_capacity(consumed_models.len());
-                        let mut ir_model_refs = Vec::with_capacity(consumed_models.len());
-                        let mut vertex_cache = Vec::with_capacity(consumed_models.len());
-                        let mut total_triangles = 0usize;
-
-                        for (index, imported) in consumed_models.into_iter().enumerate() {
-                            total_triangles += imported.mesh.indices.len() / 3;
-                            ir_model_refs.push(imported.identity);
-                            vertex_cache.push(Self::build_model_vertices(
-                                &imported.mesh, index, None, None, None, &[], None
-                            ));
-                            imported_models.push(ModelItem {
-                                hierarchy: imported.hierarchy,
-                                hierarchy_keys: imported.hierarchy_keys,
-                                name: imported.name,
-                                solid: None,
-                                visible: imported.visible,
-                                suppressed: imported.suppressed,
-                                bounds: imported.bounds,
-                                volume: 0.0,
-                                area: 0.0,
-                            });
-                            meshes.push(imported.mesh);
+                        // One malformed payload must not take the whole window
+                        // down: run the scene application under catch_unwind,
+                        // report the failure and keep the previous model state.
+                        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.apply_interchange_import(document, scene, elapsed, ctx);
+                        }));
+                        if applied.is_err() {
+                            self.pending_load = None;
+                            self.loading_path = None;
+                            self.loading_started = None;
+                            self.status = "导入处理时发生内部错误（panic），已保留当前模型；详情见运行日志与 navifuse-panic.log".into();
+                            self.log(self.status.clone());
+                            ctx.request_repaint();
                         }
-
-                        self.clash_pairs.clear();
-                        self.clash_contacts.clear();
-                        self.selected_clash_pair = None;
-                        self.clash_matrix = None;
-                        self.clash_groups.clear();
-                        self.models = imported_models;
-                        self.model_tree_cache = None;
-                        self.meshes = meshes;
-                        self.model_vertex_cache = vertex_cache;
-                        self.face_details_by_model.clear();
-                        self.source_brep = None;
-                        self.ir_document = Some(Arc::new(document));
-                        self.ir_model_refs = ir_model_refs;
-                        let exact_brep_count = exact_geometries.iter()
-                            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::BRep)
-                            .count();
-                        let exact_hybrid_count = exact_geometries.iter()
-                            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::Hybrid)
-                            .count();
-                        let exact_parametric_count = exact_geometries.iter()
-                            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::Parametric)
-                            .count();
-                        let exact_occt_payload_count = exact_geometries.iter()
-                            .filter(|item| item.kind == cad_ir_consumer::ExactGeometryKind::OcctPayload)
-                            .count();
-                        let restored_occt_solids = exact_geometries.iter()
-                            .map(|item| item.occt_solids.len())
-                            .sum::<usize>();
-                        self.ir_exact_geometries = exact_geometries;
-
-                        // Bind restored OCCT solids to their placed viewport models.
-                        // A shared GeometryId stores its local-space solids only once
-                        // in the consumer output; resolve that canonical set for every
-                        // placed occurrence without duplicating ownership in the IR.
-                        let mut solids_by_geometry = std::collections::HashMap::new();
-                        for exact in &self.ir_exact_geometries {
-                            if !exact.occt_solids.is_empty() {
-                                solids_by_geometry
-                                    .entry(exact.geometry_id)
-                                    .or_insert_with(|| exact.occt_solids.clone());
-                            }
-                        }
-                        self.face_details_by_model = vec![std::collections::HashMap::new(); self.models.len()];
-                        self.ir_model_solids = vec![Vec::new(); self.models.len()];
-                        self.ir_solids_by_geometry = solids_by_geometry.clone();
-                        let mut bound_geometry_ids = std::collections::HashMap::<usize, std::collections::HashSet<_>>::new();
-                        for exact in &self.ir_exact_geometries {
-                            let Some(model_index) = exact.viewport_model_index else { continue };
-                            let Some(solids) = solids_by_geometry.get(&exact.geometry_id) else { continue };
-                            if solids.is_empty() || self.models.get(model_index).is_none() {
-                                continue;
-                            }
-                            // A viewport model can reference more than one exact GeometryId.
-                            // Bind every distinct geometry's solids instead of replacing the
-                            // collection on each iteration; repeated references to the same
-                            // GeometryId do not duplicate its definition solids.
-                            let seen = bound_geometry_ids.entry(model_index).or_default();
-                            if !seen.insert(exact.geometry_id) {
-                                continue;
-                            }
-                            self.ir_model_solids[model_index].extend(solids.iter().cloned());
-                        }
-                        for model_index in 0..self.models.len() {
-                            let Some(primary_solid) = self.ir_model_solids[model_index].first().cloned() else {
-                                continue;
-                            };
-                            // Keep the legacy single-solid handle for existing tools while
-                            // making the complete, de-duplicated set authoritative.
-                            self.models[model_index].solid = Some(primary_solid);
-                            let mut face_details = std::collections::HashMap::new();
-                            for solid in &self.ir_model_solids[model_index] {
-                                for face in solid.iter_face() {
-                                    let info = FaceInfo {
-                                        area: face.area(),
-                                        center: face.center(),
-                                        ambiguous: false,
-                                    };
-                                    face_details.entry(face.id()).and_modify(|existing: &mut FaceInfo| {
-                                        existing.ambiguous = true;
-                                    }).or_insert(info);
-                                }
-                            }
-                            self.face_details_by_model[model_index] = face_details;
-                        }
-                        let exact_topology_faces = self.ir_exact_geometries.iter()
-                            .map(|item| item.topology.faces).sum::<usize>();
-                        let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
-                            .filter_map(|item| item.hybrid_mapping)
-                            .map(|mapping| mapping.mapped_triangles).sum::<usize>();
-                        self.dirty_models = vec![false; self.meshes.len()];
-                        self.gpu_dirty_models = vec![true; self.meshes.len()];
-                        self.total_triangles = total_triangles;
-                        self.visible_triangles = self.models.iter().zip(self.meshes.iter())
-                            .filter(|(model, _)| model.visible)
-                            .map(|(_, mesh)| mesh.indices.len() / 3)
-                            .sum();
-                        self.visible_model_count = self.models.iter().filter(|model| model.visible).count();
-                        self.selected_model = (!self.models.is_empty()).then_some(0);
-                        self.selected_face = None;
-                        self.selected_edge = None;
-                        self.current_file = self.loading_path.clone();
-                        self.fit_all();
-                        let path = self.loading_path.take();
-                        self.loading_started = None;
-                        self.pending_load = None;
-                        self.status = if self.models.is_empty() {
-                            "文件已解析，但没有生成可显示网格；请查看运行日志中的 Parser / IR Consumer 诊断".into()
-                        } else {
-                            format!(
-                                "cad-IR 消费完成：{} 个网格 / {} 个三角形",
-                                self.models.len(), self.total_triangles
-                            )
-                        };
-                        self.log(format!(
-                            "统一 IR 导入完成：格式 {:?}，源单位 {:?} → 场景单位 {:?}，{} 个网格、{} 个三角形、{} 个 B-Rep、{} 个 Hybrid 引用、{} 个 Parametric 定义、{} 个网格+OCCT 载荷引用、{} 个精确面、{} 个 Hybrid 已映射三角形、{} 个 OCCT B-Rep 实体已恢复，用时 {:.2}s | {}",
-                            source_format,
-                            units,
-                            viewport_units,
-                            self.models.len(),
-                            self.total_triangles,
-                            exact_brep_count,
-                            exact_hybrid_count,
-                            exact_parametric_count,
-                            exact_occt_payload_count,
-                            exact_topology_faces,
-                            hybrid_mapped_triangles,
-                            restored_occt_solids,
-                            elapsed.as_secs_f32(),
-                            path.as_ref().map_or_else(|| "未知文件".into(), |value| value.display().to_string())
-                        ));
-                        if !diagnostics.is_empty() {
-                            self.log(format!("IR Consumer / Parser 诊断：{} 条（未静默丢弃）", diagnostics.len()));
-                            for diagnostic in diagnostics.iter().take(24) {
-                                self.log(format!("  {diagnostic}"));
-                            }
-                            if diagnostics.len() > 24 {
-                                self.log(format!("  另有 {} 条诊断未展开", diagnostics.len() - 24));
-                            }
-                        }
-                        ctx.request_repaint();
                     }
                     StepLoadMessage::Failed(error) => {
                         self.loading_path = None;
