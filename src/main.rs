@@ -4419,7 +4419,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "碰撞", "协同", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
+                        for (index, label) in ["文件", "碰撞", "协同", "视图", "工具", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([104.0, 29.0],
@@ -4459,7 +4459,7 @@ impl eframe::App for MyCadApp {
                     egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Tab order follows the NwcIO Compatibility work domains:
-                            // 文件 / 碰撞 / 协同 / 视图 / 工具·检查 / 导出 / 帮助.
+                            // 文件 / 碰撞 / 协同 / 视图 / 工具 / 导出 / 帮助.
                             // Only commands and a few high-frequency compact values live here;
                             // detailed parameters live in the contextual task panel on the right.
                             match self.ribbon_tab {
@@ -4704,6 +4704,12 @@ impl eframe::App for MyCadApp {
                                         }
                                     });
                                     ui.separator();
+                                    ribbon_group(ui, "剖切", 96.0, |ui| {
+                                        if ribbon_button(ui, "🔪\n剖切分析", [82.0, 45.0], "按当前模型 Z 中心平面提取截面轮廓") {
+                                            self.analyze_section();
+                                        }
+                                    });
+                                    ui.separator();
                                     ribbon_group(ui, "投影", 210.0, |ui| {
                                         ui.horizontal(|ui| {
                                             let ortho_icon = if self.camera.orthographic { "✓🧊" } else { "🧊" };
@@ -4753,10 +4759,10 @@ impl eframe::App for MyCadApp {
                                     });
                                 }
                                 4 => {
-                                    // 工具·检查 — action-only ribbon; tool parameters live in the task panel.
-                                    ribbon_group(ui, "测量", 375.0, |ui| {
+                                    // 工具 — action-only ribbon; tool parameters live in the task panel.
+                                    ribbon_group(ui, "测量", 305.0, |ui| {
                                         ui.horizontal(|ui| {
-                                            let pick_label = if self.measure_pick_mode { "⏹ 停止取点" } else { "🖱 取点" };
+                                            let pick_label = if self.measure_pick_mode { "⏹\n停止取点" } else { "🖱\n取点" };
                                             if ribbon_button(ui, pick_label, [68.0, 45.0], "开启/关闭视口取点（点击模型表面采集测量点）") {
                                                 self.toggle_measure_pick();
                                             }
@@ -4769,11 +4775,11 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "🧵\n路径", [68.0, 45.0], "所有取点的折线累计长度") {
                                                 self.measure_path_points();
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🎯\n点到网格", [68.0, 45.0], "取点/选中构件到网格的最短距离") {
                                                 self.measure_point_to_mesh();
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧮\n网格到网格", [68.0, 45.0], "选中构件与其他网格的最短净距") {
                                                 self.measure_mesh_to_mesh();
                                             }
@@ -4783,7 +4789,7 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "空间", 375.0, |ui| {
+                                    ribbon_group(ui, "空间", 230.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🗂\n建立索引", [68.0, 45.0], "为全部构件建立空间索引") {
                                                 self.analyze_spatial_index();
@@ -4794,6 +4800,8 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "📦\n盒查询", [68.0, 45.0], "查询包围盒相交的构件（优先所选构件）") {
                                                 self.spatial_box_query();
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🎯\n射线拾取", [68.0, 45.0], "从当前相机方向拾取最近构件") {
                                                 self.raycast_from_camera();
                                             }
@@ -4803,7 +4811,7 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "轴网", 302.0, |ui| {
+                                    ribbon_group(ui, "轴网", 156.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧭\n提取轴网", [68.0, 45.0], "从名称含 Grid 的构件提取轴网线") {
                                                 self.extract_grid_system();
@@ -4811,6 +4819,8 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "📥\n导入 XML", [68.0, 45.0], "导入轴网 XML") {
                                                 self.load_grid_xml();
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "📤\n导出 XML", [68.0, 45.0], "导出轴网 XML") {
                                                 self.save_grid_xml();
                                             }
@@ -4820,13 +4830,7 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "剖切", 96.0, |ui| {
-                                        if ribbon_button(ui, "🔪\n剖切分析", [82.0, 45.0], "按当前模型 Z 中心平面提取截面轮廓") {
-                                            self.analyze_section();
-                                        }
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "外观", 228.0, |ui| {
+                                    ribbon_group(ui, "规则", 156.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🎨\n应用规则", [68.0, 45.0], "按属性条件着色构件（规则表在右侧面板）") {
                                                 self.apply_appearance_profiler();
@@ -4838,6 +4842,8 @@ impl eframe::App for MyCadApp {
                                                 self.status = "已清除外观规则着色".into();
                                                 self.log(self.status.clone());
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "📥\n导入规则", [68.0, 45.0], "导入外观 Profiler 规则 XML") {
                                                 self.load_appearance_xml();
                                             }
@@ -4849,7 +4855,7 @@ impl eframe::App for MyCadApp {
                                 }
                                 5 => {
                                     // 导出 — grouped by purpose, not by file format.
-                                    ribbon_group(ui, "模型", 302.0, |ui| {
+                                    ribbon_group(ui, "模型导出", 156.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧊\nOBJ", [68.0, 45.0], "导出 Wavefront OBJ") {
                                                 self.export_coordination("OBJ");
@@ -4857,6 +4863,8 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "🧊\nGLB", [68.0, 45.0], "导出 glTF Binary") {
                                                 self.export_coordination("GLB");
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧊\nIFC4", [68.0, 45.0], "导出 IFC4 模型") {
                                                 self.export_coordination("IFC");
                                             }
@@ -4866,7 +4874,7 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "协同报告", 375.0, |ui| {
+                                    ribbon_group(ui, "报告", 230.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧾\n碰撞 XML", [68.0, 45.0], "导出碰撞矩阵 XML 报告") {
                                                 self.export_clash_matrix_report("Collision XML");
@@ -4877,11 +4885,11 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "📮\n碰撞 BCF", [68.0, 45.0], "将碰撞矩阵导出为 BCF 2.1 问题包") {
                                                 self.export_clash_matrix_report("BCF 2.1");
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "📝\nHTML 报告", [68.0, 45.0], "导出碰撞矩阵 HTML 报告") {
                                                 self.export_clash_matrix_report("HTML");
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧾\n矩阵 JSON", [68.0, 45.0], "导出碰撞矩阵 JSON") {
                                                 self.export_clash_matrix_report("JSON");
                                             }
@@ -5252,7 +5260,7 @@ impl eframe::App for MyCadApp {
                             ui.separator();
                         }
                         4 => {
-                            // 工具·检查 task panel: appearance rule table, rule editor, measure points.
+                            // 工具 task panel: appearance rule table, rule editor, measure points.
                             egui::CollapsingHeader::new("外观规则表").default_open(true).show(ui, |ui| {
                                 if self.appearance_profiler.rules.is_empty() {
                                     ui.label(egui::RichText::new("暂无规则；可在下方新建或导入规则 XML").weak());
