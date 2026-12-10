@@ -24,6 +24,7 @@ cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "333f4d668f81
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
 egui = "0.38"
+egui_extras = { version = "0.38", features = ["image"] }
 egui-wgpu = "0.38"
 # egui/eframe 0.38 currently use the wgpu 30 API; keep this major line aligned.
 wgpu = "30"

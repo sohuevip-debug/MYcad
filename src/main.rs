@@ -935,6 +935,10 @@ struct MyCadApp {
     loading_path: Option<PathBuf>,
     loading_started: Option<Instant>,
     show_console: bool,
+    /// 帮助弹窗（帮助页 → 帮助）.
+    show_help_dialog: bool,
+    /// 关于弹窗（帮助页 → 关于）.
+    show_about_dialog: bool,
     saved_view_name: String,
     saved_views: Vec<(String, Camera)>,
     review_category: usize,
@@ -1009,6 +1013,8 @@ impl MyCadApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         startup_log("MyCadApp::new entered.");
         apply_cad_theme(&cc.egui_ctx, 0);
+        // PNG 解码加载器：帮助/关于弹窗内嵌图片所需。
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
             panic!("Navifuse 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
         });
@@ -1077,6 +1083,8 @@ impl MyCadApp {
             loading_path: None,
             loading_started: None,
             show_console: false,
+            show_help_dialog: false,
+            show_about_dialog: false,
             saved_view_name: String::new(),
             saved_views: Vec::new(),
             review_category: 0,
@@ -4928,12 +4936,18 @@ impl eframe::App for MyCadApp {
                                     });
                                 }
                                 6 => {
-                                    ribbon_group(ui, "关于", 360.0, |ui| {
-                                        ui.strong("Navifuse");
-                                        ui.label("工程模型查看、校审与协同分析");
-                                        if ribbon_button(ui, "📋 运行日志", [104.0, 26.0], "显示/隐藏运行日志") {
-                                            self.show_console = !self.show_console;
-                                        }
+                                    ribbon_group(ui, "关于", 230.0, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if ribbon_button(ui, "❓\n帮助", [68.0, 45.0], "帮助文档") {
+                                                self.show_help_dialog = true;
+                                            }
+                                            if ribbon_button(ui, "💡\n关于", [68.0, 45.0], "关于 Navifuse") {
+                                                self.show_about_dialog = true;
+                                            }
+                                            if ribbon_button(ui, "📋\n运行日志", [68.0, 45.0], "显示/隐藏运行日志") {
+                                                self.show_console = !self.show_console;
+                                            }
+                                        });
                                     });
                                 }
                                 _ => {}
@@ -4945,7 +4959,7 @@ impl eframe::App for MyCadApp {
 
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Navifuse");
+                ui.label("Navifuse@高尚科技");
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4956,9 +4970,51 @@ impl eframe::App for MyCadApp {
             });
         });
 
+        // 帮助弹窗：暂无帮助文档，扫码寻求帮助。
+        if self.show_help_dialog {
+            egui::Window::new("帮助")
+                .open(&mut self.show_help_dialog)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("暂时没有帮助文档，寻求帮助请扫码：");
+                    ui.add(
+                        egui::Image::from_bytes(
+                            "bytes://help_qr.png",
+                            include_bytes!("../assets/help_qr.png").as_slice(),
+                        )
+                        .max_size(egui::vec2(280.0, 280.0)),
+                    );
+                });
+        }
+
+        // 关于弹窗：logo 随主题切换文字颜色（浅色黑字 / 深色白字）+ 版本号。
+        if self.show_about_dialog {
+            let (uri, bytes) = if self.theme == 2 {
+                (
+                    "bytes://about_logo_light.png",
+                    include_bytes!("../assets/about_logo_light.png").as_slice(),
+                )
+            } else {
+                (
+                    "bytes://about_logo_dark.png",
+                    include_bytes!("../assets/about_logo_dark.png").as_slice(),
+                )
+            };
+            egui::Window::new("关于")
+                .open(&mut self.show_about_dialog)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.add(egui::Image::from_bytes(uri, bytes).max_size(egui::vec2(300.0, 300.0)));
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(format!("Navifuse V{}", env!("CARGO_PKG_VERSION"))).strong());
+                    });
+                });
+        }
+
         if self.show_console {
-            egui::Panel::bottom("console").default_size(118.0).resizable(true).show(ui, |ui| {
-                ui.horizontal(|ui| {
+            egui::Panel::bottom("console").default_size(118.0).resizable(true).show(ui, |ui| {                ui.horizontal(|ui| {
                     ui.strong("运行日志");
                     if ui.small_button("清空").clicked() { self.log.clear(); }
                     if ui.small_button("关闭").clicked() { self.show_console = false; }
