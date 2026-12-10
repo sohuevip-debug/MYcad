@@ -4324,6 +4324,11 @@ fn section_header(ui: &mut egui::Ui, title: &str, trailing: impl FnOnce(&mut egu
 
 fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
     let mut visuals = if theme == 2 { egui::Visuals::light() } else { egui::Visuals::dark() };
+    // Pin the egui theme mode instead of following the OS preference: the
+    // dark-industrial default must apply to panels too, not just the wgpu
+    // viewport (the bug where the viewport came up dark but every panel
+    // stayed white because egui was still on its Light theme slot).
+    ctx.set_theme(if theme == 2 { egui::Theme::Light } else { egui::Theme::Dark });
     match theme {
         1 => {
             // Deep navy / blue-gray CAD workspace.
@@ -4375,50 +4380,94 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
         }
     }
     ctx.set_visuals(visuals);
-    for theme in [egui::Theme::Light, egui::Theme::Dark] {
-        ctx.style_mut_of(theme, |style| {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {        ctx.style_mut_of(theme, |style| {
             style.spacing.item_spacing = Vec2::new(7.0, 5.0);
             style.spacing.button_padding = Vec2::new(9.0, 5.0);
         });
     }
 }
 
-/// A SolidWorks-style ribbon group: fixed width, top-aligned content and a caption
-/// centred at the bottom.
+/// A SolidCraft-style ribbon group: one row of large icon buttons (at most four
+/// visible), no group background so the strip shares the UI color, and the
+/// caption pinned at the bottom. The strip height is uniform; when the page
+/// content is narrower than the viewport the panel simply shrinks (the viewport
+/// moves up to fill the remaining space).
 ///
 /// Every ribbon page must be composed from these groups. Mixing bare sliders or
 /// checkboxes directly into the page-level `ui.horizontal` lets their intrinsic
 /// width push the following buttons far to the right (the bug seen in 分析/校审).
-fn ribbon_group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    // Uniform group height so the ribbon strip fills the space between the tab
-    // bar and the viewport on every page, with the caption pinned at the bottom.
-    const GROUP_H: f32 = 116.0;
-    ui.allocate_ui(egui::Vec2::new(width, GROUP_H), |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
-        egui::Frame::new()
-            .fill(ui.visuals().faint_bg_color)
-            .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
-            .inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 3 })
-            .show(ui, |ui| {
-                ui.set_width(width - 12.0);
-                ui.set_min_height(GROUP_H - 7.0);
-                ui.vertical(|ui| {
-                    ui.set_width(width - 12.0);
-                    add(ui);
-                });
-                // Caption row: pinned to the bottom of the group box.
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+const RIBBON_GROUP_H: f32 = 96.0;
+const RIBBON_BUTTON_SIZE: [f32; 2] = [78.0, 56.0];
+
+/// Which part of a ribbon group is being rendered: the always-visible button
+/// row, or the overflow dropdown that opens from the group caption.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RibbonSection {
+    Main,
+    More,
+}
+
+fn ribbon_group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let mut add = Some(add);
+    ribbon_group_impl(ui, title, false, &mut |ui, section| match section {
+        RibbonSection::Main => {
+            if let Some(add) = add.take() {
+                add(ui);
+            }
+        }
+        RibbonSection::More => {}
+    });
+}
+
+/// A ribbon group whose extra commands overflow into a dropdown that opens
+/// when the caption is clicked (SolidCraft behaviour: at most four buttons in
+/// the row, everything else behind the group name). One closure receives both
+/// sections so `self` is only borrowed once: `|ui, section| match section`.
+fn ribbon_group_more(
+    ui: &mut egui::Ui,
+    title: &str,
+    add: impl FnMut(&mut egui::Ui, RibbonSection),
+) {
+    let mut add = add;
+    ribbon_group_impl(ui, title, true, &mut add);
+}
+
+fn ribbon_group_impl(
+    ui: &mut egui::Ui,
+    title: &str,
+    has_more: bool,
+    add: &mut dyn FnMut(&mut egui::Ui, RibbonSection),
+) {
+    ui.allocate_ui(egui::Vec2::new(0.0, RIBBON_GROUP_H), |ui| {
+        ui.set_min_height(RIBBON_GROUP_H);
+        ui.set_min_width(0.0);
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
+        ui.vertical(|ui| {
+            add(ui, RibbonSection::Main);
+            // Caption row: pinned to the bottom. Groups with overflow commands
+            // render the caption as a dropdown button.
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                if has_more {
+                    ui.menu_button(
+                        egui::RichText::new(format!("{title} ⌄")).size(10.5).weak(),
+                        |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(2.0, 3.0);
+                            add(ui, RibbonSection::More);
+                        },
+                    );
+                } else {
                     ui.label(egui::RichText::new(title).size(10.5).weak());
-                });
+                }
             });
+        });
     });
 }
 
 /// A flat ribbon button: transparent background, subtle hover/press feedback,
 /// and a large icon line above a small caption line (icon\ntext). Single-line
-/// labels render as one centred text.
-fn ribbon_button(ui: &mut egui::Ui, label: &str, size: [f32; 2], tip: &str) -> bool {
+/// labels render as one centred text. The size is uniform (SolidCraft metric).
+fn ribbon_button(ui: &mut egui::Ui, label: &str, tip: &str) -> bool {
+    let size = RIBBON_BUTTON_SIZE;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size[0], size[1]), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
@@ -4434,9 +4483,9 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, size: [f32; 2], tip: &str) -> b
         let text_color = visuals.text_color();
         if !icon.is_empty() {
             ui.painter().text(
-                egui::pos2(rect.center().x, rect.top() + rect.height() * 0.34),
+                egui::pos2(rect.center().x, rect.top() + rect.height() * 0.36),
                 egui::Align2::CENTER_CENTER, icon,
-                egui::FontId::proportional(20.0), text_color,
+                egui::FontId::proportional(22.0), text_color,
             );
             if !text.is_empty() {
                 ui.painter().text(
@@ -4462,7 +4511,7 @@ impl eframe::App for MyCadApp {
         // Four task-oriented workspaces: review, coordination and export are separated.
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
             egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
+                .fill(ui.visuals().panel_fill)
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -4500,10 +4549,11 @@ impl eframe::App for MyCadApp {
                 });
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
-                .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
-                .inner_margin(egui::Margin { left: 12, right: 12, top: 6, bottom: 6 })
+                .inner_margin(egui::Margin { left: 12, right: 12, top: 4, bottom: 2 })
                 .show(ui, |ui| {
-                    egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::horizontal().auto_shrink([false, false])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Tab order follows the NwcIO Compatibility work domains:
                             // 文件 / 碰撞 / 协同 / 视图 / 工具 / 导出 / 帮助.
@@ -4511,7 +4561,7 @@ impl eframe::App for MyCadApp {
                             // detailed parameters live in the contextual task panel on the right.
                             match self.ribbon_tab {
                                 0 => {
-                                    ribbon_group(ui, "文档", 342.0, |ui| {
+                                    ribbon_group(ui, "文档", |ui| {
                                         ui.horizontal(|ui| {
                                             for (icon, label, action) in [
                                                 ("📂", "打开模型", 0_u8),
@@ -4519,7 +4569,7 @@ impl eframe::App for MyCadApp {
                                                 ("📑", "另存为", 2),
                                                 ("🧱", "示例模型", 3),
                                             ] {
-                                                if ribbon_button(ui, &format!("{icon}\n{label}"), [78.0, 48.0], label) {
+                                                if ribbon_button(ui, &format!("{icon}\n{label}"), label) {
                                                     match action {
                                                         0 => self.open_step(),
                                                         1 => self.save_step(),
@@ -4531,12 +4581,12 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "工程", 176.0, |ui| {
+                                    ribbon_group(ui, "工程", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🗂\n保存工程", [78.0, 48.0], "保存当前工程状态") {
+                                            if ribbon_button(ui, "🗂\n保存工程", "保存当前工程状态") {
                                                 self.save_project();
                                             }
-                                            if ribbon_button(ui, "📁\n打开工程", [78.0, 48.0], "打开工程文件") {
+                                            if ribbon_button(ui, "📁\n打开工程", "打开工程文件") {
                                                 self.open_project();
                                                 apply_cad_theme(ui.ctx(), self.theme);
                                             }
@@ -4546,52 +4596,56 @@ impl eframe::App for MyCadApp {
                                 1 => {
                                     // 碰撞 — action-only ribbon; tolerance, A/B sets and
                                     // rule editing live in the right task panel.
-                                    ribbon_group(ui, "测试", 236.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.menu_button("▶ 运行", |ui| {
-                                                for (value, label, tip) in [
-                                                    (ClashTestType::Hard, "硬碰撞 Hard", "三角面级相交；容差为最小穿透阈值"),
-                                                    (ClashTestType::Clearance, "净距 Clearance", "网格最短距离不超过容差"),
-                                                    (ClashTestType::Duplicates, "重复 Duplicates", "几何与拓扑一致的重复构件"),
-                                                    (ClashTestType::Conservative, "保守 Conservative", "仅包围盒重叠，无三角面测试"),
-                                                ] {
-                                                    if ui.selectable_value(&mut self.clash_test_type, value, label).on_hover_text(tip).clicked() {
-                                                        self.run_clash_test();
-                                                        ui.close();
+                                    ribbon_group_more(ui, "测试", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                let run = egui::containers::menu::MenuButton::from_button(
+                                                    egui::Button::new(egui::RichText::new("▶\n运行").size(11.0))
+                                                        .min_size(egui::vec2(RIBBON_BUTTON_SIZE[0], RIBBON_BUTTON_SIZE[1])),
+                                                );
+                                                run.ui(ui, |ui| {
+                                                    for (value, label, tip) in [
+                                                        (ClashTestType::Hard, "硬碰撞 Hard", "三角面级相交；容差为最小穿透阈值"),
+                                                        (ClashTestType::Clearance, "净距 Clearance", "网格最短距离不超过容差"),
+                                                        (ClashTestType::Duplicates, "重复 Duplicates", "几何与拓扑一致的重复构件"),
+                                                        (ClashTestType::Conservative, "保守 Conservative", "仅包围盒重叠，无三角面测试"),
+                                                    ] {
+                                                        if ui.selectable_value(&mut self.clash_test_type, value, label).on_hover_text(tip).clicked() {
+                                                            self.run_clash_test();
+                                                            ui.close();
+                                                        }
                                                     }
+                                                });
+                                                if ribbon_button(ui, "⏹\n停止", "停止正在运行的碰撞检测并丢弃结果") {
+                                                    self.stop_clash_test();
                                                 }
-                                            }).response.on_hover_text("选择测试类型并立即运行");
-                                            if ribbon_button(ui, "⏹\n停止", [56.0, 45.0], "停止正在运行的碰撞检测并丢弃结果") {
-                                                self.stop_clash_test();
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new("容差").size(10.5).weak());
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            ui.set_min_width(120.0);
+                                            ui.label(egui::RichText::new("容差快捷值（mm）").size(10.5).weak());
                                             for value in [0.0, 0.5, 1.0, 5.0, 10.0] {
                                                 if ui.selectable_label(self.clash_tolerance_mm == value, format!("{value}"))
                                                     .on_hover_text(format!("容差快捷值 {value} mm")).clicked() {
                                                     self.clash_tolerance_mm = value;
                                                 }
                                             }
-                                            ui.label(egui::RichText::new("mm").size(10.5).weak());
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "选择", 156.0, |ui| {
+                                    ribbon_group(ui, "选择", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🅰\nA 选择", [68.0, 45.0], "将当前选中构件设为检测 A 侧") {
+                                            if ribbon_button(ui, "🅰\nA 选择", "将当前选中构件设为检测 A 侧") {
                                                 self.capture_clash_selection('A');
                                             }
-                                            if ribbon_button(ui, "🅱\nB 选择", [68.0, 45.0], "将当前选中构件设为检测 B 侧") {
+                                            if ribbon_button(ui, "🅱\nB 选择", "将当前选中构件设为检测 B 侧") {
                                                 self.capture_clash_selection('B');
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
                                             let only_label = if self.clash_selected_only { "✓\n仅所选" } else { " \n仅所选" };
-                                            if ribbon_button(ui, only_label, [68.0, 45.0], "仅在 A/B 选择集之间检测") {
+                                            if ribbon_button(ui, only_label, "仅在 A/B 选择集之间检测") {
                                                 self.clash_selected_only = !self.clash_selected_only;
                                             }
-                                            if ribbon_button(ui, "🌐\n全部", [68.0, 45.0], "清除 A/B 选择，检测全部构件") {
+                                            if ribbon_button(ui, "🌐\n全部", "清除 A/B 选择，检测全部构件") {
                                                 self.clash_selection_a.clear();
                                                 self.clash_selection_b.clear();
                                                 self.clash_selected_only = false;
@@ -4599,114 +4653,129 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "规则", 106.0, |ui| {
-                                        ui.vertical(|ui| {
-                                            if ui.selectable_label(self.clash_ignore_same_layer, "忽略同层").clicked() {
+                                    ribbon_group(ui, "规则", |ui| {
+                                        ui.horizontal(|ui| {
+                                            let same_layer = if self.clash_ignore_same_layer { "✓\n忽略同层" } else { " \n忽略同层" };
+                                            if ribbon_button(ui, same_layer, "忽略同一图层的构件") {
                                                 self.clash_ignore_same_layer = !self.clash_ignore_same_layer;
                                             }
-                                            if ui.selectable_label(self.clash_ignore_same_group, "忽略同组").clicked() {
+                                            let same_group = if self.clash_ignore_same_group { "✓\n忽略同组" } else { " \n忽略同组" };
+                                            if ribbon_button(ui, same_group, "忽略同一分组的构件") {
                                                 self.clash_ignore_same_group = !self.clash_ignore_same_group;
                                             }
-                                            if ui.selectable_label(self.clash_ignore_same_model, "忽略同源").clicked() {
+                                            let same_model = if self.clash_ignore_same_model { "✓\n忽略同源" } else { " \n忽略同源" };
+                                            if ribbon_button(ui, same_model, "忽略同一来源模型的构件") {
                                                 self.clash_ignore_same_model = !self.clash_ignore_same_model;
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "矩阵", 230.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "▦\n生成标准矩阵", [68.0, 45.0], "按当前专业生成标准检测矩阵") {
-                                                self.generate_clash_matrix();
-                                            }
-                                            if ribbon_button(ui, "▶\n执行矩阵", [68.0, 45.0], "执行已生成/导入的碰撞矩阵") {
-                                                self.execute_clash_matrix();
-                                            }
-                                            if ribbon_button(ui, "⚙\n专业管理", [68.0, 45.0], "启用/停用专业检测单元：在右侧任务面板编辑") {
-                                                self.status = "专业检测单元的启停请在右侧“碰撞矩阵与分组”面板编辑".into();
-                                                self.log(self.status.clone());
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🗑\n清空", [68.0, 45.0], "清空碰撞矩阵与分组") {
-                                                self.clear_clash_matrix();
-                                            }
-                                            if ribbon_button(ui, "📥\n导入矩阵", [68.0, 45.0], "导入 Navisworks 碰撞矩阵 XML") {
+                                    ribbon_group_more(ui, "矩阵", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                if ribbon_button(ui, "▦\n生成标准矩阵", "按当前专业生成标准检测矩阵") {
+                                                    self.generate_clash_matrix();
+                                                }
+                                                if ribbon_button(ui, "▶\n执行矩阵", "执行已生成/导入的碰撞矩阵") {
+                                                    self.execute_clash_matrix();
+                                                }
+                                                if ribbon_button(ui, "⚙\n专业管理", "启用/停用专业检测单元：在右侧任务面板编辑") {
+                                                    self.status = "专业检测单元的启停请在右侧“碰撞矩阵与分组”面板编辑".into();
+                                                    self.log(self.status.clone());
+                                                }
+                                                if ribbon_button(ui, "🗑\n清空", "清空碰撞矩阵与分组") {
+                                                    self.clear_clash_matrix();
+                                                }
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "📥\n导入矩阵", "导入 Navisworks 碰撞矩阵 XML") {
                                                 self.import_clash_matrix_xml();
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "分组", 230.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📍\n邻近分组", [68.0, 45.0], "按半径对碰撞结果邻近分组") {
-                                                self.group_clash_matrix_results_as(ClashGrouping::Proximity);
-                                            }
-                                            if ribbon_button(ui, "🧩\n主构件", [68.0, 45.0], "按主构件对碰撞结果分组") {
-                                                self.group_clash_matrix_results_as(ClashGrouping::PrimaryElement);
-                                            }
-                                            if ribbon_button(ui, "🗺\n按图层", [68.0, 45.0], "按构件图层分组碰撞结果") {
-                                                self.group_clash_results_by_layer();
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧭\n网格标注", [68.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
-                                                self.assign_grid_locations();
-                                            }
-                                            if ribbon_button(ui, "✖\n取消分组", [68.0, 45.0], "清空碰撞分组") {
+                                    ribbon_group_more(ui, "分组", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                if ribbon_button(ui, "📍\n邻近分组", "按半径对碰撞结果邻近分组") {
+                                                    self.group_clash_matrix_results_as(ClashGrouping::Proximity);
+                                                }
+                                                if ribbon_button(ui, "🧩\n主构件", "按主构件对碰撞结果分组") {
+                                                    self.group_clash_matrix_results_as(ClashGrouping::PrimaryElement);
+                                                }
+                                                if ribbon_button(ui, "🗺\n按图层", "按构件图层分组碰撞结果") {
+                                                    self.group_clash_results_by_layer();
+                                                }
+                                                if ribbon_button(ui, "🧭\n网格标注", "用轴网为碰撞结果赋网格位置标签") {
+                                                    self.assign_grid_locations();
+                                                }
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "✖\n取消分组", "清空碰撞分组") {
                                                 self.clash_groups.clear();
                                                 self.status = "已清空碰撞分组".into();
                                                 self.log(self.status.clone());
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                 }
                                 2 => {
                                     // 协同 — baseline / version diff / TimeLiner / viewpoints.
                                     // Compare options and the four diff lists live in the task panel.
-                                    ribbon_group(ui, "版本", 228.0, |ui| {
+                                    ribbon_group(ui, "版本", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📌\n设为基线", [68.0, 45.0], "将当前模型状态设为比较基线") {
+                                            if ribbon_button(ui, "📌\n设为基线", "将当前模型状态设为比较基线") {
                                                 self.set_revision_baseline();
                                             }
-                                            if ribbon_button(ui, "🔀\n版本比较", [68.0, 45.0], "与基线比较构件增删改，结果在右侧任务面板") {
+                                            if ribbon_button(ui, "🔀\n版本比较", "与基线比较构件增删改，结果在右侧任务面板") {
                                                 self.compare_revision();
                                             }
-                                            if ribbon_button(ui, "📊\n差异摘要", [68.0, 45.0], "汇总当前差异统计并写入日志") {
+                                            if ribbon_button(ui, "📊\n差异摘要", "汇总当前差异统计并写入日志") {
                                                 self.summarize_revision_diff();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "差异", 300.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (index, label) in [(1, "新增"), (2, "删除"), (3, "修改"), (4, "未变")] {
-                                                let icon = if self.revision_diff_view == index { "✓" } else { " " };
-                                                if ribbon_button(ui, &format!("{icon}\n{label}"), [68.0, 45.0], &format!("差异列表只看{label}")) {
-                                                    self.revision_diff_view = if self.revision_diff_view == index { 0 } else { index };
+                                    ribbon_group_more(ui, "差异", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                for (index, label) in [(1, "新增"), (2, "删除"), (3, "修改"), (4, "未变")] {
+                                                    let icon = if self.revision_diff_view == index { "✓" } else { " " };
+                                                    if ribbon_button(ui, &format!("{icon}\n{label}"), &format!("差异列表只看{label}")) {
+                                                        self.revision_diff_view = if self.revision_diff_view == index { 0 } else { index };
+                                                    }
                                                 }
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧾\n导出 JSON", [68.0, 45.0], "导出属性/变换级差异报告 JSON") {
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "🧾\n导出 JSON", "导出属性/变换级差异报告 JSON") {
                                                 self.export_revision_diff("JSON");
+                                                ui.close();
                                             }
-                                            if ribbon_button(ui, "📮\n导出 BCF", [68.0, 45.0], "将差异项导出为 BCF 2.1 问题包") {
+                                            if ribbon_button(ui, "📮\n导出 BCF", "将差异项导出为 BCF 2.1 问题包") {
                                                 self.export_revision_diff("BCF");
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "计划", 156.0, |ui| {
+                                    ribbon_group(ui, "计划", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📥\n导入计划", [68.0, 45.0], "导入 TimeLiner 计划（按文件扩展名识别格式）") {
+                                            if ribbon_button(ui, "📥\n导入计划", "导入 TimeLiner 计划（按文件扩展名识别格式）") {
                                                 self.import_timeliner();
                                             }
-                                            if ribbon_button(ui, "🔗\n自动关联", [68.0, 45.0], "按名称/层级将任务自动绑定到构件") {
+                                            if ribbon_button(ui, "🔗\n自动关联", "按名称/层级将任务自动绑定到构件") {
                                                 self.auto_link_timeliner();
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            let export_resp = ui.menu_button("📤\n导出计划", |ui| {
+                                            let export = egui::containers::menu::MenuButton::from_button(
+                                                egui::Button::new(egui::RichText::new("📤\n导出计划").size(11.0))
+                                                    .min_size(egui::vec2(RIBBON_BUTTON_SIZE[0], RIBBON_BUTTON_SIZE[1])),
+                                            );
+                                            export.ui(ui, |ui| {
                                                 for (format, label) in [
                                                     ("Navisworks XML", "Navisworks TimeLiner XML"),
                                                     ("MS Project XML", "MS Project XML"),
@@ -4719,22 +4788,21 @@ impl eframe::App for MyCadApp {
                                                     }
                                                 }
                                             });
-                                            export_resp.response.on_hover_text("导出 TimeLiner 计划");
-                                            if ribbon_button(ui, "❌\n清空关联", [68.0, 45.0], "清空全部任务的构件绑定") {
+                                            if ribbon_button(ui, "❌\n清空关联", "清空全部任务的构件绑定") {
                                                 self.clear_timeliner_links();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "视点", 228.0, |ui| {
+                                    ribbon_group(ui, "视点", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📷\n保存视点", [68.0, 45.0], "将当前视角保存为视点") {
+                                            if ribbon_button(ui, "📷\n保存视点", "将当前视角保存为视点") {
                                                 self.save_current_viewpoint();
                                             }
-                                            if ribbon_button(ui, "🧾\n视点 XML", [68.0, 45.0], "导出已保存视点为 Navisworks XML") {
+                                            if ribbon_button(ui, "🧾\n视点 XML", "导出已保存视点为 Navisworks XML") {
                                                 self.export_viewpoints_xml();
                                             }
-                                            if ribbon_button(ui, "📮\n视点 BCF", [68.0, 45.0], "导出已保存视点为 BCF 2.1") {
+                                            if ribbon_button(ui, "📮\n视点 BCF", "导出已保存视点为 BCF 2.1") {
                                                 self.export_viewpoints_bcf();
                                             }
                                         });
@@ -4742,38 +4810,38 @@ impl eframe::App for MyCadApp {
                                 }
                                 3 => {
                                     // 视图 — walk, projection, display style, sets.
-                                    ribbon_group(ui, "漫游", 116.0, |ui| {
+                                    ribbon_group(ui, "漫游", |ui| {
                                         let label = if self.walk_mode { "🚶\n结束漫游" } else { "🚶\n开始漫游" };
-                                        if ribbon_button(ui, label, [100.0, 45.0], "进入/退出第一人称漫游；速度在右侧面板") {
+                                        if ribbon_button(ui, label, "进入/退出第一人称漫游；速度在右侧面板") {
                                             self.set_walk_mode(!self.walk_mode);
                                         }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "剖切", 96.0, |ui| {
-                                        if ribbon_button(ui, "🔪\n剖切分析", [82.0, 45.0], "按当前模型 Z 中心平面提取截面轮廓") {
+                                    ribbon_group(ui, "剖切", |ui| {
+                                        if ribbon_button(ui, "🔪\n剖切分析", "按当前模型 Z 中心平面提取截面轮廓") {
                                             self.analyze_section();
                                         }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "投影", 210.0, |ui| {
+                                    ribbon_group(ui, "投影", |ui| {
                                         ui.horizontal(|ui| {
                                             let ortho_icon = if self.camera.orthographic { "✓🧊" } else { "🧊" };
-                                            if ribbon_button(ui, &format!("{ortho_icon}\n正交"), [62.0, 45.0], "正交投影（平行光线，无近大远小）") {
+                                            if ribbon_button(ui, &format!("{ortho_icon}\n正交"), "正交投影（平行光线，无近大远小）") {
                                                 self.camera.orthographic = true;
                                                 self.render_dirty = true;
                                             }
                                             let persp_icon = if self.camera.orthographic { "📷" } else { "✓📷" };
-                                            if ribbon_button(ui, &format!("{persp_icon}\n透视"), [62.0, 45.0], "透视投影（近大远小）") {
+                                            if ribbon_button(ui, &format!("{persp_icon}\n透视"), "透视投影（近大远小）") {
                                                 self.camera.orthographic = false;
                                                 self.render_dirty = true;
                                             }
-                                            if ribbon_button(ui, "📐\n等轴测", [62.0, 45.0], "切换到等轴测视图") {
+                                            if ribbon_button(ui, "📐\n等轴测", "切换到等轴测视图") {
                                                 self.set_standard_view("Iso");
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "显示样式", 210.0, |ui| {
+                                    ribbon_group(ui, "显示样式", |ui| {
                                         ui.horizontal(|ui| {
                                             for (label, base_icon, mode) in [
                                                 ("平滑着色", "🎨", DisplayMode::Shaded),
@@ -4781,7 +4849,7 @@ impl eframe::App for MyCadApp {
                                                 ("线框", "▦", DisplayMode::Wireframe),
                                             ] {
                                                 let icon = if self.display_mode == mode { format!("✓{base_icon}") } else { base_icon.to_string() };
-                                                if ribbon_button(ui, &format!("{icon}\n{label}"), [62.0, 45.0], "切换显示样式") {
+                                                if ribbon_button(ui, &format!("{icon}\n{label}"), "切换显示样式") {
                                                     self.display_mode = mode;
                                                     self.render_dirty = true;
                                                 }
@@ -4789,15 +4857,15 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "集", 228.0, |ui| {
+                                    ribbon_group(ui, "集", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🗂\n选择集", [68.0, 45.0], "将当前选择/全部构件创建为选择集") {
+                                            if ribbon_button(ui, "🗂\n选择集", "将当前选择/全部构件创建为选择集") {
                                                 self.create_selection_set();
                                             }
-                                            if ribbon_button(ui, "🔍\n新建搜索", [68.0, 45.0], "创建按属性条件的搜索集（XML 中编辑条件）") {
+                                            if ribbon_button(ui, "🔍\n新建搜索", "创建按属性条件的搜索集（XML 中编辑条件）") {
                                                 self.create_search_set();
                                             }
-                                            if ribbon_button(ui, "📥\n导入集", [68.0, 45.0], "导入 Navisworks 选择集 XML") {
+                                            if ribbon_button(ui, "📥\n导入集", "导入 Navisworks 选择集 XML") {
                                                 self.load_sets_xml();
                                             }
                                         });
@@ -4805,94 +4873,98 @@ impl eframe::App for MyCadApp {
                                 }
                                 4 => {
                                     // 工具 — action-only ribbon; tool parameters live in the task panel.
-                                    ribbon_group(ui, "测量", 305.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let pick_label = if self.measure_pick_mode { "⏹\n停止取点" } else { "🖱\n取点" };
-                                            if ribbon_button(ui, pick_label, [68.0, 45.0], "开启/关闭视口取点（点击模型表面采集测量点）") {
-                                                self.toggle_measure_pick();
-                                            }
-                                            if ribbon_button(ui, "📏\n距离", [68.0, 45.0], "前 2 点间的距离/方位/俯仰") {
-                                                self.measure_distance_points();
-                                            }
-                                            if ribbon_button(ui, "📐\n角度", [68.0, 45.0], "前 3 点的夹角（起点-顶点-终点）") {
-                                                self.measure_angle_points();
-                                            }
-                                            if ribbon_button(ui, "🧵\n路径", [68.0, 45.0], "所有取点的折线累计长度") {
-                                                self.measure_path_points();
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🎯\n点到网格", [68.0, 45.0], "取点/选中构件到网格的最短距离") {
+                                    ribbon_group_more(ui, "测量", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                let pick_label = if self.measure_pick_mode { "⏹\n停止取点" } else { "🖱\n取点" };
+                                                if ribbon_button(ui, pick_label, "开启/关闭视口取点（点击模型表面采集测量点）") {
+                                                    self.toggle_measure_pick();
+                                                }
+                                                if ribbon_button(ui, "📏\n距离", "前 2 点间的距离/方位/俯仰") {
+                                                    self.measure_distance_points();
+                                                }
+                                                if ribbon_button(ui, "📐\n角度", "前 3 点的夹角（起点-顶点-终点）") {
+                                                    self.measure_angle_points();
+                                                }
+                                                if ribbon_button(ui, "🧵\n路径", "所有取点的折线累计长度") {
+                                                    self.measure_path_points();
+                                                }
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "🎯\n点到网格", "取点/选中构件到网格的最短距离") {
                                                 self.measure_point_to_mesh();
+                                                ui.close();
                                             }
-                                            if ribbon_button(ui, "🧮\n网格到网格", [68.0, 45.0], "选中构件与其他网格的最短净距") {
+                                            if ribbon_button(ui, "🧮\n网格到网格", "选中构件与其他网格的最短净距") {
                                                 self.measure_mesh_to_mesh();
+                                                ui.close();
                                             }
-                                            if ribbon_button(ui, "📦\n构件测量", [68.0, 45.0], "测量所选构件表面积、体积和质心") {
+                                            if ribbon_button(ui, "📦\n构件测量", "测量所选构件表面积、体积和质心") {
                                                 self.measure_selected_model();
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "空间", 230.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🗂\n建立索引", [68.0, 45.0], "为全部构件建立空间索引") {
-                                                self.analyze_spatial_index();
-                                            }
-                                            if ribbon_button(ui, "📊\n索引统计", [68.0, 45.0], "报告索引网格与三角面统计") {
-                                                self.spatial_index_stats();
-                                            }
-                                            if ribbon_button(ui, "📦\n盒查询", [68.0, 45.0], "查询包围盒相交的构件（优先所选构件）") {
-                                                self.spatial_box_query();
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🎯\n射线拾取", [68.0, 45.0], "从当前相机方向拾取最近构件") {
-                                                self.raycast_from_camera();
-                                            }
-                                            if ribbon_button(ui, "📚\n射线全部", [68.0, 45.0], "列出当前视线穿过的全部构件") {
+                                    ribbon_group_more(ui, "空间", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                if ribbon_button(ui, "🗂\n建立索引", "为全部构件建立空间索引") {
+                                                    self.analyze_spatial_index();
+                                                }
+                                                if ribbon_button(ui, "📊\n索引统计", "报告索引网格与三角面统计") {
+                                                    self.spatial_index_stats();
+                                                }
+                                                if ribbon_button(ui, "📦\n盒查询", "查询包围盒相交的构件（优先所选构件）") {
+                                                    self.spatial_box_query();
+                                                }
+                                                if ribbon_button(ui, "🎯\n射线拾取", "从当前相机方向拾取最近构件") {
+                                                    self.raycast_from_camera();
+                                                }
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "📚\n射线全部", "列出当前视线穿过的全部构件") {
                                                 self.raycast_all_from_camera();
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "轴网", 156.0, |ui| {
+                                    ribbon_group(ui, "轴网", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧭\n提取轴网", [68.0, 45.0], "从名称含 Grid 的构件提取轴网线") {
+                                            if ribbon_button(ui, "🧭\n提取轴网", "从名称含 Grid 的构件提取轴网线") {
                                                 self.extract_grid_system();
                                             }
-                                            if ribbon_button(ui, "📥\n导入 XML", [68.0, 45.0], "导入轴网 XML") {
+                                            if ribbon_button(ui, "📥\n导入 XML", "导入轴网 XML") {
                                                 self.load_grid_xml();
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📤\n导出 XML", [68.0, 45.0], "导出轴网 XML") {
+                                            if ribbon_button(ui, "📤\n导出 XML", "导出轴网 XML") {
                                                 self.save_grid_xml();
                                             }
-                                            if ribbon_button(ui, "🏷\n标注位置", [68.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
+                                            if ribbon_button(ui, "🏷\n标注位置", "用轴网为碰撞结果赋网格位置标签") {
                                                 self.assign_grid_locations();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "规则", 156.0, |ui| {
+                                    ribbon_group(ui, "规则", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🎨\n应用规则", [68.0, 45.0], "按属性条件着色构件（规则表在右侧面板）") {
+                                            if ribbon_button(ui, "🎨\n应用规则", "按属性条件着色构件（规则表在右侧面板）") {
                                                 self.apply_appearance_profiler();
                                             }
-                                            if ribbon_button(ui, "🧹\n清除着色", [68.0, 45.0], "清除外观规则产生着色") {
+                                            if ribbon_button(ui, "🧹\n清除着色", "清除外观规则产生着色") {
                                                 self.model_color_overrides.clear();
                                                 self.geometry_dirty = true;
                                                 self.render_dirty = true;
                                                 self.status = "已清除外观规则着色".into();
                                                 self.log(self.status.clone());
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📥\n导入规则", [68.0, 45.0], "导入外观 Profiler 规则 XML") {
+                                            if ribbon_button(ui, "📥\n导入规则", "导入外观 Profiler 规则 XML") {
                                                 self.load_appearance_xml();
                                             }
-                                            if ribbon_button(ui, "📤\n导出规则", [68.0, 45.0], "导出外观 Profiler 规则 XML") {
+                                            if ribbon_button(ui, "📤\n导出规则", "导出外观 Profiler 规则 XML") {
                                                 self.save_appearance_xml();
                                             }
                                         });
@@ -4900,88 +4972,90 @@ impl eframe::App for MyCadApp {
                                 }
                                 5 => {
                                     // 导出 — grouped by purpose, not by file format.
-                                    ribbon_group(ui, "模型导出", 156.0, |ui| {
+                                    ribbon_group(ui, "模型导出", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧊\nOBJ", [68.0, 45.0], "导出 Wavefront OBJ") {
+                                            if ribbon_button(ui, "🧊\nOBJ", "导出 Wavefront OBJ") {
                                                 self.export_coordination("OBJ");
                                             }
-                                            if ribbon_button(ui, "🧊\nGLB", [68.0, 45.0], "导出 glTF Binary") {
+                                            if ribbon_button(ui, "🧊\nGLB", "导出 glTF Binary") {
                                                 self.export_coordination("GLB");
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧊\nIFC4", [68.0, 45.0], "导出 IFC4 模型") {
+                                            if ribbon_button(ui, "🧊\nIFC4", "导出 IFC4 模型") {
                                                 self.export_coordination("IFC");
                                             }
-                                            if ribbon_button(ui, "🧊\nSTEP", [68.0, 45.0], "导出 STEP（IR B-Rep 实体）") {
+                                            if ribbon_button(ui, "🧊\nSTEP", "导出 STEP（IR B-Rep 实体）") {
                                                 self.save_step_as();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "报告", 230.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧾\n碰撞 XML", [68.0, 45.0], "导出碰撞矩阵 XML 报告") {
-                                                self.export_clash_matrix_report("Collision XML");
-                                            }
-                                            if ribbon_button(ui, "🧾\nNW XML", [68.0, 45.0], "导出 Navisworks Clash Report XML") {
-                                                self.export_clash_matrix_report("Navisworks XML");
-                                            }
-                                            if ribbon_button(ui, "📮\n碰撞 BCF", [68.0, 45.0], "将碰撞矩阵导出为 BCF 2.1 问题包") {
-                                                self.export_clash_matrix_report("BCF 2.1");
-                                            }
-                                        });
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "📝\nHTML 报告", [68.0, 45.0], "导出碰撞矩阵 HTML 报告") {
-                                                self.export_clash_matrix_report("HTML");
-                                            }
-                                            if ribbon_button(ui, "🧾\n矩阵 JSON", [68.0, 45.0], "导出碰撞矩阵 JSON") {
+                                    ribbon_group_more(ui, "报告", |ui, section| match section {
+                                        RibbonSection::Main => {
+                                            ui.horizontal(|ui| {
+                                                if ribbon_button(ui, "🧾\n碰撞 XML", "导出碰撞矩阵 XML 报告") {
+                                                    self.export_clash_matrix_report("Collision XML");
+                                                }
+                                                if ribbon_button(ui, "🧾\nNW XML", "导出 Navisworks Clash Report XML") {
+                                                    self.export_clash_matrix_report("Navisworks XML");
+                                                }
+                                                if ribbon_button(ui, "📮\n碰撞 BCF", "将碰撞矩阵导出为 BCF 2.1 问题包") {
+                                                    self.export_clash_matrix_report("BCF 2.1");
+                                                }
+                                                if ribbon_button(ui, "📝\nHTML 报告", "导出碰撞矩阵 HTML 报告") {
+                                                    self.export_clash_matrix_report("HTML");
+                                                }
+                                            });
+                                        }
+                                        RibbonSection::More => {
+                                            if ribbon_button(ui, "🧾\n矩阵 JSON", "导出碰撞矩阵 JSON") {
                                                 self.export_clash_matrix_report("JSON");
+                                                ui.close();
                                             }
-                                            if ribbon_button(ui, "🧾\n差异 JSON", [68.0, 45.0], "导出版本差异报告 JSON") {
+                                            if ribbon_button(ui, "🧾\n差异 JSON", "导出版本差异报告 JSON") {
                                                 self.export_revision_diff("JSON");
+                                                ui.close();
                                             }
-                                        });
+                                        }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "视点", 150.0, |ui| {
+                                    ribbon_group(ui, "视点", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🧾\n视点 XML", [66.0, 45.0], "导出已保存视点为 Navisworks XML") {
+                                            if ribbon_button(ui, "🧾\n视点 XML", "导出已保存视点为 Navisworks XML") {
                                                 self.export_viewpoints_xml();
                                             }
-                                            if ribbon_button(ui, "📮\n视点 BCF", [66.0, 45.0], "导出已保存视点为 BCF 2.1") {
+                                            if ribbon_button(ui, "📮\n视点 BCF", "导出已保存视点为 BCF 2.1") {
                                                 self.export_viewpoints_bcf();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "Web", 96.0, |ui| {
-                                        if ribbon_button(ui, "🌐\nHTML 查看器", [82.0, 45.0], "导出独立 HTML 模型查看器") {
+                                    ribbon_group(ui, "Web", |ui| {
+                                        if ribbon_button(ui, "🌐\nHTML 查看器", "导出独立 HTML 模型查看器") {
                                             self.export_coordination("HTML");
                                         }
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "设置", 150.0, |ui| {
+                                    ribbon_group(ui, "设置", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🎨\n外观规则", [68.0, 45.0], "导出外观规则 XML") {
+                                            if ribbon_button(ui, "🎨\n外观规则", "导出外观规则 XML") {
                                                 self.save_appearance_xml();
                                             }
-                                            if ribbon_button(ui, "🗂\n选择集", [68.0, 45.0], "导出选择集/搜索集 XML") {
+                                            if ribbon_button(ui, "🗂\n选择集", "导出选择集/搜索集 XML") {
                                                 self.save_sets_xml();
                                             }
                                         });
                                     });
                                 }
                                 6 => {
-                                    ribbon_group(ui, "关于", 230.0, |ui| {
+                                    ribbon_group(ui, "关于", |ui| {
                                         ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "❓\n帮助", [68.0, 45.0], "帮助文档") {
+                                            if ribbon_button(ui, "❓\n帮助", "帮助文档") {
                                                 self.show_help_dialog = true;
                                             }
-                                            if ribbon_button(ui, "💡\n关于", [68.0, 45.0], "关于 Navifuse") {
+                                            if ribbon_button(ui, "💡\n关于", "关于 Navifuse") {
                                                 self.show_about_dialog = true;
                                             }
-                                            if ribbon_button(ui, "📋\n运行日志", [68.0, 45.0], "显示/隐藏运行日志") {
+                                            if ribbon_button(ui, "📋\n运行日志", "显示/隐藏运行日志") {
                                                 self.show_console = !self.show_console;
                                             }
                                         });
