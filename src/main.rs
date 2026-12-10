@@ -4343,7 +4343,10 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
 /// checkboxes directly into the page-level `ui.horizontal` lets their intrinsic
 /// width push the following buttons far to the right (the bug seen in 分析/校审).
 fn ribbon_group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui(egui::Vec2::new(width, 88.0), |ui| {
+    // Uniform group height so the ribbon strip fills the space between the tab
+    // bar and the viewport on every page, with the caption pinned at the bottom.
+    const GROUP_H: f32 = 116.0;
+    ui.allocate_ui(egui::Vec2::new(width, GROUP_H), |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
         egui::Frame::new()
@@ -4352,12 +4355,13 @@ fn ribbon_group(ui: &mut egui::Ui, title: &str, width: f32, add: impl FnOnce(&mu
             .inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 3 })
             .show(ui, |ui| {
                 ui.set_width(width - 12.0);
+                ui.set_min_height(GROUP_H - 7.0);
                 ui.vertical(|ui| {
                     ui.set_width(width - 12.0);
                     add(ui);
                 });
-                // Caption row: centred horizontally, directly beneath the content.
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                // Caption row: pinned to the bottom of the group box.
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(title).size(10.5).weak());
                 });
             });
@@ -4415,7 +4419,7 @@ impl eframe::App for MyCadApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "审阅·碰撞", "协同·4D", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
+                        for (index, label) in ["文件", "碰撞", "协同·4D", "视图", "工具·检查", "导出", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([104.0, 29.0],
@@ -4455,7 +4459,7 @@ impl eframe::App for MyCadApp {
                     egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             // Tab order follows the NwcIO Compatibility work domains:
-                            // 文件 / 常用 / 审阅·碰撞 / 协同·4D / 视图 / 工具·检查 / 导出 / 帮助.
+                            // 文件 / 碰撞 / 协同·4D / 视图 / 工具·检查 / 导出 / 帮助.
                             // Only commands and a few high-frequency compact values live here;
                             // detailed parameters live in the contextual task panel on the right.
                             match self.ribbon_tab {
@@ -4493,7 +4497,7 @@ impl eframe::App for MyCadApp {
                                     });
                                 }
                                 1 => {
-                                    // 审阅·碰撞 — action-only ribbon; tolerance, A/B sets and
+                                    // 碰撞 — action-only ribbon; tolerance, A/B sets and
                                     // rule editing live in the right task panel.
                                     ribbon_group(ui, "测试", 236.0, |ui| {
                                         ui.horizontal(|ui| {
@@ -4526,7 +4530,7 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "选择", 302.0, |ui| {
+                                    ribbon_group(ui, "选择", 156.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🅰\nA 选择", [68.0, 45.0], "将当前选中构件设为检测 A 侧") {
                                                 self.capture_clash_selection('A');
@@ -4534,8 +4538,10 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "🅱\nB 选择", [68.0, 45.0], "将当前选中构件设为检测 B 侧") {
                                                 self.capture_clash_selection('B');
                                             }
-                                            if ui.selectable_label(self.clash_selected_only, "仅所选")
-                                                .on_hover_text("仅在 A/B 选择集之间检测").clicked() {
+                                        });
+                                        ui.horizontal(|ui| {
+                                            let only_label = if self.clash_selected_only { "✓\n仅所选" } else { " \n仅所选" };
+                                            if ribbon_button(ui, only_label, [68.0, 45.0], "仅在 A/B 选择集之间检测") {
                                                 self.clash_selected_only = !self.clash_selected_only;
                                             }
                                             if ribbon_button(ui, "🌐\n全部", [68.0, 45.0], "清除 A/B 选择，检测全部构件") {
@@ -4546,8 +4552,8 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "规则", 236.0, |ui| {
-                                        ui.horizontal(|ui| {
+                                    ribbon_group(ui, "规则", 106.0, |ui| {
+                                        ui.vertical(|ui| {
                                             if ui.selectable_label(self.clash_ignore_same_layer, "忽略同层").clicked() {
                                                 self.clash_ignore_same_layer = !self.clash_ignore_same_layer;
                                             }
@@ -4558,10 +4564,9 @@ impl eframe::App for MyCadApp {
                                                 self.clash_ignore_same_model = !self.clash_ignore_same_model;
                                             }
                                         });
-                                        ui.label(egui::RichText::new("最小穿透 / 属性规则在右侧任务面板").size(10.0).weak());
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "矩阵", 302.0, |ui| {
+                                    ribbon_group(ui, "矩阵", 230.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "▦\n生成标准矩阵", [68.0, 45.0], "按当前专业生成标准检测矩阵") {
                                                 self.generate_clash_matrix();
@@ -4573,18 +4578,18 @@ impl eframe::App for MyCadApp {
                                                 self.status = "专业检测单元的启停请在右侧“碰撞矩阵与分组”面板编辑".into();
                                                 self.log(self.status.clone());
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🗑\n清空", [68.0, 45.0], "清空碰撞矩阵与分组") {
                                                 self.clear_clash_matrix();
                                             }
-                                        });
-                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "📥\n导入矩阵", [68.0, 45.0], "导入 Navisworks 碰撞矩阵 XML") {
                                                 self.import_clash_matrix_xml();
                                             }
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "分组", 372.0, |ui| {
+                                    ribbon_group(ui, "分组", 230.0, |ui| {
                                         ui.horizontal(|ui| {
                                             if ribbon_button(ui, "📍\n邻近分组", [68.0, 45.0], "按半径对碰撞结果邻近分组") {
                                                 self.group_clash_matrix_results_as(ClashGrouping::Proximity);
@@ -4595,6 +4600,8 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "🗺\n按图层", [68.0, 45.0], "按构件图层分组碰撞结果") {
                                                 self.group_clash_results_by_layer();
                                             }
+                                        });
+                                        ui.horizontal(|ui| {
                                             if ribbon_button(ui, "🧭\n网格标注", [68.0, 45.0], "用轴网为碰撞结果赋网格位置标签") {
                                                 self.assign_grid_locations();
                                             }
@@ -4602,27 +4609,6 @@ impl eframe::App for MyCadApp {
                                                 self.clash_groups.clear();
                                                 self.status = "已清空碰撞分组".into();
                                                 self.log(self.status.clone());
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
-                                    ribbon_group(ui, "结果", 302.0, |ui| {
-                                        ui.horizontal(|ui| {
-                                            if ribbon_button(ui, "🔎\n定位", [68.0, 45.0], "缩放到选中的碰撞结果") {
-                                                if let Some(index) = self.selected_clash_pair {
-                                                    self.fit_clash_pair(index);
-                                                } else {
-                                                    self.status = "请先在右侧结果列表中选择一条碰撞".into();
-                                                }
-                                            }
-                                            if ribbon_button(ui, "🧾\n碰撞 XML", [68.0, 45.0], "导出碰撞矩阵 XML 报告") {
-                                                self.export_clash_matrix_report("Collision XML");
-                                            }
-                                            if ribbon_button(ui, "📮\n导出 BCF", [68.0, 45.0], "将选中碰撞导出为 BCF 问题") {
-                                                self.export_selected_clash_bcf();
-                                            }
-                                            if ribbon_button(ui, "📝\nHTML 报告", [68.0, 45.0], "导出碰撞矩阵 HTML 报告") {
-                                                self.export_clash_matrix_report("HTML");
                                             }
                                         });
                                     });
@@ -5122,7 +5108,7 @@ impl eframe::App for MyCadApp {
                     // ribbon stays action-only and no control is pushed off-screen.
                     match self.ribbon_tab {
                         1 => {
-                            // 审阅·碰撞 task panel: parameters, test tree, result review.
+                            // 碰撞 task panel: parameters, test tree, result review.
                             egui::CollapsingHeader::new("碰撞参数与规则").default_open(true).show(ui, |ui| {
                                 ui.add_sized([ui.available_width() - 4.0, 18.0],
                                     egui::Slider::new(&mut self.clash_tolerance_mm, 0.0..=10.0).text("最小穿透").suffix(" mm"));
@@ -5184,7 +5170,7 @@ impl eframe::App for MyCadApp {
                                         egui::TextEdit::multiline(comment).hint_text("评论"));
                                     let grid_label = self.clash_pair_grid.get(index).cloned().unwrap_or_default();
                                     ui.label(egui::RichText::new(format!("Grid location：{}",
-                                        if grid_label.is_empty() { "未标注（审阅·碰撞 → 网格标注）" } else { grid_label.as_str() })).size(10.5));
+                                        if grid_label.is_empty() { "未标注（碰撞 → 网格标注）" } else { grid_label.as_str() })).size(10.5));
                                     if let Some(name) = self.clash_pair_viewpoint.get(&index) {
                                         ui.label(egui::RichText::new(format!("关联视点：{name}")).size(10.5));
                                     }
@@ -5614,7 +5600,7 @@ impl eframe::App for MyCadApp {
                     if self.ribbon_tab == 1 {
                     egui::CollapsingHeader::new(format!("碰撞结果（{} 对）", self.clash_pairs.len())).default_open(true).show(ui, |ui| {
                         if self.clash_pairs.is_empty() {
-                            ui.label(egui::RichText::new("暂无结果；请在“审阅·碰撞”页执行碰撞检测").weak());
+                            ui.label(egui::RichText::new("暂无结果；请在“碰撞”页执行碰撞检测").weak());
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(format!("构件对：{}；接触点：{}", self.clash_pairs.len(),
