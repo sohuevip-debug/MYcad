@@ -1645,7 +1645,7 @@ impl MyCadApp {
 
     fn open_step(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam", "sldprt", "sldasm"])
             .pick_file()
         else { return; };
         self.open_model_path(path);
@@ -1656,7 +1656,7 @@ impl MyCadApp {
             .and_then(|value| value.to_str())
             .is_some_and(|value| matches!(
                 value.to_ascii_lowercase().as_str(),
-                "rvt" | "rvm" | "rwd" | "nwd" | "nwc" | "vue" | "glb" | "gltf" | "ipt" | "iam"
+                "rvt" | "rvm" | "rwd" | "nwd" | "nwc" | "vue" | "glb" | "gltf" | "ipt" | "iam" | "sldprt" | "sldasm"
             ))
     }
 
@@ -1853,6 +1853,9 @@ impl MyCadApp {
                     } else if extension == "glb" || extension == "gltf" {
                         cad_ir::adapters::gltf::import_gltf_file(&worker_path)
                             .map_err(|error| format!("glTF/GLB 导入失败：{error}"))?
+                    } else if extension == "sldprt" || extension == "sldasm" {
+                        cad_ir::adapters::solidworks::import_solidworks_file(&worker_path)
+                            .map_err(|error| format!("SolidWorks 导入失败：{error}"))?
                     } else {
                         return Err(format!("暂不支持的交换格式：.{extension}"));
                     };

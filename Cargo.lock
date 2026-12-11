@@ -655,10 +655,14 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "cad-ir"
 version = "0.1.0"
-source = "git+https://github.com/sohuevip-debug/cad-IR?rev=20f871c013834629b0a629288aebac780431e7da#20f871c013834629b0a629288aebac780431e7da"
+source = "git+https://github.com/sohuevip-debug/cad-IR?rev=edc3b49c650f991b9064598560f1cb3491d41c68#edc3b49c650f991b9064598560f1cb3491d41c68"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "gltf",
+ "memchr",
  "nwdc-rs",
+ "quick-xml 0.41.0",
  "rvm-rs",
  "rvt",
  "serde",
