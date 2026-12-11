@@ -4655,23 +4655,6 @@ impl eframe::App for MyCadApp {
                                         });
                                     });
                                     ui.separator();
-                                    ribbon_group(ui, "规则", |ui| {
-                                        ui.horizontal(|ui| {
-                                            let same_layer = if self.clash_ignore_same_layer { "✓\n忽略同层" } else { " \n忽略同层" };
-                                            if ribbon_button(ui, same_layer, "忽略同一图层的构件") {
-                                                self.clash_ignore_same_layer = !self.clash_ignore_same_layer;
-                                            }
-                                            let same_group = if self.clash_ignore_same_group { "✓\n忽略同组" } else { " \n忽略同组" };
-                                            if ribbon_button(ui, same_group, "忽略同一分组的构件") {
-                                                self.clash_ignore_same_group = !self.clash_ignore_same_group;
-                                            }
-                                            let same_model = if self.clash_ignore_same_model { "✓\n忽略同源" } else { " \n忽略同源" };
-                                            if ribbon_button(ui, same_model, "忽略同一来源模型的构件") {
-                                                self.clash_ignore_same_model = !self.clash_ignore_same_model;
-                                            }
-                                        });
-                                    });
-                                    ui.separator();
                                     ribbon_group_more(ui, "矩阵", |ui, section| match section {
                                         RibbonSection::Main => {
                                             ui.horizontal(|ui| {
@@ -5260,6 +5243,7 @@ impl eframe::App for MyCadApp {
         egui::Panel::right("properties")
             .default_size(330.0)
             .min_size(270.0)
+            .max_size(430.0)
             .resizable(true)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -5782,8 +5766,15 @@ impl eframe::App for MyCadApp {
                             let mut clash_selection_changed = false;
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                 for (index, pair) in self.clash_pairs.iter().enumerate() {
-                                    let a = self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str());
-                                    let b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
+                                    // Horizontal rows never wrap in egui; unbounded element
+                                    // names would force the resizable panel wider than the
+                                    // viewport. Truncate so the row always fits the panel.
+                                    let trunc = |name: &str| -> &str {
+                                        if name.chars().count() <= 36 { name }
+                                        else { &name[..name.char_indices().nth(36).map_or(name.len(), |(i, _)| i)] }
+                                    };
+                                    let a = trunc(self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str()));
+                                    let b = trunc(self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str()));
                                     let label = format!("{}. {} ↔ {}\n{} 接触点 / {} 唯一面组",
                                         index + 1, a, b, pair.contact_count, pair.unique_triangle_pair_count);
                                     ui.horizontal(|ui| {
