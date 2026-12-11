@@ -1902,9 +1902,11 @@ impl MyCadApp {
         for (index, imported) in consumed_models.into_iter().enumerate() {
             total_triangles += imported.mesh.indices.len() / 3;
             ir_model_refs.push(imported.identity);
-            vertex_cache.push(Self::build_model_vertices(
-                &imported.mesh, index, None, None, None, &[], None
-            ));
+            // Vertex caches are NOT built here: eagerly converting thousands of
+            // meshes in one frame freezes the UI for seconds at import-complete.
+            // Placeholder entries plus dirty flags let rebuild_gpu_scene build
+            // them across frames under its per-frame budget.
+            vertex_cache.push((Vec::new(), Vec::new()));
             imported_models.push(ModelItem {
                 hierarchy: imported.hierarchy,
                 hierarchy_keys: imported.hierarchy_keys,
@@ -2008,7 +2010,9 @@ impl MyCadApp {
         let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
             .filter_map(|item| item.hybrid_mapping)
             .map(|mapping| mapping.mapped_triangles).sum::<usize>();
-        self.dirty_models = vec![false; self.meshes.len()];
+        // Vertex caches arrive empty (see loop above); mark every model CPU-dirty
+        // so rebuild_gpu_scene converts them to GPU vertices across frames.
+        self.dirty_models = vec![true; self.meshes.len()];
         self.gpu_dirty_models = vec![true; self.meshes.len()];
         self.total_triangles = total_triangles;
         self.visible_triangles = self.models.iter().zip(self.meshes.iter())
@@ -3529,9 +3533,23 @@ impl MyCadApp {
             self.gpu_dirty_models = vec![true; self.meshes.len()];
         }
 
+        // Per-frame vertex conversion budget: on large imports thousands of
+        // models become dirty at once; building them all in one frame freezes
+        // the UI. Convert a bounded slice per frame and continue next frame.
+        const VERTEX_BUILD_MODELS_PER_FRAME: usize = 256;
+        const VERTEX_BUILD_TRIANGLE_BUDGET: usize = 1_000_000;
+        let mut built_models = 0usize;
+        let mut built_triangles = 0usize;
+        let mut build_budget_exhausted = false;
         for model_index in 0..self.meshes.len() {
             if !self.dirty_models[model_index] {
                 continue;
+            }
+            if built_models >= VERTEX_BUILD_MODELS_PER_FRAME
+                || built_triangles >= VERTEX_BUILD_TRIANGLE_BUDGET
+            {
+                build_budget_exhausted = true;
+                break;
             }
             let mesh = &self.meshes[model_index];
             self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
@@ -3562,6 +3580,9 @@ impl MyCadApp {
             } else {
                 (Vec::new(), Vec::new())
             };
+            built_models += 1;
+            built_triangles += mesh.indices.len() / 3;
+            self.dirty_models[model_index] = false;
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
@@ -3637,10 +3658,11 @@ impl MyCadApp {
             &mut self.gpu_dirty_models,
             grid_update,
         );
-        self.dirty_models.fill(false);
+        // dirty_models entries are cleared individually as they are built above;
+        // models skipped by the budget stay dirty for the next frame.
         self.grid_dirty = false;
-        self.geometry_dirty = uploads_remaining;
-        self.render_dirty = uploads_remaining;
+        self.geometry_dirty = uploads_remaining || build_budget_exhausted;
+        self.render_dirty = uploads_remaining || build_budget_exhausted;
         self.last_aspect = aspect;
     }
 
