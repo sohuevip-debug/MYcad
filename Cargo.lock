@@ -655,7 +655,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "cad-ir"
 version = "0.1.0"
-source = "git+https://github.com/sohuevip-debug/cad-IR?rev=374593f28048b3c97f153dfb4f6e4903dfaacc8a#374593f28048b3c97f153dfb4f6e4903dfaacc8a"
+source = "git+https://github.com/sohuevip-debug/cad-IR?rev=fe8f88b60d6ff700b1c39b62e4d0dfaa60d641ae#fe8f88b60d6ff700b1c39b62e4d0dfaa60d641ae"
 dependencies = [
  "gltf",
  "nwdc-rs",
@@ -3163,9 +3163,6 @@ name = "parlance"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e"
-dependencies = [
- "bytemuck",
-]
 
 [[package]]
 name = "peniko"
