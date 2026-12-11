@@ -1651,6 +1651,15 @@ impl MyCadApp {
         self.open_model_path(path);
     }
 
+    fn is_interchange_path(path: &PathBuf) -> bool {
+        path.extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| matches!(
+                value.to_ascii_lowercase().as_str(),
+                "rvt" | "rvm" | "rwd" | "nwd" | "nwc" | "vue" | "glb" | "gltf" | "ipt" | "iam"
+            ))
+    }
+
     fn open_model_path(&mut self, path: PathBuf) {
         if self.pending_load.is_some() {
             let elapsed = self.loading_started.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
@@ -1673,8 +1682,7 @@ impl MyCadApp {
         self.ir_model_solids.clear();
         self.ir_solids_by_geometry.clear();
         self.ir_exact_geometries.clear();
-        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
+        if Self::is_interchange_path(&path) {
             self.open_interchange(path);
             return;
         }
@@ -2012,8 +2020,13 @@ impl MyCadApp {
             .map(|mapping| mapping.mapped_triangles).sum::<usize>();
         // Vertex caches arrive empty (see loop above); mark every model CPU-dirty
         // so rebuild_gpu_scene converts them to GPU vertices across frames.
+        // GPU dirty flags are intentionally NOT set here: rebuild_gpu_scene sets
+        // them per model only after its CPU vertices exist. Otherwise the GPU
+        // uploader consumes the whole model list on the first frame, uploads the
+        // still-empty batches, clears their dirty flags, and those models never
+        // reach the viewport even after their vertices are built later.
         self.dirty_models = vec![true; self.meshes.len()];
-        self.gpu_dirty_models = vec![true; self.meshes.len()];
+        self.gpu_dirty_models = vec![false; self.meshes.len()];
         self.total_triangles = total_triangles;
         self.visible_triangles = self.models.iter().zip(self.meshes.iter())
             .filter(|(model, _)| model.visible)
@@ -2195,13 +2208,27 @@ impl MyCadApp {
                     // A loader thread that produces no message for this long is
                     // wedged (hung parser or OCCT call). Without this bail-out
                     // pending_load stays Some forever and every further open is
-                    // rejected. The orphaned thread, if it ever finishes, sends
-                    // into the dropped receiver and exits harmlessly.
-                    if elapsed > Duration::from_secs(180) {
+                    // rejected. Interchange parsers emit exactly one message only
+                    // after parse+consume finish, and large RVM files can take
+                    // many minutes; applying the old 180 s STEP timeout there
+                    // discarded bbh(2).rvm while its worker was still running.
+                    // The orphaned thread, if it ever finishes, sends into the
+                    // dropped receiver and exits harmlessly.
+                    let is_interchange = self.loading_path.as_ref()
+                        .is_some_and(|path| Self::is_interchange_path(path));
+                    let timeout = if is_interchange {
+                        Duration::from_secs(3600)
+                    } else {
+                        Duration::from_secs(180)
+                    };
+                    if elapsed > timeout {
                         self.pending_load = None;
                         self.loading_path = None;
                         self.loading_started = None;
-                        self.status = "后台加载超过 180 秒无任何消息，已释放加载状态；可重新打开模型".into();
+                        self.status = format!(
+                            "后台加载超过 {} 秒无任何消息，已释放加载状态；可重新打开模型",
+                            timeout.as_secs()
+                        );
                         self.log(self.status.clone());
                     } else {
                         self.status = format!("后台渐进加载中… {:.1}s", elapsed.as_secs_f32());
@@ -3583,6 +3610,10 @@ impl MyCadApp {
             built_models += 1;
             built_triangles += mesh.indices.len() / 3;
             self.dirty_models[model_index] = false;
+            // The CPU cache now matches this mesh; only now is the batch safe
+            // to upload. Models skipped by the budget stay GPU-clean so their
+            // empty placeholder cache cannot be mistaken for finished geometry.
+            self.gpu_dirty_models[model_index] = true;
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
