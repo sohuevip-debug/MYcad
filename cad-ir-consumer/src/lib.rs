@@ -1081,15 +1081,24 @@ fn linear_to_srgb(value: f32) -> f32 {
 
 /// PDMS RVM exports frequently have no COLR table at all. In that case the
 /// material code resolves through the standard PDMS palette, where code 1 is
-/// "Black" (0x000000). Keeping that literal value in the viewport renders an
-/// entire plant as an unreadable silhouette. The IR material stays faithful to
-/// the source; only the viewport color is lifted to a neutral engineering grey.
+/// "Black" (0x000000). BBH(2).rvm, for example, assigns material 1 to every
+/// one of its 12k+ groups. Keeping that literal value in the viewport renders
+/// the whole plant as an unreadable silhouette. The IR material stays faithful
+/// to the source; only the viewport color is lifted to an engineering grey.
+///
+/// The lift must be applied in the shader's linear input space, and the
+/// viewport framebuffer is plain Unorm (egui-wgpu uses Rgba8Unorm, not sRGB),
+/// so the WGSL `fs_main` writes the lit linear value straight to the screen
+/// with no gamma encoding. With ambient ~0.58 and the 0.08/0.92 mix floor,
+/// a lift of 0.115 ends up near 0.11 on screen (~28/255) and still reads black.
+/// ~0.55 lands around 100-140/255 depending on face orientation: a visible
+/// neutral grey that keeps shape shading, matching how bright RVM materials
+/// already display.
 fn viewport_color(document: &Document, linear: [f32; 3]) -> [f32; 3] {
     if document.source.format == SourceFormat::Rvm
         && linear.iter().all(|channel| *channel <= 0.015)
     {
-        // sRGB ~= 0x60666e after the shader's ambient term.
-        return [0.115, 0.125, 0.14];
+        return [0.52, 0.55, 0.60];
     }
     linear
 }
