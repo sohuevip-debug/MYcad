@@ -5769,10 +5769,10 @@ impl eframe::App for MyCadApp {
                                     // Horizontal rows never wrap in egui; unbounded element
                                     // names would force the resizable panel wider than the
                                     // viewport. Truncate so the row always fits the panel.
-                                    let trunc = |name: &str| -> &str {
+                                    fn trunc(name: &str) -> &str {
                                         if name.chars().count() <= 36 { name }
                                         else { &name[..name.char_indices().nth(36).map_or(name.len(), |(i, _)| i)] }
-                                    };
+                                    }
                                     let a = trunc(self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str()));
                                     let b = trunc(self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str()));
                                     let label = format!("{}. {} ↔ {}\n{} 接触点 / {} 唯一面组",
