@@ -655,7 +655,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "cad-ir"
 version = "0.1.0"
-source = "git+https://github.com/sohuevip-debug/cad-IR?rev=33afd0c22b04d6bc98baaccca82fefb1c1658787#33afd0c22b04d6bc98baaccca82fefb1c1658787"
+source = "git+https://github.com/sohuevip-debug/cad-IR?rev=ac14298205783020f7ff4125aaee9c322d8c6a81#ac14298205783020f7ff4125aaee9c322d8c6a81"
 dependencies = [
  "gltf",
  "nwdc-rs",
