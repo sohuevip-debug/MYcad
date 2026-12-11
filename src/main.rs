@@ -1653,10 +1653,26 @@ impl MyCadApp {
 
     fn open_model_path(&mut self, path: PathBuf) {
         if self.pending_load.is_some() {
-            self.status = "正在加载模型，请稍候".into();
+            let elapsed = self.loading_started.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+            self.status = format!(
+                "正在加载 {}（已 {:.0}s），完成后才能打开下一个模型",
+                self.loading_path.as_ref().map_or("上一文件".into(), |p| p.display().to_string()),
+                elapsed
+            );
+            self.log(self.status.clone());
             return;
         }
         self.current_file = Some(path.clone());
+        // Release the previous document's exact B-Rep, OCCT solids and payload
+        // references before the next loader thread starts. Holding two full
+        // IR documents doubles peak memory and the second OCCT restore can
+        // abort the process under that pressure. Viewport meshes stay for
+        // display; exact geometry is rebuilt from the incoming file.
+        self.ir_document = None;
+        self.ir_model_refs.clear();
+        self.ir_model_solids.clear();
+        self.ir_solids_by_geometry.clear();
+        self.ir_exact_geometries.clear();
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
             self.open_interchange(path);
@@ -2171,8 +2187,21 @@ impl MyCadApp {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some(started) = self.loading_started {
-                    let elapsed = started.elapsed().as_secs_f32();
-                    self.status = format!("后台渐进加载中… {:.1}s", elapsed);
+                    let elapsed = started.elapsed();
+                    // A loader thread that produces no message for this long is
+                    // wedged (hung parser or OCCT call). Without this bail-out
+                    // pending_load stays Some forever and every further open is
+                    // rejected. The orphaned thread, if it ever finishes, sends
+                    // into the dropped receiver and exits harmlessly.
+                    if elapsed > Duration::from_secs(180) {
+                        self.pending_load = None;
+                        self.loading_path = None;
+                        self.loading_started = None;
+                        self.status = "后台加载超过 180 秒无任何消息，已释放加载状态；可重新打开模型".into();
+                        self.log(self.status.clone());
+                    } else {
+                        self.status = format!("后台渐进加载中… {:.1}s", elapsed.as_secs_f32());
+                    }
                 }
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
