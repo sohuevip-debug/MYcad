@@ -149,6 +149,8 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
     let mut occt_restore_attempted: HashSet<GeometryId> = HashSet::new();
     // Cache local-space tessellation once; instances only apply their own placement.
     let mut occt_mesh_cache: HashMap<GeometryId, cadrum::Mesh> = HashMap::new();
+    // One pass over relationships, then O(1) lookups per geometry/triangle.
+    let indexes = ConsumerIndexes::build(document);
 
     if !document.occurrences.is_empty() {
         if document.nodes.values().any(|node| !node.geometries.is_empty()) {
@@ -173,6 +175,7 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
         for root in roots {
             visit_occurrence(
                 document,
+                &indexes,
                 root,
                 &mut hierarchy,
                 &mut hierarchy_keys,
@@ -189,6 +192,7 @@ pub fn consume(document: &Document) -> Result<ConsumedScene, Vec<ValidationError
         for root in &document.roots {
             visit_node(
                 document,
+                &indexes,
                 *root,
                 &Transform::IDENTITY,
                 &definition_nodes,
@@ -1090,42 +1094,119 @@ fn viewport_color(document: &Document, linear: [f32; 3]) -> [f32; 3] {
     linear
 }
 
+/// Relationship lookups used by the viewport consumer.
+///
+/// RVM emits one `GeometryRepresentation` and often one `MaterialAssociation`
+/// per primitive. Scanning `document.relationships` once per geometry (or once
+/// per triangle) turned bbh(2).rvm's 55k geometries / ~110k relationships into
+/// billions of comparisons and kept the loader busy for many minutes. Build
+/// those lookups once per consume() instead.
+struct ConsumerIndexes {
+    /// Native/parametric geometry IDs with a real display mesh partner.
+    display_tessellation_partners: HashSet<GeometryId>,
+    material_by_node: HashMap<NodeId, MaterialId>,
+    material_by_geometry: HashMap<GeometryId, MaterialId>,
+    material_by_source: HashMap<String, MaterialId>,
+    occurrence_positions: HashMap<OccurrenceId, usize>,
+    definition_positions: HashMap<ProductDefinitionId, usize>,
+    children_by_occurrence: HashMap<OccurrenceId, Vec<OccurrenceId>>,
+}
+
+fn source_key(source: &SourceId) -> String {
+    format!("{}\u{0}{}", source.namespace, source.value)
+}
+
+impl ConsumerIndexes {
+    fn build(document: &Document) -> Self {
+        let mut indexes = Self {
+            display_tessellation_partners: HashSet::new(),
+            material_by_node: HashMap::new(),
+            material_by_geometry: HashMap::new(),
+            material_by_source: HashMap::new(),
+            occurrence_positions: HashMap::new(),
+            definition_positions: HashMap::new(),
+            children_by_occurrence: HashMap::new(),
+        };
+        for (position, occurrence) in document.occurrences.iter().enumerate() {
+            indexes.occurrence_positions.insert(occurrence.id, position);
+            if let Some(parent) = occurrence.parent {
+                indexes.children_by_occurrence.entry(parent)
+                    .or_default()
+                    .push(occurrence.id);
+            }
+        }
+        for (position, definition) in document.product_definitions.iter().enumerate() {
+            indexes.definition_positions.insert(definition.id, position);
+        }
+        for relationship in &document.relationships {
+            match relationship.kind {
+                RelationshipKind::GeometryRepresentation => {
+                    let native = relationship.endpoints.iter().find_map(|endpoint| {
+                        if endpoint.role == "native_definition" {
+                            match endpoint.target {
+                                RelationshipTarget::Geometry(id) => Some(id),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    });
+                    let has_display_mesh = relationship.endpoints.iter().any(|endpoint| {
+                        endpoint.role == "display_tessellation"
+                            && match endpoint.target {
+                                RelationshipTarget::Geometry(id) => document.geometries.get(&id)
+                                    .is_some_and(|geometry| geometry.data.mesh().is_some()),
+                                _ => false,
+                            }
+                    });
+                    if let Some(native) = native {
+                        if has_display_mesh {
+                            indexes.display_tessellation_partners.insert(native);
+                        }
+                    }
+                }
+                RelationshipKind::MaterialAssociation => {
+                    let material = relationship.endpoints.iter().find_map(|endpoint| {
+                        match endpoint.target {
+                            RelationshipTarget::Material(id) => Some(id),
+                            _ => None,
+                        }
+                    });
+                    if let Some(material) = material {
+                        for endpoint in &relationship.endpoints {
+                            match endpoint.target {
+                                RelationshipTarget::Node(id) => {
+                                    indexes.material_by_node.insert(id, material);
+                                }
+                                RelationshipTarget::Geometry(id) => {
+                                    indexes.material_by_geometry.insert(id, material);
+                                }
+                                RelationshipTarget::Source(ref source) => {
+                                    indexes.material_by_source.insert(source_key(source), material);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        indexes
+    }
+}
+
 /// True when a Parametric geometry is only the exact/native representation of
-/// another geometry that already carries a display tessellation. RVM emits one
-/// tessellated triangle mesh plus one analytic Parametric record per PRIM and
-/// links them with a `GeometryRepresentation` relationship
-/// (`display_tessellation` -> mesh, `native_definition` -> parametric). Rendering
-/// both draws every primitive twice; the OCCT reconstruction of the parametric
-/// copy is also a common source of spurious oversized solids (the "white board").
-/// In that case the viewport uses the tessellation and the parametric stays in
-/// the exact-geometry hand-off for STEP/B-Rep export only.
-fn has_display_tessellation_partner(document: &Document, geometry_id: GeometryId) -> bool {
-    document.relationships.iter().any(|relationship| {
-        if relationship.kind != RelationshipKind::GeometryRepresentation {
-            return false;
-        }
-        let parametric_side = relationship.endpoints.iter().any(|endpoint| {
-            endpoint.role == "native_definition"
-                && matches!(endpoint.target, RelationshipTarget::Geometry(id) if id == geometry_id)
-        });
-        if !parametric_side {
-            return false;
-        }
-        relationship.endpoints.iter().any(|endpoint| {
-            if endpoint.role != "display_tessellation" {
-                return false;
-            }
-            match endpoint.target {
-                RelationshipTarget::Geometry(mesh_id) => document.geometries.get(&mesh_id)
-                    .is_some_and(|geometry| geometry.data.mesh().is_some()),
-                _ => false,
-            }
-        })
-    })
+/// another geometry that already carries a display tessellation. Rendering both
+/// would draw every primitive twice; the tessellation stays authoritative for
+/// the viewport while the parametric copy remains available for exact export.
+fn has_display_tessellation_partner(indexes: &ConsumerIndexes, geometry_id: GeometryId) -> bool {
+    indexes.display_tessellation_partners.contains(&geometry_id)
 }
 
 fn materialize_mesh(
     document: &Document,
+    indexes: &ConsumerIndexes,
     geometry_id: GeometryId,
     world_transform: &Transform,
     occt_solids_cache: &mut HashMap<GeometryId, Vec<Solid>>,
@@ -1142,7 +1223,7 @@ fn materialize_mesh(
         // exact definition of an already-visible mesh. Do not reconstruct and
         // render it a second time (double geometry / oversized OCCT artefacts).
         if matches!(geometry.data, GeometryData::Parametric(_))
-            && has_display_tessellation_partner(document, geometry_id)
+            && has_display_tessellation_partner(indexes, geometry_id)
         {
             return None;
         }
@@ -1491,41 +1572,24 @@ fn occurrence_world_transform_preserving_native_units(
     Some(world)
 }
 
-fn material_association_for_target(
-    document: &Document,
-    target: &RelationshipTarget,
-) -> Option<MaterialId> {
-    document.relationships.iter()
-        .filter(|relationship| relationship.kind == RelationshipKind::MaterialAssociation)
-        .filter(|relationship| relationship.endpoints.iter().any(|endpoint| &endpoint.target == target))
-        .find_map(|relationship| relationship.endpoints.iter().find_map(|endpoint| {
-            if let RelationshipTarget::Material(material_id) = &endpoint.target {
-                Some(*material_id)
-            } else {
-                None
-            }
-        }))
+fn material_association_for_node(indexes: &ConsumerIndexes, node_id: NodeId) -> Option<MaterialId> {
+    indexes.material_by_node.get(&node_id).copied()
 }
 
-fn material_association_for_node(document: &Document, node_id: NodeId) -> Option<MaterialId> {
-    material_association_for_target(document, &RelationshipTarget::Node(node_id))
-}
-
-fn material_association_for_geometry(document: &Document, geometry_id: GeometryId) -> Option<MaterialId> {
-    material_association_for_target(document, &RelationshipTarget::Geometry(geometry_id))
+fn material_association_for_geometry(indexes: &ConsumerIndexes, geometry_id: GeometryId) -> Option<MaterialId> {
+    indexes.material_by_geometry.get(&geometry_id).copied()
 }
 
 fn material_association_for_source(
-    document: &Document,
+    indexes: &ConsumerIndexes,
     source_id: Option<&SourceId>,
 ) -> Option<MaterialId> {
-    source_id.and_then(|source| {
-        material_association_for_target(document, &RelationshipTarget::Source(source.clone()))
-    })
+    source_id.and_then(|source| indexes.material_by_source.get(&source_key(source)).copied())
 }
 
 fn visit_node(
     document: &Document,
+    indexes: &ConsumerIndexes,
     node_id: NodeId,
     parent_transform: &Transform,
     definition_nodes: &HashSet<NodeId>,
@@ -1574,6 +1638,7 @@ fn visit_node(
         );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
+            indexes,
             *geometry_id,
             &world_transform,
             occt_solids_cache,
@@ -1584,10 +1649,10 @@ fn visit_node(
                 geometry.data.mesh()
                     .and_then(|data| data.triangle_materials.get(triangle).copied().flatten())
                     .or(geometry.material)
-                    .or_else(|| material_association_for_node(document, display_node_id))
-                    .or_else(|| material_association_for_node(document, node_id))
-                    .or_else(|| material_association_for_geometry(document, *geometry_id))
-                    .or_else(|| material_association_for_source(document, geometry.source_id.as_ref()))
+                    .or_else(|| material_association_for_node(indexes, display_node_id))
+                    .or_else(|| material_association_for_node(indexes, node_id))
+                    .or_else(|| material_association_for_geometry(indexes, *geometry_id))
+                    .or_else(|| material_association_for_source(indexes, geometry.source_id.as_ref()))
             },
         ) else { continue; };
 
@@ -1626,6 +1691,7 @@ fn visit_node(
         if active_definitions.insert(definition_id) {
             visit_node(
                 document,
+                indexes,
                 definition_id,
                 &world_transform,
                 definition_nodes,
@@ -1650,6 +1716,7 @@ fn visit_node(
     for child in &node.children {
         visit_node(
             document,
+            indexes,
             *child,
             &world_transform,
             definition_nodes,
@@ -1669,6 +1736,7 @@ fn visit_node(
 
 fn visit_occurrence(
     document: &Document,
+    indexes: &ConsumerIndexes,
     occurrence_id: OccurrenceId,
     hierarchy: &mut Vec<String>,
     hierarchy_keys: &mut Vec<String>,
@@ -1677,7 +1745,9 @@ fn visit_occurrence(
     occt_mesh_cache: &mut HashMap<GeometryId, cadrum::Mesh>,
     scene: &mut ConsumedScene,
 ) {
-    let Some(occurrence) = document.occurrences.iter().find(|item| item.id == occurrence_id) else {
+    let Some(occurrence) = indexes.occurrence_positions.get(&occurrence_id)
+        .and_then(|position| document.occurrences.get(*position))
+    else {
         scene.diagnostics.push(format!("IR occurrence {:?} disappeared after validation", occurrence_id));
         return;
     };
@@ -1686,8 +1756,8 @@ fn visit_occurrence(
         return;
     };
     let effective_visible = state.visible && !state.suppressed;
-    let Some(definition) = document.product_definitions.iter()
-        .find(|item| item.id == occurrence.definition)
+    let Some(definition) = indexes.definition_positions.get(&occurrence.definition)
+        .and_then(|position| document.product_definitions.get(*position))
     else {
         return;
     };
@@ -1733,6 +1803,7 @@ fn visit_occurrence(
         );
         let Some((mesh, bounds)) = materialize_mesh(
             document,
+            indexes,
             *geometry_id,
             &world_transform,
             occt_solids_cache,
@@ -1742,10 +1813,10 @@ fn visit_occurrence(
             |triangle| document.resolve_occurrence_triangle_material(
                 occurrence_id, *geometry_id, triangle
             ).map(|resolved| resolved.material)
-                .or_else(|| material_association_for_source(document, occurrence.source_id.as_ref()))
-                .or_else(|| material_association_for_source(document, definition.source_id.as_ref()))
-                .or_else(|| material_association_for_geometry(document, *geometry_id))
-                .or_else(|| material_association_for_source(document, geometry.source_id.as_ref())),
+                .or_else(|| material_association_for_source(indexes, occurrence.source_id.as_ref()))
+                .or_else(|| material_association_for_source(indexes, definition.source_id.as_ref()))
+                .or_else(|| material_association_for_geometry(indexes, *geometry_id))
+                .or_else(|| material_association_for_source(indexes, geometry.source_id.as_ref())),
         ) else { continue; };
 
         let viewport_model_index = scene.models.len();
@@ -1779,13 +1850,13 @@ fn visit_occurrence(
         }
     }
 
-    let children: Vec<OccurrenceId> = document.occurrences.iter()
-        .filter(|item| item.parent == Some(occurrence_id))
-        .map(|item| item.id)
-        .collect();
+    let children: Vec<OccurrenceId> = indexes.children_by_occurrence
+        .get(&occurrence_id)
+        .cloned()
+        .unwrap_or_default();
     for child in children {
         visit_occurrence(
-            document, child, hierarchy, hierarchy_keys,
+            document, indexes, child, hierarchy, hierarchy_keys,
             occt_solids_cache, occt_restore_attempted, occt_mesh_cache, scene,
         );
     }
